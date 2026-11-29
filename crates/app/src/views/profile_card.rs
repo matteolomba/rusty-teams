@@ -360,8 +360,8 @@ impl ProfileCard {
             })
             .when_some(mail_email, |row, address| {
                 row.child(
-                    icon_action("profile-email", IconName::Mail, tr(EMAIL)).on_click(
-                        cx.listener(move |_, _, _, cx| {
+                    icon_action("profile-email", IconName::Mail, tr(EMAIL)).on_click(cx.listener(
+                        move |_, _, _, cx| {
                             app_base::open_link::open_url(cx, &mailto_url(&address));
                             cx.emit(ProfileCardEvent::Close);
                         },

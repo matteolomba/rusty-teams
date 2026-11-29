@@ -332,7 +332,6 @@ async fn msal_key_loop(session: Session) {
     }
 }
 
-
 /// Fetches the account's organizations once per start, retried a few times while sign-in settles,
 /// and keeps every org that is not open live for notifications.
 async fn org_list(home: Session, open_guest: Option<String>, events: EventSender) {

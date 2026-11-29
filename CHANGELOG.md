@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.7.0-rc.10] - 2026-11-29
+
+### Changed
+- Synced with upstream main through 6f153287: URL host parser and link gate, message time fixes, Defender for Cloud Apps sign-in handling, Google OAuth client in Settings, and the merged upstream fixes for calls, diagnostics and audio.
+- Integrated upstream PRs #164, #163 and #153: version/OS on bug reports, sign-in fallback when Teams has no IC3 token, and redrawing filtered views only on their own data changes.
+- Added the `upstream-fork-sync` skill with a ready prompt and the full update workflow.
+
 ## [0.7.0-rc.9] - 2026-11-27
 
 ### Added
