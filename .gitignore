@@ -1,5 +1,12 @@
 target/
 .claude/
+!.claude/
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/upstream-fork-sync/
+.claude/skills/upstream-fork-sync/*
+!.claude/skills/upstream-fork-sync/SKILL.md
 # Local research under docs/; track design SoT and ADRs.
 docs/*
 !docs/design/
