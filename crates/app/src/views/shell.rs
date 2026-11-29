@@ -245,6 +245,7 @@ fn shell_event(event: &AppEvent) -> bool {
             | AppEvent::LiveMeeting
             | AppEvent::OrgMessage(_)
             | AppEvent::CallHistory
+            | AppEvent::Refresh
     )
 }
 

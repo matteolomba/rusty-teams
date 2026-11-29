@@ -287,6 +287,7 @@ impl AppState {
         let series = event.series;
         let occurrence_start = event.start;
         self.remove_calendar_event(&event_id);
+        cx.emit(crate::app_state::AppEvent::CallHistory);
         cx.notify();
         let launcher = self.call_launcher.clone().filter(|_| !self.mode.demo);
         let Some(launcher) = launcher else {
@@ -349,6 +350,7 @@ impl AppState {
                     return;
                 }
                 state.restore_calendar_event(snapshot);
+                cx.emit(crate::app_state::AppEvent::CallHistory);
                 state.raise_notice(DELETE_FAILED_NOTICE.to_owned(), None, cx);
             })
             .ok();
@@ -382,6 +384,7 @@ impl AppState {
                 chatsvc::apply_event_details(event, details);
             }
         }
+        cx.emit(crate::app_state::AppEvent::CallHistory);
         cx.notify();
     }
 
@@ -525,6 +528,7 @@ impl AppState {
         let account_id = event.account_id.clone();
         let calendar_id = event.calendar_id.clone();
         self.set_event_response(&event_id, response_for(reply));
+        cx.emit(crate::app_state::AppEvent::CallHistory);
         cx.notify();
         let launcher = self.call_launcher.clone().filter(|_| !self.mode.demo);
         let Some(launcher) = launcher else {
@@ -595,6 +599,7 @@ impl AppState {
                     return;
                 }
                 state.set_event_response(&event_id, previous);
+                cx.emit(crate::app_state::AppEvent::CallHistory);
                 state.raise_notice(RESPONSE_FAILED_NOTICE.to_owned(), None, cx);
             })
             .ok();
