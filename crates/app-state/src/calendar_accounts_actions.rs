@@ -12,7 +12,7 @@ use chatsvc::{
     wait_for_code,
 };
 
-use crate::app_state::AppState;
+use crate::app_state::{AppEvent, AppState};
 use crate::runtime;
 
 impl AppState {
@@ -30,6 +30,7 @@ impl AppState {
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.load_calendar_week(cx);
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 
@@ -54,6 +55,7 @@ impl AppState {
                     state.raise_notice(tr("settings.calendar.caldav_connected"), None, cx);
                     state.refresh_calendar(cx);
                     state.load_calendar_week(cx);
+                    cx.emit(AppEvent::Refresh);
                     cx.notify();
                 })
                 .ok();
@@ -87,6 +89,7 @@ impl AppState {
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.load_calendar_week(cx);
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 
@@ -108,6 +111,7 @@ impl AppState {
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.load_calendar_week(cx);
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 
@@ -130,6 +134,7 @@ impl AppState {
                     state.raise_notice(tr("settings.calendar.ics_connected"), None, cx);
                     state.refresh_calendar(cx);
                     state.load_calendar_week(cx);
+                    cx.emit(AppEvent::Refresh);
                     cx.notify();
                 })
                 .ok();
@@ -154,6 +159,7 @@ impl AppState {
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.load_calendar_week(cx);
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 
@@ -173,6 +179,7 @@ impl AppState {
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.load_calendar_week(cx);
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 
@@ -281,6 +288,7 @@ impl AppState {
         let mut accounts = load_calendar_accounts(&self.store);
         accounts.home = home;
         let _ = save_calendar_accounts(&self.store, &accounts);
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 
@@ -296,6 +304,7 @@ impl AppState {
             accounts.write_targets.push(target);
         }
         let _ = save_calendar_accounts(&self.store, &accounts);
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 
@@ -317,6 +326,7 @@ impl AppState {
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.load_calendar_week(cx);
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 
@@ -335,6 +345,7 @@ impl AppState {
         }
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 
@@ -344,6 +355,7 @@ impl AppState {
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.load_calendar_week(cx);
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 
@@ -357,6 +369,7 @@ impl AppState {
         self.google_connect_generation = self.google_connect_generation.wrapping_add(1);
         self.google_connect_pending = None;
         self.raise_notice(tr("settings.calendar.sign_in_cancelled"), None, cx);
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 
@@ -409,6 +422,7 @@ impl AppState {
                     }
                     state.google_connect_pending = Some(authorize_url.clone());
                     crate::external_browser::open_url(cx, &state.store, &authorize_url);
+                    cx.emit(AppEvent::Refresh);
                     cx.notify();
                     true
                 })
@@ -430,6 +444,7 @@ impl AppState {
                         args.insert("email".to_owned(), email);
                         state.raise_notice(tr_args("settings.calendar.connected", &args), None, cx);
                         state.refresh_calendar(cx);
+                        cx.emit(AppEvent::Refresh);
                         cx.notify();
                     })
                     .ok();
@@ -441,6 +456,7 @@ impl AppState {
                         }
                         state.google_connect_pending = None;
                         state.raise_notice(error, None, cx);
+                        cx.emit(AppEvent::Refresh);
                         cx.notify();
                     })
                     .ok();
@@ -452,6 +468,7 @@ impl AppState {
                         }
                         state.google_connect_pending = None;
                         state.raise_notice(tr("settings.calendar.sign_in_cancelled"), None, cx);
+                        cx.emit(AppEvent::Refresh);
                         cx.notify();
                     })
                     .ok();
