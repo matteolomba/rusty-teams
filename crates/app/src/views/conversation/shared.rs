@@ -148,7 +148,7 @@ impl ConversationView {
         };
         let resolved = self.tab_links.get(&tab.tab_id).map(String::as_str);
         match tab_action(&tab, resolved) {
-            TabAction::Browser(url) => cx.open_url(&url),
+            TabAction::Browser(url) => app_base::open_link::open_url(cx, &url),
             TabAction::ResolveLink => self.resolve_tab_link(tab, channel_id, cx),
         }
     }
@@ -163,7 +163,7 @@ impl ConversationView {
         let state = self.app.read(cx);
         let engine = state.engine.clone().filter(|_| !state.mode.demo);
         let Some(engine) = engine else {
-            cx.open_url(&fallback);
+            app_base::open_link::open_url(cx, &fallback);
             return;
         };
         let tab_id = tab.tab_id;
@@ -181,7 +181,7 @@ impl ConversationView {
                     }
                     None => fallback,
                 };
-                cx.open_url(&target);
+                app_base::open_link::open_url(cx, &target);
             })
             .ok();
         })
@@ -347,7 +347,7 @@ impl ConversationView {
             }
             SharedCommand::OpenInBrowser(index) => {
                 if let Some(entry) = self.library_entry(index) {
-                    cx.open_url(&entry.web_url);
+                    app_base::open_link::open_url(cx, &entry.web_url);
                 }
             }
             SharedCommand::Download(index) => {
@@ -368,7 +368,7 @@ impl ConversationView {
             SharedCommand::Upload => self.pick_upload(cx),
             SharedCommand::OpenSharePoint => {
                 if let Some(path) = &self.shared.path {
-                    cx.open_url(path.current_web_url());
+                    app_base::open_link::open_url(cx, path.current_web_url());
                 }
             }
             SharedCommand::OpenItem(index) => {
@@ -383,7 +383,7 @@ impl ConversationView {
                         DownloadSource::Share,
                         cx,
                     ),
-                    SharedContent::Link(url) => cx.open_url(&url),
+                    SharedContent::Link(url) => app_base::open_link::open_url(cx, &url),
                 }
             }
             SharedCommand::JumpToPost(index) => {

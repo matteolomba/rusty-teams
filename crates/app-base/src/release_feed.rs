@@ -385,17 +385,9 @@ pub fn find_release(
 ) -> Task<Result<Option<TaggedRelease>, String>> {
     let client = cx.http_client();
     cx.background_executor().spawn(async move {
-        let releases: Vec<Release> = serde_json::from_slice(
-            &get(
-                &client,
-                RELEASES_URL,
-                &METADATA_HOSTS,
-                None,
-                MAX_METADATA_SIZE,
-            )
-            .await?,
-        )
-        .map_err(|error| error.to_string())?;
+        let releases: Vec<Release> =
+            serde_json::from_slice(&get(&client, RELEASES_URL, None).await?)
+                .map_err(|error| error.to_string())?;
         Ok(
             newest_release(running_tag, &releases).map(|release| TaggedRelease {
                 tag: release.tag_name.clone(),

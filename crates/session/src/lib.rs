@@ -10,8 +10,9 @@ mod request;
 mod scope;
 mod session;
 mod transport;
+pub mod trusted_url;
 
-pub use app::{App, Target, find_app_tab, has_login_tab, is_login_url};
+pub use app::{App, MCAS_SUFFIX, Target, find_app_tab, has_login_tab, is_login_url, is_mcas_url};
 pub use error::{Error, INTERACTIVE_MFA_CODE, Result};
 pub use events::{TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
 pub use host_check::{TOKEN_DOMAINS, host_in_domain, https_url, may_carry_token};

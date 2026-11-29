@@ -383,6 +383,86 @@ settings:
       en: Google Calendar
       de: Google Kalender
       it: Google Calendar
+    google_client_status_title:
+      en: OAuth client
+      de: OAuth-Client
+      it: Client OAuth
+    google_client_status_own:
+      en: Your client
+      de: Eigener Client
+      it: Tuo client
+    google_client_status_builtin:
+      en: Built-in client, or TEAMS_GOOGLE_CLIENT_ID when set
+      de: Eingebauter Client, oder TEAMS_GOOGLE_CLIENT_ID, wenn gesetzt
+      it: Client integrato, oppure TEAMS_GOOGLE_CLIENT_ID se impostato
+    google_client_status_missing:
+      en: No client yet. Save one here, or use a build that includes one.
+      de: Noch kein Client. Hier einen speichern, oder einen Build mit eingebautem Client verwenden.
+      it: Nessun client. Salvarne uno qui oppure usare una build che lo includa.
+    google_client_id:
+      en: Client ID
+      de: Client-ID
+      it: ID client
+    google_client_secret:
+      en: Client secret
+      de: Clientschlüssel
+      it: Chiave segreta client
+    google_client_secret_kept:
+      en: A secret is saved. Leave this empty to keep it.
+      de: Ein Schlüssel ist gespeichert. Leer lassen behält ihn.
+      it: Una chiave è salvata. Lascia vuoto per mantenerla.
+    google_client_save:
+      en: Save
+      de: Speichern
+      it: Salva
+    google_client_reset:
+      en: Use built-in client
+      de: Eingebauten Client verwenden
+      it: Usa il client integrato
+    google_client_saved:
+      en: Saved. Connect Google uses this client.
+      de: Gespeichert. «Google verbinden» nutzt diesen Client.
+      it: Salvato. Connetti Google userà questo client.
+    google_client_saved_reconnect:
+      en: Saved. Connect Google again. Existing tokens belong to the previous client.
+      de: Gespeichert. Google erneut verbinden. Bestehende Tokens gehören zum vorherigen Client.
+      it: Salvato. Connetti di nuovo Google. I token esistenti appartengono al client precedente.
+    google_client_cleared:
+      en: Cleared. Connect uses the built-in client again.
+      de: Zurückgesetzt. Verbinden nutzt wieder den eingebauten Client.
+      it: Rimosso. La connessione userà di nuovo il client integrato.
+    google_client_cleared_reconnect:
+      en: Cleared. Connect Google again. Existing tokens belong to the previous client.
+      de: Zurückgesetzt. Google erneut verbinden. Bestehende Tokens gehören zum vorherigen Client.
+      it: Rimosso. Connetti di nuovo Google. I token esistenti appartengono al client precedente.
+    google_client_secret_required:
+      en: Enter the client secret. A saved secret can be left blank.
+      de: Clientschlüssel eintragen. Ein gespeicherter Schlüssel darf leer bleiben.
+      it: Inserisci la chiave segreta del client. Una chiave salvata può essere lasciata vuota.
+    google_client_save_failed:
+      en: The Google client could not be saved.
+      de: Der Google-Client konnte nicht gespeichert werden.
+      it: Impossibile salvare il client Google.
+    google_client_guide_1:
+      en: "1. Open https://console.cloud.google.com/ and choose a project."
+      de: "1. https://console.cloud.google.com/ öffnen und ein Projekt wählen."
+      it: "1. Apri https://console.cloud.google.com/ e scegli un progetto."
+    google_client_guide_2:
+      en: "2. Enable the Google Calendar API."
+      de: "2. Google Calendar API aktivieren."
+      it: "2. Abilita l'API Google Calendar."
+    google_client_guide_3:
+      en: "3. Google Auth Platform (OAuth consent screen): External. Add the calendar and userinfo.email scopes. Under Audience, add your Google account as a test user, or publish the app."
+      de: "3. Google Auth Platform (OAuth-Zustimmungsbildschirm): Extern. Bereiche calendar und userinfo.email hinzufügen. Unter «Zielgruppe» das eigene Google-Konto als Testnutzer eintragen oder die App veröffentlichen."
+      it: "3. Google Auth Platform (schermata di consenso OAuth): Esterno. Aggiungi gli ambiti calendar e userinfo.email. In Pubblico, aggiungi il tuo account Google come utente di prova o pubblica l'app."
+    google_client_guide_4:
+      en: "4. Clients, then Create client (older consoles: Credentials, OAuth client ID), application type Desktop. Do not set a redirect URI. The app uses http://127.0.0.1 on a free port."
+      de: "4. Clients, dann Client erstellen (ältere Konsolen: Anmeldedaten, OAuth-Client-ID), Anwendungstyp Desktop. Keine Redirect-URI setzen. Die App nutzt http://127.0.0.1 mit einem freien Port."
+      it: "4. Client, poi Crea client (console precedenti: Credenziali, ID client OAuth), tipo di applicazione Desktop. Non impostare un URI di reindirizzamento. L'app usa http://127.0.0.1 su una porta libera."
+    google_client_guide_5:
+      en: "5. Paste the client ID and client secret here, save, then choose Connect Google."
+      de: "5. Client-ID und Clientschlüssel hier eintragen, speichern, dann «Google verbinden»."
+      it: "5. Incolla qui ID e chiave segreta del client, salva, poi scegli Connetti Google."
     caldav_title:
       en: CalDAV calendar
       de: CalDAV-Kalender

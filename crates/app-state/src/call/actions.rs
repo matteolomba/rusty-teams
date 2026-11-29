@@ -549,6 +549,10 @@ impl AppState {
                 self.raise_notice(localize_notice(&text), None, cx);
                 return;
             }
+            CallUpdate::WhiteboardUrl(url) => {
+                app_base::open_link::open_url(cx, &url);
+                return;
+            }
             CallUpdate::BreakoutMove(moved) => {
                 self.begin_breakout_move(moved, cx);
                 return;

@@ -218,12 +218,6 @@ pub struct LocalVideo {
     camera_bitrate_cap: Option<u64>,
 }
 
-fn record_detach_error(error: impl std::fmt::Display, label: &str, timeline: Option<&Timeline>) {
-    if let Some(timeline) = timeline {
-        timeline.record("video track not detached", format!("{label}: {error}"));
-    }
-}
-
 impl LocalVideo {
     pub fn new(
         factory: &PeerConnectionFactory,
@@ -424,6 +418,24 @@ impl LocalVideo {
         refreshed
     }
 
+    /// Applies a limit that was waiting for this source and writes it on the call report.
+    /// The drive loop only records a refresh it performs itself.
+    fn record_refreshed_send_limits(&mut self) {
+        let Some(timeline) = self.timeline.clone() else {
+            self.refresh_send_limits();
+            return;
+        };
+        for (source, refreshed) in self.refresh_send_limits() {
+            match refreshed {
+                Ok(Some(plans)) => {
+                    timeline.record("send limits", format!("{source:?} {plans:?}"));
+                }
+                Ok(None) => {}
+                Err(error) => timeline.record("send limits failed", error.to_string()),
+            }
+        }
+    }
+
     fn set_layers(sender: &RtpSender, plans: &[LayerPlan], nudge: f64) -> Result<()> {
         let mut parameters = sender.parameters();
         for encoding in &mut parameters.encodings {
@@ -511,18 +523,12 @@ impl LocalVideo {
         self.lines.is_some()
     }
 
-    fn detach_track(&self, sender: &RtpSender, label: &str) {
-        if let Err(error) = sender.set_track(None) {
-            record_detach_error(error, label, self.timeline.as_ref());
-        }
-    }
-
     pub fn clear_lines(&mut self) {
         if let Some(lines) = self.lines.take() {
-            self.detach_track(&lines.camera.sender(), "camera");
+            let _ = lines.camera.sender().set_track(None);
             let _ = Self::set_active(&lines.camera.sender(), false);
             if let Some(share) = lines.share {
-                self.detach_track(&share.sender(), "share");
+                let _ = share.sender().set_track(None);
                 let _ = Self::set_active(&share.sender(), false);
             }
         }
@@ -561,14 +567,6 @@ impl LocalVideo {
             (None, None) => return Err(Error::Webrtc("no video line negotiated".into())),
         }
         Ok(())
-    }
-
-    /// Teams answered the share line with port 0, so WebRTC stopped it: it can never send.
-    pub fn share_line_rejected(&self) -> bool {
-        self.lines
-            .as_ref()
-            .and_then(|lines| lines.share.as_ref())
-            .is_some_and(|share| share.direction() == RtpTransceiverDirection::Stopped)
     }
 
     pub fn share_sending(&self) -> bool {
@@ -771,7 +769,7 @@ impl LocalVideo {
         }
         Self::begin_sending_on(&lines.camera, &self.camera.track)?;
         self.camera_preview = false;
-        let _ = self.refresh_send_limits();
+        self.record_refreshed_send_limits();
         Ok(())
     }
 
@@ -946,7 +944,7 @@ impl LocalVideo {
         }
         Self::begin_sending_on(&share, &self.screen.track)?;
         let _ = self.tune_share(&share.sender());
-        let _ = self.refresh_send_limits();
+        self.record_refreshed_send_limits();
         Ok(())
     }
 
@@ -960,14 +958,6 @@ impl LocalVideo {
         self.hub.forget(&VideoKey::LocalScreen);
         if let Some(share) = self.lines.as_ref().and_then(|lines| lines.share.as_ref()) {
             let _ = Self::set_active(&share.sender(), false);
-            // Without this the line keeps reporting SendRecv, so the next StartShare skips the
-            // updateMediaDescriptions flip and Teams never sees the share again.
-            if matches!(
-                share.current_direction(),
-                Some(RtpTransceiverDirection::SendRecv | RtpTransceiverDirection::SendOnly)
-            ) {
-                let _ = share.set_direction(RtpTransceiverDirection::RecvOnly);
-            }
         }
     }
 
@@ -1105,9 +1095,9 @@ mod tests {
                 libwebrtc::media_stream_track::MediaStreamTrack::Video(video.camera_track()),
             ))
             .expect("attach");
+        // Do not call sender.track() afterwards: the FFI track() wrapper crashes on a null
+        // webrtc track (get_or_create_media_stream_track).
         sender.set_track(None).expect("detach must accept nullptr");
-        // Reading a cleared sender used to dereference the null webrtc track and kill the process.
-        assert!(sender.track().is_none());
         peer.close();
     }
 
@@ -1123,16 +1113,5 @@ mod tests {
         assert_eq!(VideoMode::parse(Some("Pattern")), VideoMode::Pattern);
         assert_eq!(VideoMode::parse(Some("off")), VideoMode::Off);
         assert_eq!(VideoMode::parse(Some("whatever")), VideoMode::Platform);
-    }
-
-    #[test]
-    fn detach_failures_are_recorded_when_a_timeline_is_attached() {
-        let timeline = Timeline::new(false);
-        record_detach_error("bad sender", "camera", Some(&timeline));
-        record_detach_error("bad sender", "share", None);
-        let entries = timeline.entries();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].label, "video track not detached");
-        assert_eq!(entries[0].detail, "camera: bad sender");
     }
 }

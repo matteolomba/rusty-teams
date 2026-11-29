@@ -23,12 +23,6 @@ pub(super) fn video_possible(remote_set: bool, layout: Layout, path: MediaPath) 
     remote_set && !(layout == Layout::OneToOne && path == MediaPath::Mixer)
 }
 
-/// A direct 1:1 whose share line Teams rejected cannot share on it, and this client cannot move
-/// the call to the mixer by itself: say so instead of failing on the stopped line.
-pub(super) fn direct_share_refused(direct: bool, sharing: bool, share_line_rejected: bool) -> bool {
-    direct && !sharing && share_line_rejected
-}
-
 /// Re-queuing while `next` is set spins the call task (defer -> pending -> defer...).
 pub(super) fn camera_may_start(pending: bool, next_is_some: bool, possible: bool) -> bool {
     pending && !next_is_some && possible
@@ -282,31 +276,25 @@ pub(super) fn tell_bound_camera(
     remote: &RemoteCall,
     links: &BTreeMap<String, String>,
     local_video: &LocalVideo,
-    all_mids: &[String],
     request_id: &mut u32,
     timeline: &Timeline,
 ) {
     let mid = local_video
         .camera_mid()
         .unwrap_or_else(|| CAMERA_MID.to_owned());
-    let suffix = if local_video.camera_on() {
-        ";v_2"
-    } else {
-        ";v_1"
-    };
-    let tag = negotiation_tag(&remote.participant.participant_id, suffix);
-    let descriptions = media_descriptions(
-        all_mids,
+    tell_media_descriptions(
+        remote,
+        links,
         MediaDescription::camera_line(mid, local_video.camera_on()),
+        request_id,
+        timeline,
     );
-    tell_media_descriptions(remote, links, descriptions, Some(tag), request_id, timeline);
 }
 
 pub(super) fn tell_bound_share(
     remote: &RemoteCall,
     links: &BTreeMap<String, String>,
     local_video: &LocalVideo,
-    all_mids: &[String],
     request_id: &mut u32,
     timeline: &Timeline,
 ) {
@@ -316,9 +304,13 @@ pub(super) fn tell_bound_share(
     let mid = local_video
         .share_mid()
         .unwrap_or_else(|| SHARE_MID.to_owned());
-    let tag = negotiation_tag(&remote.participant.participant_id, ";ss_1");
-    let descriptions = media_descriptions(all_mids, MediaDescription::share_line(mid, true));
-    tell_media_descriptions(remote, links, descriptions, Some(tag), request_id, timeline);
+    tell_media_descriptions(
+        remote,
+        links,
+        MediaDescription::share_line(mid, true),
+        request_id,
+        timeline,
+    );
 }
 
 pub(super) async fn camera_devices(mode: VideoMode) -> Vec<CameraDevice> {
@@ -363,13 +355,11 @@ pub(super) const SHARE_THUMBNAIL_HEIGHT: u32 = 180;
 pub(super) fn announce_share(control: &CallControl, source: &ShareSource) {
     control.send(CallUpdate::ShareKind(Some(source.kind)));
     control.send(CallUpdate::LocalShare(Some(source.label())));
-    control.send(CallUpdate::LocalShareSource(Some(source.clone())));
 }
 
 pub(super) fn clear_share(control: &CallControl) {
     control.send(CallUpdate::ShareKind(None));
     control.send(CallUpdate::LocalShare(None));
-    control.send(CallUpdate::LocalShareSource(None));
 }
 
 pub(super) fn refresh_share_sources(
@@ -448,45 +438,10 @@ pub(super) fn refresh_share_sources(
     });
 }
 
-/// The web client sends every line it knows: the changed ones with their labels and directions, all
-/// others `recvonly`. Sending only the changed line lets Teams reset the others.
-pub(super) fn media_descriptions(
-    all_mids: &[String],
-    changed: MediaDescription,
-) -> Vec<MediaDescription> {
-    media_descriptions_many(all_mids, vec![changed])
-}
-
-pub(super) fn media_descriptions_many(
-    all_mids: &[String],
-    changed: Vec<MediaDescription>,
-) -> Vec<MediaDescription> {
-    let mut descriptions: Vec<MediaDescription> = all_mids
-        .iter()
-        .filter(|mid| !changed.iter().any(|line| line.mid == **mid))
-        .map(|mid| MediaDescription {
-            mid: mid.clone(),
-            direction: "recvonly",
-            label: None,
-        })
-        .collect();
-    descriptions.extend(changed);
-    descriptions
-}
-
-pub(super) fn negotiation_tag(participant_id: &str, suffix: &str) -> String {
-    format!("{participant_id}{suffix}")
-}
-
-pub(super) fn share_stop_suffix(camera_on: bool) -> &'static str {
-    if camera_on { ";v_2" } else { ";v_1" }
-}
-
 pub(super) fn tell_media_descriptions(
     remote: &RemoteCall,
     links: &BTreeMap<String, String>,
-    descriptions: Vec<MediaDescription>,
-    negotiation_tag: Option<String>,
+    description: MediaDescription,
     request_id: &mut u32,
     timeline: &Timeline,
 ) {
@@ -499,9 +454,12 @@ pub(super) fn tell_media_descriptions(
     let signaling = remote.signaling.clone();
     let timeline = timeline.clone();
     tokio::spawn(async move {
-        let sent = format!("{} line(s) request {request_id}", descriptions.len());
+        let sent = format!(
+            "{} {} request {request_id}",
+            description.mid, description.direction
+        );
         if let Err(error) = signaling
-            .update_media_descriptions(&url, &descriptions, request_id, negotiation_tag.as_deref())
+            .update_media_descriptions(&url, &[description], request_id)
             .await
         {
             timeline.record("updateMediaDescriptions failed", format!("{sent}: {error}"));
@@ -646,51 +604,5 @@ pub(super) async fn apply_background(
 pub(super) fn send_receive_change(control: &CallControl, change: ReceiveChange) {
     if let Some(sharer) = change.screen_sharer {
         control.send(CallUpdate::ScreenShare(sharer));
-    }
-}
-
-#[cfg(test)]
-mod media_description_tests {
-    use super::*;
-
-    #[test]
-    fn a_flip_describes_every_line() {
-        let mids = ["0".to_owned(), "1".to_owned(), "11".to_owned()];
-        let all = media_descriptions(&mids, MediaDescription::share_line("11", true));
-        assert_eq!(all.len(), mids.len());
-        assert_eq!(all[0].mid, "0");
-        assert_eq!(all[0].direction, "recvonly");
-        assert_eq!(all[1].direction, "recvonly");
-        assert_eq!(all[2].mid, "11");
-        assert_eq!(all[2].direction, "sendonly");
-        assert_eq!(all[2].label, Some("applicationsharing-video"));
-    }
-
-    #[test]
-    fn a_publish_off_flip_can_stop_camera_and_share_together() {
-        let mids = ["0".to_owned(), "1".to_owned(), "11".to_owned()];
-        let changed = vec![
-            MediaDescription::camera_line("1", false),
-            MediaDescription::share_line("11", false),
-        ];
-        let all = media_descriptions_many(&mids, changed);
-        assert_eq!(all.len(), mids.len());
-        assert_eq!(all[0].direction, "recvonly");
-        assert_eq!(all[1].mid, "1");
-        assert_eq!(all[1].direction, "recvonly");
-        assert_eq!(all[2].mid, "11");
-        assert_eq!(all[2].direction, "recvonly");
-    }
-
-    #[test]
-    fn the_tag_is_the_participant_id_plus_the_change_suffix() {
-        assert_eq!(negotiation_tag("p1", ";ss_1"), "p1;ss_1");
-        assert_eq!(negotiation_tag("p1", ";v_2"), "p1;v_2");
-    }
-
-    #[test]
-    fn stopping_a_share_falls_back_to_the_camera_or_idle_tag() {
-        assert_eq!(share_stop_suffix(true), ";v_2");
-        assert_eq!(share_stop_suffix(false), ";v_1");
     }
 }

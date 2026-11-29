@@ -225,10 +225,7 @@ fn create_windows(title: &str) -> windows::core::Result<HashMap<App, HWND>> {
 }
 
 fn load(shared: &Rc<Shared>) {
-    shared.init_gate.begin();
-    let outcome = create_views(shared, |app| app.start_url());
-    let deferred = shared.init_gate.end();
-    match outcome {
+    match create_views(shared, |app| app.start_url(false)) {
         Ok(()) => shared.state.send_modify(|state| {
             state.ready = true;
             state.failure = None;
@@ -431,7 +428,7 @@ fn watch_loads(
 }
 
 fn is_running_app(app: App, url: &str) -> bool {
-    app.origins().iter().any(|origin| url.starts_with(origin)) && !app.is_park_url(url)
+    app.is_app_url(url) && !app.is_park_url(url)
 }
 
 fn park(shared: &Shared, app: App) {
@@ -442,7 +439,7 @@ fn park(shared: &Shared, app: App) {
         // SAFETY: `webview` is the live owned webview from webview_of and the park URL HSTRING
         // stays alive until Navigate returns.
         unsafe {
-            let _ = webview.Navigate(&HSTRING::from(app.park_url()));
+            let _ = webview.Navigate(&HSTRING::from(app.park_url(false)));
         }
     }
 }
@@ -581,7 +578,7 @@ fn source_of(webview: &ICoreWebView2) -> String {
 fn on_source_changed(shared: &Shared, app: App, url: String) {
     let window = shared.windows[&app];
     let login = is_login_url(&url);
-    let on_app = app.origins().iter().any(|origin| url.starts_with(origin));
+    let on_app = app.is_app_url(&url);
     shared.state.send_modify(|state| {
         state.urls.insert(app, url);
     });
@@ -736,7 +733,7 @@ fn wake(shared: &Rc<Shared>, app: App) {
         let _ = if is_running_app(app, &url) {
             webview.Reload()
         } else {
-            webview.Navigate(&HSTRING::from(app.start_url()))
+            webview.Navigate(&HSTRING::from(app.start_url(false)))
         };
     }
 }
@@ -859,9 +856,9 @@ fn wake_views(shared: &Rc<Shared>, full: Option<App>) {
     shared.init_gate.begin();
     let outcome = create_views(shared, |app| {
         if Some(app) == full {
-            app.start_url()
+            app.start_url(false)
         } else {
-            app.park_url()
+            app.park_url(false)
         }
     });
     let deferred = shared.init_gate.end();

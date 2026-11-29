@@ -3,12 +3,13 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
 
+use session::trusted_url::{MICROSOFT_HOSTS, is_trusted_https_url};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    NavigationCompletedEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
-    take_pwstr,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    NewWindowRequestedEventHandler, SourceChangedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -18,12 +19,13 @@ use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HRESULT, HSTRING, Interface, PCWSTR, PWSTR, w};
+use windows::core::{BOOL, HRESULT, HSTRING, Interface, PCWSTR, PWSTR, w};
 
 use crate::embed::{EmbedEvent, EmbedSpec};
 use crate::geometry::{EmbedBounds, local_cutouts};
 use crate::guards::{EventSubscriptions, OwnerRefs};
 use crate::host::environment_options;
+use crate::host_dialog::block_app_launch;
 
 const CONTAINER_CLASS: PCWSTR = w!("RustyTeamsEmbedContainer");
 const OWNER_SUBCLASS_ID: usize = 0x5254_4542;
@@ -246,10 +248,11 @@ fn attach(embed: &SharedEmbed, controller: ICoreWebView2Controller) -> windows::
             })?;
         webview.Settings()?.SetIsStatusBarEnabled(false)?;
     }
-    let mut subscriptions = EventSubscriptions::default();
-    watch_source(&webview, events.clone(), &mut subscriptions)?;
-    watch_loaded(&webview, events.clone(), &mut subscriptions)?;
-    forward_new_windows(&webview, events, &mut subscriptions)?;
+    keep_on_microsoft_hosts(&webview)?;
+    block_app_launch(&webview)?;
+    watch_source(&webview, events.clone())?;
+    watch_loaded(&webview, events.clone())?;
+    forward_new_windows(&webview, events)?;
     embed.borrow_mut().view = Some(EmbedView {
         controller,
         webview: webview.clone(),
@@ -473,6 +476,23 @@ fn watch_source(
     Ok(())
 }
 
+/// The embed shares the Teams profile and its single sign-on, so it may only show Microsoft pages.
+fn keep_on_microsoft_hosts(webview: &ICoreWebView2) -> windows::core::Result<()> {
+    let handler = NavigationStartingEventHandler::create(Box::new(|_, arguments| {
+        let Some(arguments) = arguments else {
+            return Ok(());
+        };
+        let mut target = PWSTR::null();
+        unsafe { arguments.Uri(&mut target) }?;
+        if !is_trusted_https_url(&take_pwstr(target), &MICROSOFT_HOSTS) {
+            unsafe { arguments.SetCancel(true) }?;
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    unsafe { webview.add_NavigationStarting(&handler, &mut token) }
+}
+
 fn watch_loaded(
     webview: &ICoreWebView2,
     events: UnboundedSender<EmbedEvent>,
@@ -501,11 +521,16 @@ fn forward_new_windows(
             return Ok(());
         };
         let mut target = PWSTR::null();
+        let mut user_initiated = BOOL::default();
         unsafe {
             arguments.Uri(&mut target)?;
+            arguments.IsUserInitiated(&mut user_initiated)?;
             arguments.SetHandled(true)?;
         }
-        let _ = events.send(EmbedEvent::NewWindow(take_pwstr(target)));
+        let target = take_pwstr(target);
+        if user_initiated.as_bool() {
+            let _ = events.send(EmbedEvent::NewWindow(target));
+        }
         Ok(())
     }));
     let mut token = 0;

@@ -275,7 +275,7 @@ impl ConversationView {
                     self.select_occurrence(index, cx);
                 }
             }
-            (_, Some(url)) => cx.open_url(url),
+            (_, Some(url)) => app_base::open_link::open_url(cx, url),
             (_, None) => {}
         }
     }
@@ -479,7 +479,7 @@ impl ConversationView {
             RecapCommand::Retry => self.select_occurrence(self.recap.selected, cx),
             RecapCommand::Play => {
                 if let Some(occurrence) = self.selected_occurrence() {
-                    cx.open_url(&occurrence.recording_url);
+                    app_base::open_link::open_url(cx, &occurrence.recording_url);
                 }
             }
             RecapCommand::Download(download) => self.pick_save_target(download, cx),

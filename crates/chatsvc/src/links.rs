@@ -1,7 +1,9 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
+use session::trusted_url::{HostRule, trusted_https_url};
 use session::{Method, Request};
+use url::Url;
 
 use crate::error::{Error, Result};
 use crate::messages::{ConversationRef, MessageTransport, Messages, encode, ensure_success};
@@ -11,8 +13,10 @@ pub const LINK_PROXY_HOST_SUFFIX: &str = ".asyncgw.teams.microsoft.com";
 const LIST_VIEW: &str = "msnp24Equivalent";
 const HOSTED_CONTENTS_SEGMENT: &str = "/hostedContents/";
 const HOSTED_URL_KEY: &str = ",url=";
-const AMS_HOST_SUFFIX: &str = ".asm.skype.com";
-const AMS_OBJECTS_PATH: &str = "/v1/objects/";
+const LINK_PROXY_HOSTS: [HostRule; 1] = [HostRule::Domain("asyncgw.teams.microsoft.com")];
+const AMS_HOSTS: [HostRule; 1] = [HostRule::Domain("asm.skype.com")];
+const AMS_OBJECT_HOSTS: [HostRule; 2] = [AMS_HOSTS[0], LINK_PROXY_HOSTS[0]];
+const OBJECTS_PATH: &str = "/v1/objects/";
 const VIEWS_SEGMENT: &str = "/views/";
 const FULL_SIZE_VIEW_PREFIX: &str = "imgpsh_fullsize";
 /// The view Teams opens in its image viewer; `_anim` keeps animated GIFs moving.
@@ -43,12 +47,7 @@ pub struct LinkImage {
 
 /// The Teams link-preview proxy, the only host a preview image request may carry the token to.
 pub fn is_link_image_url(url: &str) -> bool {
-    session::https_url(url).is_some_and(|parsed| {
-        parsed.port().is_none()
-            && parsed
-                .host_str()
-                .is_some_and(|host| host.ends_with(LINK_PROXY_HOST_SUFFIX))
-    })
+    trusted_https_url(url, &LINK_PROXY_HOSTS).is_some()
 }
 
 /// The AMS image behind a Graph chat `hostedContents/{id}/$value` link: the id encodes `id=..,type=..,url=<AMS url>`.
@@ -61,18 +60,19 @@ pub fn hosted_content_image_url(graph_url: &str) -> Option<String> {
         .ok()?;
     let decoded = String::from_utf8(bytes).ok()?;
     let (_, url) = decoded.split_once(HOSTED_URL_KEY)?;
-    (is_link_image_url(url) || is_ams_image_url(url)).then(|| url.to_owned())
+    (is_link_image_url(url) || is_ams_image_url(url))
+        .then(|| Url::parse(url).ok())
+        .flatten()
+        .map(String::from)
 }
 
 /// An AMS object view (`https://*.asm.skype.com/v1/objects/...`), the inline images of chat service messages.
 pub fn is_ams_image_url(url: &str) -> bool {
-    session::https_url(url).is_some_and(|parsed| {
-        parsed.port().is_none()
-            && parsed.path().starts_with(AMS_OBJECTS_PATH)
-            && parsed
-                .host_str()
-                .is_some_and(|host| host.ends_with(AMS_HOST_SUFFIX))
-    })
+    trusted_ams_image_url(url).is_some()
+}
+
+pub fn trusted_ams_image_url(url: &str) -> Option<Url> {
+    trusted_https_url(url, &AMS_HOSTS).filter(|parsed| parsed.path().starts_with(OBJECTS_PATH))
 }
 
 /// The full-resolution view of the AMS image at `url` (a plain AMS view or a Graph `hostedContents` link to one).
@@ -81,15 +81,9 @@ pub fn is_ams_image_url(url: &str) -> bool {
 pub fn ams_full_size_url(url: &str) -> Option<String> {
     let decoded = hosted_content_image_url(url);
     let url = decoded.as_deref().unwrap_or(url);
-    let is_object = |host: &str, path: &str| {
-        path.starts_with("v1/objects/")
-            && (host.ends_with(AMS_HOST_SUFFIX) || host.ends_with(LINK_PROXY_HOST_SUFFIX))
-    };
-    let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
-    if !is_object(host, path) {
-        return None;
-    }
-    let (object, view) = url.rsplit_once(VIEWS_SEGMENT)?;
+    let parsed = trusted_https_url(url, &AMS_OBJECT_HOSTS)
+        .filter(|parsed| parsed.path().starts_with(OBJECTS_PATH))?;
+    let (object, view) = parsed.as_str().rsplit_once(VIEWS_SEGMENT)?;
     let still_picture = view.starts_with("img") && !view.contains(['/', '?', '#']);
     (still_picture && !view.starts_with(FULL_SIZE_VIEW_PREFIX))
         .then(|| format!("{object}{VIEWS_SEGMENT}{FULL_SIZE_VIEW}"))
@@ -184,12 +178,15 @@ impl<T: MessageTransport> Messages<T> {
     }
 
     pub async fn link_image(&self, url: &str) -> Result<LinkImage> {
-        if !is_link_image_url(url) {
+        let Some(url) = trusted_https_url(url, &LINK_PROXY_HOSTS) else {
             return Err(Error::UnexpectedAnswer(format!(
                 "not a link preview image url: {url}"
             )));
-        }
-        let answer = self.transport.send(Request::binary_get(url)).await?;
+        };
+        let answer = self
+            .transport
+            .send(Request::binary_get(url.as_str()))
+            .await?;
         ensure_success(&answer)?;
         decoded_image(&answer.body)
     }
@@ -366,6 +363,25 @@ mod tests {
         assert!(!is_link_image_url(
             "http://de-prod.asyncgw.teams.microsoft.com/x"
         ));
+        for bypass in [
+            "https://evil.example\\.asyncgw.teams.microsoft.com/x",
+            "https://de-prod.asyncgw.teams.microsoft.com:x@evil.example/",
+        ] {
+            assert!(!is_link_image_url(bypass), "{bypass}");
+        }
+    }
+
+    #[test]
+    fn ams_checks_see_the_host_the_request_goes_to() {
+        for bypass in [
+            "https://evil.example#.asm.skype.com/v1/objects/a",
+            "https://evil.example?.asm.skype.com/v1/objects/a",
+            "https://evil.example\\.asm.skype.com/v1/objects/a",
+            "https://eu-api.asm.skype.com@evil.example/v1/objects/a",
+        ] {
+            assert!(!is_ams_image_url(bypass), "{bypass}");
+            assert_eq!(ams_full_size_url(&format!("{bypass}/views/imgo")), None);
+        }
     }
 
     /// Regression: the HTTP client reads `\` as a path separator, so these went to evil.com with the token.

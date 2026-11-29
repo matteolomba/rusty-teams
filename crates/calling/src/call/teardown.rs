@@ -28,7 +28,6 @@ pub(super) async fn stop_local_publish(
     local_video: &mut LocalVideo,
     remote: &RemoteCall,
     media_links: &BTreeMap<String, String>,
-    all_mids: &[String],
     request_id: &mut u32,
     control: &CallControl,
     timeline: &Timeline,
@@ -49,30 +48,27 @@ pub(super) async fn stop_local_publish(
     let Some(url) = media_links.get("updateMediaDescriptions").cloned() else {
         return;
     };
-    let mut changed = Vec::new();
+    let mut descriptions = Vec::new();
     if was_camera {
-        changed.push(MediaDescription::camera_line(
+        descriptions.push(MediaDescription::camera_line(
             camera_mid.unwrap_or_else(|| CAMERA_MID.to_owned()),
             false,
         ));
     }
     if was_sharing {
-        changed.push(MediaDescription::share_line(
+        descriptions.push(MediaDescription::share_line(
             share_mid.unwrap_or_else(|| SHARE_MID.to_owned()),
             false,
         ));
     }
-    if changed.is_empty() {
+    if descriptions.is_empty() {
         return;
     }
-    let descriptions = super::media_descriptions_many(all_mids, changed);
-    let suffix = if was_sharing { ";ss_1" } else { ";v_1" };
-    let tag = super::negotiation_tag(&remote.participant.participant_id, suffix);
     *request_id += 1;
     let id = *request_id;
     match remote
         .signaling
-        .update_media_descriptions(&url, &descriptions, id, Some(&tag))
+        .update_media_descriptions(&url, &descriptions, id)
         .await
     {
         Ok(()) => timeline.record(

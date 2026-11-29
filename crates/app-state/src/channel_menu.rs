@@ -402,7 +402,7 @@ impl AppState {
                 cx.write_to_clipboard(ClipboardItem::new_string(link));
                 self.raise_notice(tr(COPIED_TO_CLIPBOARD), None, cx);
             }
-            LinkUse::OpenInBrowser => cx.open_url(&link),
+            LinkUse::OpenInBrowser => app_base::open_link::open_url(cx, &link),
         }
     }
 

@@ -1,53 +1,9 @@
-use std::collections::{BTreeMap, HashMap};
-use std::sync::LazyLock;
+use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
+use session::trusted_url::{HostRule, trusted_https_url};
 use session::{ApiResponse, App, GRAPH, Method, Request, SPACES, Scope, Session};
-use tokio::sync::Mutex;
-use tokio::time::{Duration, sleep, timeout};
-
-static FLIP_ORDERS: LazyLock<Mutex<HashMap<String, u32>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-#[derive(Debug, PartialEq, Eq)]
-enum FlipTurn {
-    Ready,
-    Wait,
-    Stale,
-}
-
-fn flip_turn(next: u32, request_id: u32) -> FlipTurn {
-    if request_id < next {
-        FlipTurn::Stale
-    } else if request_id == next {
-        FlipTurn::Ready
-    } else {
-        FlipTurn::Wait
-    }
-}
-
-/// Teams applies the last `updateMediaDescriptions` it receives, so a later request must not pass
-/// an earlier one on the same link. Stale requests are dropped; a gap waits briefly for its turn.
-async fn wait_flip_turn(url: &str, request_id: u32) -> bool {
-    timeout(Duration::from_secs(5), async {
-        loop {
-            let mut orders = FLIP_ORDERS.lock().await;
-            let next = orders.entry(url.to_owned()).or_insert(1);
-            match flip_turn(*next, request_id) {
-                FlipTurn::Ready => {
-                    *next = request_id + 1;
-                    return true;
-                }
-                FlipTurn::Stale => return false,
-                FlipTurn::Wait => {}
-            }
-            drop(orders);
-            sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap_or(false)
-}
+use url::{Position, Url};
 
 use crate::captions::{self, BotAction};
 use crate::error::{Error, Result};
@@ -56,7 +12,6 @@ use crate::reaction::{DEFAULT_SKIN_TONE, Reaction, reaction_message};
 use crate::recording::{self, Consent, RecordingCommand, StartDetails};
 use crate::relay::ic3_scope;
 use crate::roster::MeetingRole;
-use crate::sdp;
 use crate::timeline::Timeline;
 use crate::transfer::{self, TransferTarget};
 use crate::trouter_events::{CallbackLinks, acceptance_links, acknowledgement_links};
@@ -72,9 +27,7 @@ const ENDPOINT_CAPABILITIES: u64 = 73463;
 const ONE_TO_ONE_THREAD_SUFFIX: &str = "@unq.gbl.spaces";
 const DIRECT_REQUIRED_FEATURES: &str = "nonByPass";
 const CLIENT_ENDPOINT_CAPABILITIES: u64 = 47150826;
-const BANDWIDTH_SEED: &str = r#"{"sendSideBWSeed":{"seedValueBitsPerSec":1500000}}"#;
-const ALLOWED_HOST_SUFFIXES: [&str; 2] =
-    [".flightproxy.teams.microsoft.com", ".teams.microsoft.com"];
+const TEAMS_HOSTS: [HostRule; 1] = [HostRule::Domain("teams.microsoft.com")];
 const BACKEND_SUFFIX: &str = ".skype.com";
 const AUTHZ_SCOPE_NAME: &str = "authorization.readwrite";
 const FLIGHTPROXY_EP: &str = "https://api.flightproxy.teams.microsoft.com/api/v2/ep";
@@ -106,6 +59,7 @@ const CALL_LINK_NAMES: [&str; 5] = [
     "redirection",
     "end",
 ];
+const AUDIO_MODALITIES: [&str; 1] = ["Audio"];
 pub(crate) const MEETING_MESSAGE_ID: &str = "0";
 const RAISE_HANDS: &str = "raiseHands";
 const CANCEL_CODE: i64 = 487;
@@ -190,28 +144,32 @@ impl Conversation {
     }
 }
 
-fn host_of(url: &str) -> Result<&str> {
-    url.strip_prefix("https://")
-        .and_then(|rest| rest.split(['/', '?']).next())
-        .map(|authority| authority.split(':').next().unwrap_or(authority))
-        .ok_or_else(|| Error::Signaling("link is not https".into()))
+fn plain_https(url: &str) -> Result<Url> {
+    Url::parse(url)
+        .ok()
+        .filter(|parsed| {
+            parsed.scheme() == "https"
+                && parsed.username().is_empty()
+                && parsed.password().is_none()
+                && parsed.port().is_none()
+                && parsed.host_str().is_some()
+        })
+        .ok_or_else(|| Error::Signaling("link is not plain https".into()))
 }
 
 /// Bearer requests only go to Teams hosts; links come from server answers.
-/// The host is parsed like the HTTP client reads it, so `\`, `#` or user info cannot hide another host.
 pub fn ensure_teams_url(url: &str) -> Result<()> {
-    let parsed =
-        session::https_url(url).ok_or_else(|| Error::Signaling("link is not https".into()))?;
-    let host = parsed.host_str().unwrap_or_default();
-    if ALLOWED_HOST_SUFFIXES
-        .iter()
-        .any(|suffix| host.ends_with(suffix))
-        || host == "teams.microsoft.com"
-    {
-        Ok(())
-    } else {
-        Err(Error::Signaling(format!("refusing link to host {host}")))
-    }
+    trusted_teams_url(url).map(|_| ())
+}
+
+fn trusted_teams_url(url: &str) -> Result<Url> {
+    trusted_https_url(url, &TEAMS_HOSTS).ok_or_else(|| {
+        let host = Url::parse(url)
+            .ok()
+            .and_then(|parsed| parsed.host_str().map(str::to_owned))
+            .unwrap_or_default();
+        Error::Signaling(format!("refusing link to host {host}"))
+    })
 }
 
 fn is_backend_host(host: &str) -> bool {
@@ -226,15 +184,12 @@ fn is_backend_host(host: &str) -> bool {
 
 /// Push links may name a backend host directly; the browser always reaches those through flightproxy.
 pub fn routed_url(url: &str) -> Result<String> {
-    let host = host_of(url)?;
+    let parsed = plain_https(url)?;
+    let host = parsed.host_str().unwrap_or_default();
     if !is_backend_host(host) {
-        ensure_teams_url(url)?;
-        return Ok(url.to_owned());
+        return Ok(trusted_teams_url(url)?.into());
     }
-    let rest = &url["https://".len()..];
-    let path = rest
-        .find(['/', '?'])
-        .map_or("", |position| &rest[position..]);
+    let path = &parsed[Position::BeforePath..];
     Ok(format!("{FLIGHTPROXY_EP}/{host}{path}"))
 }
 
@@ -545,12 +500,15 @@ impl Signaling {
         url: &str,
         descriptions: &[MediaDescription],
         request_id: u32,
-        negotiation_tag: Option<&str>,
     ) -> Result<()> {
-        if !wait_flip_turn(url, request_id).await {
-            return Ok(());
-        }
-        let body = update_media_descriptions_body(descriptions, request_id, negotiation_tag);
+        let body = json!({
+            "UpdateMediaDescriptions": {
+                "mediaDescriptions": {
+                    "descriptions": descriptions.iter().map(MediaDescription::wire).collect::<Vec<_>>(),
+                    "requestId": request_id,
+                },
+            },
+        });
         self.post_json("POST updateMediaDescriptions", url, body)
             .await
     }
@@ -844,8 +802,9 @@ impl Signaling {
     }
 
     async fn bot_command(&self, command_url: &str, body: Value, label: &str) -> Result<u16> {
+        let command_url = trusted_teams_url(command_url)?;
         let arguments = json!({
-            "url": command_url,
+            "url": command_url.as_str(),
             "body": body,
             "recorderResource": captions::RECORDER_RESOURCE,
             "recorderScope": captions::RECORDER_SCOPE,
@@ -1078,41 +1037,6 @@ pub(crate) fn endpoint_state() -> Value {
     })
 }
 
-fn video_mids(sdp: &str) -> Vec<String> {
-    sdp::parse(sdp)
-        .map(|parsed| {
-            parsed
-                .media
-                .into_iter()
-                .filter(|line| line.kind == "video")
-                .filter_map(|line| line.mid().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn initial_media_descriptions(sdp: &str) -> Vec<MediaDescription> {
-    video_mids(sdp)
-        .into_iter()
-        .enumerate()
-        .map(|(index, mid)| {
-            if index == 0 {
-                MediaDescription {
-                    mid,
-                    direction: "sendrecv",
-                    label: Some("main-video"),
-                }
-            } else {
-                MediaDescription {
-                    mid,
-                    direction: "recvonly",
-                    label: None,
-                }
-            }
-        })
-        .collect()
-}
-
 fn media_content(sdp: &str, media_leg_id: &str, with_descriptions: bool) -> Value {
     let mut content = json!({
         "contentType": SDP_CONTENT_TYPE,
@@ -1121,38 +1045,9 @@ fn media_content(sdp: &str, media_leg_id: &str, with_descriptions: bool) -> Valu
         "mediaLegId": media_leg_id,
     });
     if with_descriptions {
-        content["mediaDescriptions"] = json!({
-            "descriptions": initial_media_descriptions(sdp)
-                .iter()
-                .map(MediaDescription::wire)
-                .collect::<Vec<_>>(),
-            "requestId": 1,
-        });
-        content["applyChannelParameters"] = json!({
-            "multiChannelParameter": {
-                "mids": ["*"],
-                "mediaParameter": BANDWIDTH_SEED,
-            },
-        });
+        content["mediaDescriptions"] = json!({"descriptions": [], "requestId": 1});
     }
     content
-}
-
-fn update_media_descriptions_body(
-    descriptions: &[MediaDescription],
-    request_id: u32,
-    negotiation_tag: Option<&str>,
-) -> Value {
-    let mut media = json!({
-        "descriptions": descriptions.iter().map(MediaDescription::wire).collect::<Vec<_>>(),
-        "requestId": request_id,
-    });
-    if let Some(tag) = negotiation_tag {
-        // Teams uses the tag (participant id + ;v_2/;v_1/;ss_1) to match the roster's
-        // mdRequestId; without it the camera/share flip can be ignored.
-        media["negotiationTag"] = json!(tag);
-    }
-    json!({ "UpdateMediaDescriptions": { "mediaDescriptions": media } })
 }
 
 fn media_controller_links(callbacks: &CallbackLinks) -> Value {
@@ -1185,13 +1080,6 @@ impl InviteTarget {
 }
 
 fn invitation_media(invitation: &Invitation<'_>) -> Value {
-    // A test call is not a group offer. Teams rejects the seeded video descriptions on this
-    // scenario with `InvalidFinalAnswerMediaDescriptions`; the captured shape has an empty list.
-    if matches!(invitation.target, InviteTarget::Echo) {
-        let mut content = media_content(invitation.offer_sdp, invitation.media_leg_id, false);
-        content["mediaDescriptions"] = json!({"descriptions": [], "requestId": 1});
-        return content;
-    }
     if !invitation.is_direct() {
         return media_content(invitation.offer_sdp, invitation.media_leg_id, true);
     }
@@ -1440,7 +1328,7 @@ pub fn escalation_answer_body(
 ) -> Value {
     json!({
         "mediaAnswer": {
-            "callModalities": crate::hold::accepted_modalities(crate::hold::offer_sends_video(answer_sdp)),
+            "callModalities": AUDIO_MODALITIES,
             "sender": from.wire(),
             "links": {"mediaAcknowledgement": callbacks.call("mediaAcknowledgement")},
             "clientContentForMediaController": media_controller_links(callbacks),
@@ -1675,30 +1563,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flip_requests_run_in_order_or_are_dropped_as_stale() {
-        assert_eq!(flip_turn(1, 1), FlipTurn::Ready);
-        assert_eq!(flip_turn(1, 3), FlipTurn::Wait);
-        assert_eq!(flip_turn(1, 2), FlipTurn::Wait);
-        assert_eq!(flip_turn(2, 2), FlipTurn::Ready);
-        assert_eq!(flip_turn(3, 2), FlipTurn::Stale);
-    }
-    #[test]
-    fn media_flips_carry_the_negotiation_tag() {
-        let descriptions = [MediaDescription::share_line("11", true)];
-        let body = update_media_descriptions_body(&descriptions, 4, Some("p1;ss_1"));
-        let media = &body["UpdateMediaDescriptions"]["mediaDescriptions"];
-        assert_eq!(media["negotiationTag"], json!("p1;ss_1"));
-        assert_eq!(media["requestId"], json!(4));
-        assert_eq!(
-            media["descriptions"][0]["label"],
-            json!("applicationsharing-video")
-        );
-        assert!(update_media_descriptions_body(&descriptions, 4, None)["UpdateMediaDescriptions"]["mediaDescriptions"]
-            .get("negotiationTag")
-            .is_none());
-    }
-
-    #[test]
     fn raising_publishes_a_raise_hands_state_and_lowering_names_the_state() {
         let raised = raise_hand_body(json!({"id": "8:orgid:me"}), 4);
         assert_eq!(raised["publishedState"]["stateType"], "raiseHands");
@@ -1793,17 +1657,14 @@ mod tests {
         assert!(ensure_teams_url("https://conv-euno-06-prod-aks.conv.skype.com/conv/1").is_err());
         assert!(ensure_teams_url("https://evil.example/?x=.teams.microsoft.com").is_err());
         assert!(ensure_teams_url("http://api.flightproxy.teams.microsoft.com/x").is_err());
-    }
-
-    /// Regression: the hand-split host saw `.teams.microsoft.com`, the HTTP client connects to evil.com.
-    #[test]
-    fn a_backslash_hash_or_user_info_does_not_pass_as_a_teams_host() {
-        assert!(
-            ensure_teams_url("https://evil.com\\@api.flightproxy.teams.microsoft.com/x").is_err()
-        );
-        assert!(ensure_teams_url("https://evil.com#.teams.microsoft.com/x").is_err());
-        assert!(ensure_teams_url("https://user@api.flightproxy.teams.microsoft.com/x").is_err());
-        assert!(routed_url("https://evil.com\\@api.flightproxy.teams.microsoft.com/x").is_err());
+        for bypass in [
+            "https://evil.example\\.teams.microsoft.com/x",
+            "https://evil.example#.teams.microsoft.com/x",
+            "https://a.teams.microsoft.com:x@evil.example/",
+        ] {
+            assert!(ensure_teams_url(bypass).is_err(), "{bypass}");
+            assert!(routed_url(bypass).is_err(), "{bypass}");
+        }
     }
 
     #[test]
@@ -1818,7 +1679,12 @@ mod tests {
             "https://api.flightproxy.teams.microsoft.com/api/v2/ep/x/y"
         );
         assert!(routed_url("https://evil.skype.com.example/x").is_err());
-        assert!(routed_url("https://Evil.skype.com/x").is_err());
+        assert_eq!(
+            routed_url("https://CC.skype.com/x").unwrap(),
+            format!("{FLIGHTPROXY_EP}/cc.skype.com/x")
+        );
+        assert!(routed_url("https://cc.skype.com:x@evil.example/x").is_err());
+        assert!(routed_url("https://evil.example\\.cc.skype.com/x").is_err());
         assert!(routed_url("https://user@cc.skype.com/x").is_err());
         assert!(routed_url("http://cc.skype.com/x").is_err());
         assert!(routed_url("https://.skype.com/x").is_err());
@@ -1871,15 +1737,6 @@ mod tests {
                 .unwrap()
                 .len(),
             11
-        );
-        assert_eq!(
-            body["callInvitation"]["mediaContent"]["mediaDescriptions"]["descriptions"],
-            json!([])
-        );
-        assert!(
-            body["callInvitation"]["mediaContent"]
-                .get("applyChannelParameters")
-                .is_none()
         );
     }
 
@@ -1944,52 +1801,6 @@ mod tests {
         let media = &body["callInvitation"]["mediaContent"];
         assert!(media.get("requiredFeatures").is_none());
         assert!(media["mediaDescriptions"].is_object());
-    }
-    #[test]
-    fn group_offer_seeds_descriptions_and_bandwidth() {
-        let from = from();
-        let callbacks = callbacks();
-        let sdp = "v=0\r\n\
-            m=audio 9 UDP/TLS/RTP/SAVPF 105\r\n\
-            a=mid:0\r\n\
-            m=video 9 UDP/TLS/RTP/SAVPF 102\r\n\
-            a=mid:1\r\n\
-            m=video 9 UDP/TLS/RTP/SAVPF 102\r\n\
-            a=mid:2\r\n";
-        let target = InviteTarget::People {
-            callees: vec![callee("8:orgid:b", "Bea")],
-            thread_id: "19:group@thread.v2".into(),
-        };
-        let modalities = vec!["Audio".to_owned()];
-        let body = epconv_body(&Invitation {
-            from: &from,
-            offer_sdp: sdp,
-            media_leg_id: "AB",
-            callbacks: &callbacks,
-            target: &target,
-            modalities: &modalities,
-            direct: false,
-        });
-        let media = &body["callInvitation"]["mediaContent"];
-        assert_eq!(
-            media["mediaDescriptions"]["descriptions"],
-            json!([
-                {"mid": "1", "direction": "sendrecv", "label": "main-video"},
-                {"mid": "2", "direction": "recvonly"}
-            ])
-        );
-        assert_eq!(media["mediaDescriptions"]["requestId"], 1);
-        assert_eq!(
-            media["applyChannelParameters"]["multiChannelParameter"]["mids"],
-            json!(["*"])
-        );
-        let seed = media["applyChannelParameters"]["multiChannelParameter"]["mediaParameter"]
-            .as_str()
-            .expect("seed is a JSON string");
-        assert_eq!(
-            serde_json::from_str::<Value>(seed).unwrap(),
-            json!({"sendSideBWSeed": {"seedValueBitsPerSec": 1500000}})
-        );
     }
 
     #[test]
@@ -2282,29 +2093,6 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .ends_with("/call/mediaAcknowledgement/")
-        );
-        // The web client answers the mixer with the viewer modality too.
-        assert_eq!(
-            answer["mediaAnswer"]["callModalities"],
-            json!(["Audio", "ScreenViewer"])
-        );
-    }
-
-    #[test]
-    fn an_answer_with_an_accepted_video_line_announces_video() {
-        let from = from();
-        let callbacks = callbacks();
-        let sdp = "v=0\r\n\
-            m=audio 9 UDP/TLS/RTP/SAVPF 105\r\n\
-            a=mid:0\r\n\
-            m=video 9 UDP/TLS/RTP/SAVPF 102\r\n\
-            a=mid:2\r\n\
-            a=label:main-video\r\n\
-            a=sendrecv\r\n";
-        let answer = escalation_answer_body(&from, &callbacks, sdp, "AB");
-        assert_eq!(
-            answer["mediaAnswer"]["callModalities"],
-            json!(["Audio", "Video", "ScreenViewer"])
         );
     }
 
