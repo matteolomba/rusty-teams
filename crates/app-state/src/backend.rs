@@ -332,38 +332,6 @@ async fn msal_key_loop(session: Session) {
     }
 }
 
-/// Gives the MSAL cache key an expiry once the page is signed in, so the next start can read the
-/// token cache. WebView2 drops session cookies with the process just like Chromium does. One
-/// success is enough: the expiry is renewed on the next start, and repeated CDP calls would wake a
-/// parked WebView2.
-async fn msal_key_loop(session: Session) {
-    if !session.can_persist_msal_key() {
-        return;
-    }
-    let mut wait = Duration::from_secs(5);
-    loop {
-        tokio::time::sleep(wait).await;
-        let outcome =
-            tokio::time::timeout(Duration::from_secs(10), session.persist_msal_key()).await;
-        match outcome {
-            Ok(Ok(true)) => {
-                crate::diagnostics::record("msal: key cookie persisted");
-                return;
-            }
-            Ok(Ok(false)) => {
-                wait = (wait * 2).min(Duration::from_secs(300));
-            }
-            Ok(Err(error)) => {
-                crate::diagnostics::record(format!("msal: key cookie not persisted: {error}"));
-                wait = (wait * 2).min(Duration::from_secs(300));
-            }
-            Err(_) => {
-                crate::diagnostics::record("msal: key cookie persistence timed out");
-                wait = (wait * 2).min(Duration::from_secs(300));
-            }
-        }
-    }
-}
 
 /// Fetches the account's organizations once per start, retried a few times while sign-in settles,
 /// and keeps every org that is not open live for notifications.

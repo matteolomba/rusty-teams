@@ -235,7 +235,6 @@ fn load(shared: &Rc<Shared>) {
             state.failure = Some(reason);
         }),
     }
-    post_deferred(shared, deferred);
 }
 
 fn post_deferred(shared: &Shared, deferred: Deferred) {

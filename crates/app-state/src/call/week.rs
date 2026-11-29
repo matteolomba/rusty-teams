@@ -419,7 +419,7 @@ async fn fetch_google(
     to: DateTime<Utc>,
     fetched: &mut CalendarFetch,
 ) -> Option<usize> {
-    let result = crate::google_calendar_sync::fetch_google_events(accounts, from, to).await;
+    let result = crate::google_calendar_sync::fetch_google_events(store, accounts, from, to).await;
     // Keep only refreshed tokens: a toggle made meanwhile must survive.
     if result.is_ok() {
         let _ = store::merge_google_tokens(store, accounts);
