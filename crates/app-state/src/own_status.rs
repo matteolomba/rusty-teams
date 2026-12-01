@@ -87,7 +87,7 @@ where
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateSummary {
-    pub label: &'static str,
+    pub label: String,
     pub presence: PresenceKind,
     pub until: Option<String>,
 }
@@ -110,8 +110,8 @@ where
         },
         None => StateSummary {
             label: match live.label() {
-                "" => "Set status",
-                label => label,
+                "" => "Set status".to_string(),
+                label => label.to_string(),
             },
             presence: live,
             until: None,
@@ -443,7 +443,7 @@ mod tests {
         assert_eq!(
             state_summary(&status, PresenceKind::Available, &now),
             StateSummary {
-                label: "Do not disturb",
+                label: "Do not disturb".to_string(),
                 presence: PresenceKind::DoNotDisturb,
                 until: Some("until 15:30".into()),
             }

@@ -428,11 +428,9 @@ impl CallLauncher {
             .await
             .map_err(|error| error.to_string())
     }
-    pub async fn live_meeting(&self, thread_id: &str) -> Result<Option<LiveMeeting>, String> {
-        let session = self.engine().ok_or_else(|| NOT_READY.to_owned())?.session();
-        fetch_live_meeting(&session, thread_id)
-            .await
-            .map_err(|error| error.to_string())
+    pub async fn live_meeting(&self, thread_id: &str) -> Option<LiveMeeting> {
+        let session = self.engine()?.session();
+        fetch_live_meeting(&session, thread_id).await.ok().flatten()
     }
 }
 

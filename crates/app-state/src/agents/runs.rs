@@ -353,9 +353,7 @@ impl AgentRuns {
             wakeups,
         };
         mcp_bridge::set_app_sessions(agent_runs.app_session_ids(), cx);
-        if agent_runs.app.read(cx).agents_mcp_enabled {
-            agent_runs.start_when_enabled(cx);
-        }
+        agent_runs.start_when_enabled(cx);
         agent_runs
     }
 
@@ -1362,11 +1360,7 @@ pub(super) mod tests {
             .unwrap();
         run_store::save_settings(&store, &fake_settings(command));
         cx.update(|cx| {
-            let app = cx.new(|_| {
-                let mut state = AppState::new(store, Mode::default());
-                state.agents_mcp_enabled = true;
-                state
-            });
+            let app = cx.new(|_| AppState::new(store, Mode::default()));
             let runs = cx.new(|cx| AgentRuns::new(app.clone(), cx));
             (app, runs)
         })

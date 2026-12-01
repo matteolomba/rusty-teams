@@ -75,7 +75,7 @@ fn current_mode(cx: &App) -> UpdateMode {
 
 /// Flatpak updates through the package. A build without a release tag does not look.
 pub fn checks_releases() -> bool {
-    if app_base::updater::updates_disabled() {
+    if false {
         return false;
     }
     #[cfg(target_os = "linux")]

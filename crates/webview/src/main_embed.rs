@@ -250,7 +250,7 @@ fn attach(embed: &SharedEmbed, controller: ICoreWebView2Controller) -> windows::
     }
     let mut subscriptions = EventSubscriptions::default();
     keep_on_microsoft_hosts(&webview)?;
-    block_app_launch(&webview, &mut subscriptions)?;
+    block_app_launch(&webview)?;
     watch_source(&webview, events.clone(), &mut subscriptions)?;
     watch_loaded(&webview, events.clone(), &mut subscriptions)?;
     forward_new_windows(&webview, events, &mut subscriptions)?;

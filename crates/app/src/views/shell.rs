@@ -600,19 +600,6 @@ impl AppShell {
         }
     }
 
-    fn sync_shown(&mut self, calendar_open: bool, calls_open: bool, cx: &mut Context<Self>) {
-        if self.calendar_shown != calendar_open {
-            self.calendar_shown = calendar_open;
-            self.calendar
-                .update(cx, |calendar, cx| calendar.set_shown(calendar_open, cx));
-        }
-        if self.calls_shown != calls_open {
-            self.calls_shown = calls_open;
-            self.calls_page
-                .update(cx, |page, cx| page.set_shown(calls_open, cx));
-        }
-    }
-
     fn restart_into_update(&mut self, cx: &mut Context<Self>) {
         if let Some(url) = update_page_url(updater::self_update_allowed()) {
             open_link(url, cx);

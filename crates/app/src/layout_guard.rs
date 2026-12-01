@@ -754,11 +754,7 @@ mod frames {
                 read_only: false,
                 demo_sync: None,
             };
-            let state = cx.new(|_| {
-                let mut state = AppState::new(store.clone(), mode);
-                state.agents_mcp_enabled = agent_api;
-                state
-            });
+            let state = cx.new(|_| AppState::new(store.clone(), mode));
             install_globals(&state, UserInput::new(), cx);
             if agent_api {
                 crate::agent_api::init(store.clone(), true, cx);

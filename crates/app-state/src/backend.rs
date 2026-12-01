@@ -142,8 +142,17 @@ pub fn clear_guest_mfa() {
 /// Only a guest tenant can be blocked by its own MFA policy; the home tenant's login
 /// window is still the right answer to other `LoginRequired` failures.
 fn note_session_failure(error: &session::Error, guest_tenant: Option<&str>) {
-    if guest_tenant.is_some() && error.requires_interactive_mfa() {
-        let detail = error.login_detail().unwrap_or_default().to_owned();
+    let interactive_mfa = match error {
+        session::Error::LoginRequired(detail) => detail.contains("AADSTS50076"),
+        session::Error::NoFreshToken { detail, .. } => detail.contains("AADSTS50076"),
+        _ => false,
+    };
+    if guest_tenant.is_some() && interactive_mfa {
+        let detail = match error {
+            session::Error::LoginRequired(detail) => detail.clone(),
+            session::Error::NoFreshToken { detail, .. } => detail.clone(),
+            _ => String::new(),
+        };
         if let Ok(mut guard) = GUEST_MFA.lock() {
             *guard = Some(GuestMfa { detail });
         }
@@ -153,7 +162,7 @@ fn note_session_failure(error: &session::Error, guest_tenant: Option<&str>) {
     // keep the last guest challenge until the session actually recovers.
     let is_login_error = matches!(
         error,
-        session::Error::LoginRequired { .. } | session::Error::NoFreshToken { .. }
+        session::Error::LoginRequired(_) | session::Error::NoFreshToken { .. }
     );
     if guest_tenant.is_none() || !is_login_error {
         clear_guest_mfa();
@@ -959,8 +968,7 @@ mod tests {
     #[test]
     fn guest_mfa_keeps_the_refresh_detail_only_for_a_guest_tenant() {
         let detail = format!(
-            "invalid_grant: {}: finish MFA in the browser",
-            session::INTERACTIVE_MFA_CODE
+            "invalid_grant: AADSTS50076: finish MFA in the browser",
         );
         let error = session::Error::NoFreshToken {
             scope: "scope".into(),

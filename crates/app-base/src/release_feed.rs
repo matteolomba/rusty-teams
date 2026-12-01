@@ -18,6 +18,7 @@ use crate::updater::UpdatePaths;
 
 pub const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+pub const RELEASES_PAGE_URL: &str = "https://github.com/matteolomba/rusty-teams/releases";
 const RELEASES_URL: &str =
     "https://api.github.com/repos/danieldaeschle/rusty-teams/releases?per_page=10";
 /// The release asset this platform installs, and the magic bytes it must start with.
@@ -135,7 +136,7 @@ pub fn is_newer(tag: &str, running_tag: &str) -> bool {
     )
 }
 
-const RELEASE_PAGE: &str = "https://github.com/danieldaeschle/rusty-teams/releases/tag/";
+const RELEASE_PAGE: &str = "https://github.com/matteolomba/rusty-teams/releases/tag/";
 
 /// The GitHub page for one tag. Installs that must not replace themselves open this.
 pub fn release_page_url(tag: &str) -> String {
@@ -213,6 +214,30 @@ fn partial_path(path: &std::path::Path) -> std::path::PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(PARTIAL_SUFFIX);
     path.with_file_name(name)
+}
+
+fn verify_digest(expected: &str, bytes: &[u8]) -> Result<(), String> {
+    let Some(hex) = expected.strip_prefix(SHA256_PREFIX) else {
+        return Err("release asset has no sha256 digest".to_owned());
+    };
+    let actual: String = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if !actual.eq_ignore_ascii_case(hex) {
+        return Err("sha256 mismatch".to_owned());
+    }
+    Ok(())
+}
+
+pub fn verify_staged(paths: &UpdatePaths) -> Result<(), String> {
+    let expected = fs::read_to_string(&paths.digest_file)
+        .map_err(|error| format!("digest del file staged: {error}"))?;
+    let bytes = fs::read(&paths.update_exe).map_err(|error| format!("file staged: {error}"))?;
+    if !bytes.starts_with(EXECUTABLE_MAGIC) {
+        return Err("il file staged non è un eseguibile per questa piattaforma".to_owned());
+    }
+    verify_digest(expected.trim(), &bytes)
 }
 
 fn already_staged(paths: &UpdatePaths, tag: &str) -> bool {

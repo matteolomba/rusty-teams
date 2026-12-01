@@ -340,7 +340,7 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
 }
 
 #[cfg(test)]
-mod tests {
+mod extra_tests {
     use super::{IntervalLevel, SourceEnergy, StreamLevels};
 
     fn reading(energy: f64, duration: f64) -> Option<SourceEnergy> {

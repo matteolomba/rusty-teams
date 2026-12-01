@@ -15,6 +15,7 @@ use crate::call::{ShareStage, ZoomStep};
 use crate::i18n::tr;
 use crate::theme;
 
+pub const POP_OUT_TOOLTIP: &str = "Pop out";
 const STAGE_RADIUS: f32 = 12.;
 const LABEL_OFFSET: f32 = 14.;
 const STAGE_BACKGROUND: f32 = 0.04;

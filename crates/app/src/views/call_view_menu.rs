@@ -17,7 +17,7 @@ use crate::theme;
 pub const FULL_SCREEN_LABEL: &str = "Full screen";
 const CONTENT_HINT: &str = "Only while someone shares";
 
-fn hint_row(label: &'static str, hint: String, dimmed: bool) -> Div {
+fn hint_row(label: String, hint: String, dimmed: bool) -> Div {
     h_flex()
         .w_full()
         .gap(px(16.))
@@ -38,7 +38,7 @@ fn layout_item(app: &Entity<AppState>, model: &CallModel, layout: CallLayout) ->
     let item = if unavailable {
         PopupMenuItem::element(move |_, _| hint_row(layout.label(), CONTENT_HINT.to_owned(), true))
     } else {
-        PopupMenuItem::new(layout.label())
+        PopupMenuItem::new(layout.label().as_str())
     };
     let app = app.clone();
     item.checked(layout == model.effective_layout())
@@ -142,7 +142,7 @@ pub(super) fn view_items(
         .item(
             PopupMenuItem::element(move |_, _| {
                 hint_row(
-                    FULL_SCREEN_LABEL,
+                    FULL_SCREEN_LABEL.to_string(),
                     keys_for_label(FULL_SCREEN_LABEL).unwrap_or_default(),
                     false,
                 )

@@ -36,6 +36,7 @@ pub struct CalendarWeek {
     /// A load was asked for before the session existed; run it once it does.
     pending: bool,
     request: u64,
+    pub response_generation: u64,
 }
 
 impl CalendarWeek {

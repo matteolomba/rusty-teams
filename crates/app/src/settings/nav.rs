@@ -55,8 +55,6 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
     match section {
         SettingsSection::General => vec![
             tr("settings.general.auto_start"),
-            tr("settings.general.agents_mcp"),
-            tr("settings.general.agents_mcp_detail"),
             tr("settings.general.open_in_background"),
             tr("settings.general.show_in_tray"),
             tr("settings.general.close_to_tray"),
@@ -431,8 +429,6 @@ mod tests {
         match section {
             SettingsSection::General => &[
                 "settings.general.auto_start",
-                "settings.general.agents_mcp",
-                "settings.general.agents_mcp_detail",
                 "settings.general.open_in_background",
                 "settings.general.show_in_tray",
                 "settings.general.close_to_tray",

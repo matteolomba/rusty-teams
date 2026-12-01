@@ -1444,7 +1444,7 @@ impl ConversationView {
             copy_link: Some(action(|this, key, _, cx| this.copy_link(key, cx))),
             copy: action(|this, key, _, cx| this.copy_text(key, cx)),
             translate: Some(action(|this, key, _, cx| this.translate_message(key, cx))),
-            translate_label,
+            translate_label: translate_label.to_string(),
             share_to_outlook: Some(action(|this, key, _, cx| this.share_to_outlook(key, cx))),
             save: Some(action(|this, key, _, cx| this.toggle_saved(key, cx))),
             saved,

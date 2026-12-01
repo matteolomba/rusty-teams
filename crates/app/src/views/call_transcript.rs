@@ -196,8 +196,8 @@ impl Render for TranscriptPanel {
             );
         side_panel(
             "call-transcript-panel",
-            tr("ui.calls.transcript.title"),
-            tr("ui.calls.transcript.close"),
+            "Transcript",
+            "Close the transcript",
             move |cx| app.update(cx, |state, cx| state.close_call_transcript(cx)),
             body,
         )

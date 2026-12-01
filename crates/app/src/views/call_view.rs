@@ -38,6 +38,7 @@ use super::call_toolbar::{
 use super::call_view_menu::{menu_switch, switch_item, view_button};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
+use crate::i18n::tr;
 use crate::call::REACTION_SHOWN;
 use crate::call::TileSize;
 use crate::call::measured_stage;
@@ -93,6 +94,16 @@ const PUSH_TO_TALK_HINT: &str = "Unmuted - release Ctrl+Space to mute";
 const PUSH_TO_TALK_TOP: f32 = 12.;
 
 /// The glyph drawn for a call reaction, with emoji presentation for the heart.
+pub(super) fn share_sound_status(active: bool, wanted: bool) -> String {
+    if active {
+        tr("calls.chrome.computer_sound_on")
+    } else if wanted {
+        tr("ui.calls.share.sound_failed")
+    } else {
+        tr("calls.chrome.computer_sound_off")
+    }
+}
+
 pub fn reaction_glyph(reaction: &Reaction) -> String {
     match reaction {
         Reaction::Applause => "\u{1F44F}".to_owned(),

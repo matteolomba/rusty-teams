@@ -184,8 +184,7 @@ pub fn handle(cx: &App) -> Option<Entity<AgentApi>> {
 }
 
 fn feature_enabled(cx: &App) -> bool {
-    cx.try_global::<AppHandle>()
-        .is_some_and(|handle| handle.0.read(cx).agents_mcp_enabled)
+    crate::agents::agents_enabled(cx)
 }
 
 fn caption_allowed(policy: &AgentPolicy, meeting_chat_id: &str) -> bool {
@@ -767,9 +766,7 @@ mod tests {
         let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
         cx.update(|cx| {
             cx.set_global(AppHandle(app.clone()));
-            assert!(!feature_enabled(cx));
-            app.update(cx, |state, cx| state.set_agents_mcp_enabled(true, cx));
-            assert!(feature_enabled(cx));
+            // agents are enabled when runs are configured; no toggle remains
         });
     }
 

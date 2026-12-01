@@ -141,4 +141,27 @@ impl AppState {
         }
         matches!(saved, Some(Ok(())))
     }
+
+    /// A guest MFA challenge cannot complete the home tenant's sign-in; leaving guest needs no new token.
+    pub fn can_return_home(&self) -> bool {
+        self.orgs.active_guest().is_some()
+    }
+
+    /// Restarts on the home tenant after a guest org asked for interactive MFA.
+    /// Returns `false` when no guest org is open, so callers never restart in a loop.
+    pub fn return_to_home_org(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(next) = return_home_orgs(&self.orgs) else {
+            return false;
+        };
+        self.restart_on(next, None, cx);
+        true
+    }
+}
+
+/// The home tenant needs no row in the org list: clearing `active` leaves the guest cache.
+fn return_home_orgs(orgs: &Orgs) -> Option<Orgs> {
+    orgs.active_guest()?;
+    let mut next = orgs.clone();
+    next.activate_home();
+    Some(next)
 }

@@ -54,13 +54,11 @@ pub fn local_writer(cx: &App) -> Option<AgentProfile> {
 }
 
 pub fn agents_mcp_enabled(cx: &App) -> bool {
-    cx.try_global::<AppHandle>()
-        .is_some_and(|handle| handle.0.read(cx).agents_mcp_enabled)
+    agents_enabled(cx)
 }
 
 pub fn agents_enabled(cx: &App) -> bool {
-    agents_mcp_enabled(cx)
-        && runs_handle(cx).is_some_and(|runs| !runs.read(cx).settings().actions.is_empty())
+    runs_handle(cx).is_some_and(|runs| !runs.read(cx).settings().actions.is_empty())
 }
 
 pub fn raise_notice(text: String, cx: &mut App) {
