@@ -38,12 +38,12 @@ use super::call_toolbar::{
 use super::call_view_menu::{menu_switch, switch_item, view_button};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
-use crate::i18n::tr;
 use crate::call::REACTION_SHOWN;
 use crate::call::TileSize;
 use crate::call::measured_stage;
 use crate::call::{ActiveCall, CallKind, CallModel, Tile, TileState};
 use crate::emoticons::emoji_presentation;
+use crate::i18n::tr;
 use crate::rows::reaction_glyph as chat_reaction_glyph;
 use crate::theme;
 use app_ui_kit::layout::ISLAND_GAP;

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.7.0-rc.11] - 2026-12-01
+
+### Changed
+- Synced with upstream main through d436dd6d: renegotiation while camera is on, screen share in 1:1 calls, sharing UI improvements, calendar classic route, sign-in fixes, and chat/composer refactors.
+- Integrated upstream's calling fixes for renegotiation and screen sharing.
+
+
 ## [0.7.0-rc.10] - 2026-11-29
 
 ### Changed

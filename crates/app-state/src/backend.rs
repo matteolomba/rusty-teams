@@ -967,9 +967,7 @@ mod tests {
 
     #[test]
     fn guest_mfa_keeps_the_refresh_detail_only_for_a_guest_tenant() {
-        let detail = format!(
-            "invalid_grant: AADSTS50076: finish MFA in the browser",
-        );
+        let detail = format!("invalid_grant: AADSTS50076: finish MFA in the browser",);
         let error = session::Error::NoFreshToken {
             scope: "scope".into(),
             detail: detail.clone(),

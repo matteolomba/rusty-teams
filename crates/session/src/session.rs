@@ -275,9 +275,7 @@ impl Session {
         }
         let diagnosis = self.transport.diagnose().await?;
         if diagnosis.login_pending {
-            return Err(Error::LoginRequired(
-                "sign in in the browser window".into(),
-            ));
+            return Err(Error::LoginRequired("sign in in the browser window".into()));
         }
         if !diagnosis.app_tab_open {
             return Err(Error::NoAppTab);
