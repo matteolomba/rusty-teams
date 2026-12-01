@@ -7,7 +7,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
-use store::Store;
 
 pub const POLL_INTERVAL: Duration = Duration::from_secs(15);
 
@@ -22,102 +21,11 @@ const EXE_NAME: &str = "teams";
 const OLD_EXE_NAME: &str = "teams.old";
 const PDB_NAME: &str = "teams.pdb";
 const VERSION_FILE_NAME: &str = "version.txt";
-const DIGEST_SUFFIX: &str = ".sha256";
 pub const RELAUNCH_ENV: &str = "RUSTY_TEAMS_RELAUNCH";
 const CLEANUP_ATTEMPTS: u32 = 30;
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(1);
 const QUIT_GRACE: Duration = Duration::from_secs(3);
 const PREVIOUS_EXIT_TIMEOUT: Duration = Duration::from_secs(30);
-
-pub const UPDATE_MODE_KEY: &str = "updates.mode";
-const LEGACY_LINUX_UPDATES_KEY: &str = "linux.updates.enabled";
-
-/// How this installation deals with releases from the fork's feed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum UpdateMode {
-    Off,
-    #[default]
-    Manual,
-    Automatic,
-    ReleasePage,
-}
-
-impl UpdateMode {
-    pub const ALL: [Self; 4] = [Self::Off, Self::Manual, Self::Automatic, Self::ReleasePage];
-
-    /// Strict parsing: only the four stored spellings are accepted.
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "off" => Some(Self::Off),
-            "manual" => Some(Self::Manual),
-            "automatic" => Some(Self::Automatic),
-            "release-page" => Some(Self::ReleasePage),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Manual => "manual",
-            Self::Automatic => "automatic",
-            Self::ReleasePage => "release-page",
-        }
-    }
-
-    /// Whether this mode may check the feed and download an executable.
-    pub fn downloads(self) -> bool {
-        matches!(self, Self::Manual | Self::Automatic)
-    }
-
-    /// Whether this mode runs a periodic release check.
-    pub fn polls(self) -> bool {
-        self == Self::Automatic
-    }
-}
-
-/// Loads the mode from the shared store, migrating the old Linux-only toggle once.
-pub fn load_update_mode(store: &Store) -> UpdateMode {
-    match store.meta(UPDATE_MODE_KEY) {
-        Ok(Some(raw)) => UpdateMode::parse(&raw).unwrap_or_else(|| {
-            log::warn!("modalità aggiornamenti non valida {raw:?}; uso manuale");
-            UpdateMode::Manual
-        }),
-        Ok(None) => {
-            let mode = match store.meta(LEGACY_LINUX_UPDATES_KEY) {
-                Ok(Some(raw)) if raw.trim() == "0" => UpdateMode::Off,
-                Ok(Some(_)) => UpdateMode::Automatic,
-                Ok(None) => UpdateMode::Manual,
-                Err(error) => {
-                    log::warn!(
-                        "impossibile leggere la vecchia impostazione aggiornamenti: {error}"
-                    );
-                    UpdateMode::Manual
-                }
-            };
-            if let Err(error) = save_update_mode(store, mode) {
-                log::warn!("impossibile salvare la modalità aggiornamenti: {error}");
-            }
-            if let Err(error) = store.delete_meta(LEGACY_LINUX_UPDATES_KEY) {
-                log::warn!("impossibile rimuovere la vecchia impostazione aggiornamenti: {error}");
-            }
-            mode
-        }
-        Err(error) => {
-            log::warn!("impossibile leggere la modalità aggiornamenti: {error}");
-            UpdateMode::Manual
-        }
-    }
-}
-
-pub fn save_update_mode(store: &Store, mode: UpdateMode) -> Result<(), String> {
-    store
-        .set_meta(UPDATE_MODE_KEY, mode.as_str())
-        .map_err(|error| error.to_string())?;
-    store
-        .delete_meta(LEGACY_LINUX_UPDATES_KEY)
-        .map_err(|error| error.to_string())
-}
 
 pub fn running_version() -> &'static str {
     crate::version::build_version()
@@ -129,6 +37,18 @@ pub enum UpdateStatus {
     Ready,
     Installing,
     Failed(String),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct IdleInputs {
+    pub window_active: bool,
+    pub composer_empty: bool,
+    pub send_in_flight: bool,
+    pub in_call: bool,
+}
+
+pub fn is_idle(inputs: IdleInputs) -> bool {
+    !inputs.window_active && inputs.composer_empty && !inputs.send_in_flight && !inputs.in_call
 }
 
 pub fn update_is_ready(running: &str, published: Option<&str>, update_exe_exists: bool) -> bool {
@@ -146,7 +66,6 @@ pub struct UpdatePaths {
     pub update_exe: PathBuf,
     pub version_file: PathBuf,
     pub pdb: PathBuf,
-    pub digest_file: PathBuf,
     pub update_pdb: PathBuf,
 }
 
@@ -154,23 +73,15 @@ impl UpdatePaths {
     pub fn beside(exe: &Path) -> UpdatePaths {
         let directory = exe.parent().unwrap_or_else(|| Path::new("."));
         let update_directory = directory.join(UPDATE_DIRECTORY);
-        let update_exe = update_directory.join(EXE_NAME);
         UpdatePaths {
             exe: exe.to_owned(),
             old_exe: directory.join(OLD_EXE_NAME),
-            update_exe: update_exe.clone(),
+            update_exe: update_directory.join(EXE_NAME),
             version_file: update_directory.join(VERSION_FILE_NAME),
-            digest_file: digest_path(&update_exe),
             pdb: directory.join(PDB_NAME),
             update_pdb: update_directory.join(PDB_NAME),
         }
     }
-}
-
-fn digest_path(update_exe: &Path) -> PathBuf {
-    let mut name = update_exe.file_name().unwrap_or_default().to_owned();
-    name.push(DIGEST_SUFFIX);
-    update_exe.with_file_name(name)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,8 +93,6 @@ pub enum FileOperation {
 
 pub trait FileSystem {
     fn exists(&self, path: &Path) -> bool;
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>>;
-    fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
     fn remove_file(&self, path: &Path) -> io::Result<()>;
 }
@@ -193,14 +102,6 @@ pub struct RealFileSystem;
 impl FileSystem for RealFileSystem {
     fn exists(&self, path: &Path) -> bool {
         path.exists()
-    }
-
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        std::fs::read(path)
-    }
-
-    fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        std::fs::write(path, bytes)
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
@@ -228,119 +129,68 @@ pub fn swap_plan(paths: &UpdatePaths) -> Vec<FileOperation> {
             to: paths.pdb.clone(),
         },
         FileOperation::RemoveIfExists(paths.version_file.clone()),
-        FileOperation::RemoveIfExists(paths.digest_file.clone()),
     ]
 }
 
-fn apply_operation(
-    files: &dyn FileSystem,
-    operation: &FileOperation,
-    undo: &mut Vec<UndoOperation>,
-) -> io::Result<()> {
+fn apply_operation(files: &dyn FileSystem, operation: &FileOperation) -> io::Result<()> {
     match operation {
         FileOperation::RemoveIfExists(path) => {
-            let bytes = files.exists(path).then(|| files.read(path)).transpose()?;
-            if bytes.is_some() {
+            if files.exists(path) {
                 files.remove_file(path)?;
             }
-            undo.push(UndoOperation::Restore {
-                path: path.clone(),
-                bytes,
-            });
+            Ok(())
         }
-        FileOperation::Rename { from, to } => {
-            let replaced = files.exists(to).then(|| files.read(to)).transpose()?;
-            files.rename(from, to)?;
-            undo.push(UndoOperation::Restore {
-                path: to.clone(),
-                bytes: replaced,
-            });
-            undo.push(UndoOperation::Rename {
-                from: from.clone(),
-                to: to.clone(),
-            });
-        }
+        FileOperation::Rename { from, to } => files.rename(from, to),
         FileOperation::ReplaceIfPresent { from, to } => {
             if files.exists(from) {
-                let source = files.read(from)?;
-                let replaced = files.exists(to).then(|| files.read(to)).transpose()?;
-                if replaced.is_some() {
-                    files.remove_file(to)?;
+                if files.exists(to) {
+                    let _ = files.remove_file(to);
                 }
-                undo.push(UndoOperation::Restore {
-                    path: to.clone(),
-                    bytes: replaced,
-                });
-                files.rename(from, to)?;
-                undo.push(UndoOperation::Restore {
-                    path: from.clone(),
-                    bytes: Some(source),
-                });
+                let _ = files.rename(from, to);
             }
+            Ok(())
         }
     }
-    Ok(())
 }
 
-/// Reverses one completed operation. `Rename` moves back; `Restore` rewrites the
-/// original bytes or removes a file that did not exist before.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UndoOperation {
-    Restore {
-        path: PathBuf,
-        bytes: Option<Vec<u8>>,
-    },
-    Rename {
-        from: PathBuf,
-        to: PathBuf,
-    },
-}
-
-/// Runs the plan. On failure undoes every completed step, including removals.
+/// Runs the plan. On failure undoes the completed renames and returns the error.
 pub fn apply_plan(
     files: &dyn FileSystem,
     plan: &[FileOperation],
-) -> Result<Vec<UndoOperation>, String> {
-    let mut undo = Vec::new();
+) -> Result<Vec<FileOperation>, String> {
+    let mut completed = Vec::new();
     for operation in plan {
-        if let Err(error) = apply_operation(files, operation, &mut undo) {
-            roll_back(files, &undo);
+        if let Err(error) = apply_operation(files, operation) {
+            roll_back(files, &completed);
             return Err(format!("{operation:?}: {error}"));
         }
+        completed.push(operation.clone());
     }
-    Ok(undo)
+    Ok(completed)
 }
 
-pub fn roll_back(files: &dyn FileSystem, undo: &[UndoOperation]) {
-    for operation in undo.iter().rev() {
-        match operation {
-            UndoOperation::Restore {
-                path,
-                bytes: Some(bytes),
-            } => {
-                if files.exists(path) {
-                    let _ = files.remove_file(path);
-                }
-                let _ = files.write(path, bytes);
-            }
-            UndoOperation::Restore { path, bytes: None } => {
-                if files.exists(path) {
-                    let _ = files.remove_file(path);
-                }
-            }
-            UndoOperation::Rename { from, to } => {
-                if files.exists(to) {
-                    let _ = files.rename(to, from);
-                }
-            }
+pub fn roll_back(files: &dyn FileSystem, completed: &[FileOperation]) {
+    for operation in completed.iter().rev() {
+        if let FileOperation::Rename { from, to } = operation {
+            let _ = files.rename(to, from);
         }
     }
+}
+
+const DISABLE_VARIABLE: &str = "RUSTY_TEAMS_DISABLE_UPDATES";
+
+/// Set by IT to keep the installed version: no release checks, no downloads, no swaps.
+pub fn updates_disabled() -> bool {
+    std::env::var_os(DISABLE_VARIABLE).is_some_and(|value| !value.is_empty() && value != "0")
 }
 
 pub fn check(paths: &UpdatePaths) -> bool {
+    if updates_disabled() {
+        return false;
+    }
     let published = std::fs::read_to_string(&paths.version_file).ok();
     update_is_ready(
-        crate::version::running_release_tag(),
+        running_version(),
         published.as_deref(),
         paths.update_exe.exists(),
     )
@@ -353,20 +203,17 @@ pub fn current_paths() -> Option<UpdatePaths> {
 }
 
 pub fn install_and_relaunch(paths: &UpdatePaths) -> Result<(), String> {
-    if !self_update_allowed() {
-        return Err("aggiornamento automatico non disponibile per questa installazione".to_owned());
-    }
-    crate::release_feed::verify_staged(paths)?;
+    crate::release_signature::verify_file(&paths.update_exe)?;
     let files = RealFileSystem;
-    let undo = apply_plan(&files, &swap_plan(paths))?;
+    let completed = apply_plan(&files, &swap_plan(paths))?;
     match Command::new(&paths.exe)
-        .args(std::env::args_os().skip(1))
+        .args(crate::start_flags::current_restart_arguments(None))
         .env(RELAUNCH_ENV, std::process::id().to_string())
         .spawn()
     {
         Ok(_) => Ok(()),
         Err(error) => {
-            roll_back(&files, &undo);
+            roll_back(&files, &completed);
             Err(format!("Start: {error}"))
         }
     }
@@ -405,19 +252,13 @@ mod platform {
     };
 
     pub fn terminate_current() {
-        // SAFETY: GetCurrentProcess returns a valid pseudo-handle for this process; terminating it
-        // is the intentional exit path and needs no cleanup.
         let _ = unsafe { TerminateProcess(GetCurrentProcess(), 0) };
     }
 
     pub fn wait_for_exit(process_id: u32, timeout: Duration) {
-        // SAFETY: OpenProcess takes no borrowed raw pointers; the returned handle is checked before
-        // use and closed exactly once after the wait below.
         let Ok(handle) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, process_id) }) else {
             return;
         };
-        // SAFETY: `handle` is the valid handle from the successful OpenProcess above, used only by
-        // this wait and then closed; no other thread touches it.
         unsafe {
             WaitForSingleObject(handle, timeout.as_millis() as u32);
             let _ = CloseHandle(handle);
@@ -434,27 +275,25 @@ mod platform {
     pub fn terminate_current() {}
 }
 
-/// Platform decision for the self-swap. Only an installed Linux copy may replace
-/// itself; Windows sends the user to the release page instead.
-fn self_update_allowed_on(os: &str, installed_in_data_directory: bool) -> bool {
-    os == "linux" && installed_in_data_directory
-}
-
-/// Whether this build may replace itself from GitHub releases. Windows never
-/// swaps its executable: the digest comes from the same untrusted feed as the
-/// binary, so the UI opens the release page instead.
+/// Whether this build may replace itself from GitHub releases. On Linux only the copy
+/// installed in `~/.local/share/rusty-teams` updates; a binary run from a
+/// build folder or a package location is left alone. macOS ships a `.app` and does not
+/// swap its Mach-O in place.
 pub fn self_update_allowed() -> bool {
     #[cfg(target_os = "linux")]
     {
-        let installed = std::env::current_exe().is_ok_and(|executable| {
+        return std::env::current_exe().is_ok_and(|executable| {
             crate::linux_desktop::Layout::current()
                 .is_some_and(|layout| crate::linux_desktop::is_installed(&executable, &layout))
         });
-        self_update_allowed_on("linux", installed)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
     {
-        self_update_allowed_on(std::env::consts::OS, false)
+        return true;
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        false
     }
 }
 
@@ -487,6 +326,36 @@ mod tests {
     use super::*;
     use std::fs;
 
+    fn idle() -> IdleInputs {
+        IdleInputs {
+            window_active: false,
+            composer_empty: true,
+            send_in_flight: false,
+            in_call: false,
+        }
+    }
+
+    #[test]
+    fn idle_needs_all_conditions_and_no_call() {
+        assert!(is_idle(idle()));
+        assert!(!is_idle(IdleInputs {
+            window_active: true,
+            ..idle()
+        }));
+        assert!(!is_idle(IdleInputs {
+            composer_empty: false,
+            ..idle()
+        }));
+        assert!(!is_idle(IdleInputs {
+            send_in_flight: true,
+            ..idle()
+        }));
+        assert!(!is_idle(IdleInputs {
+            in_call: true,
+            ..idle()
+        }));
+    }
+
     #[test]
     fn update_needs_a_different_version_and_an_exe() {
         assert!(update_is_ready("a-1", Some("b-2\n"), true));
@@ -501,7 +370,7 @@ mod tests {
         let paths = UpdatePaths::beside(&Path::new("/app").join(EXE_NAME));
         assert_eq!(paths.update_exe, Path::new("/app/update").join(EXE_NAME));
         let plan = swap_plan(&paths);
-        assert_eq!(plan.len(), 6);
+        assert_eq!(plan.len(), 5);
         assert_eq!(
             plan[1],
             FileOperation::Rename {
@@ -516,10 +385,6 @@ mod tests {
                 to: paths.exe.clone()
             }
         );
-        assert_eq!(
-            plan[5],
-            FileOperation::RemoveIfExists(paths.digest_file.clone())
-        );
     }
 
     fn install(directory: &Path) -> UpdatePaths {
@@ -528,7 +393,6 @@ mod tests {
         fs::write(&paths.exe, "old").unwrap();
         fs::write(&paths.update_exe, "new").unwrap();
         fs::write(&paths.version_file, "b-2").unwrap();
-        fs::write(&paths.digest_file, "sha256:test").unwrap();
         paths
     }
 
@@ -541,7 +405,6 @@ mod tests {
         assert_eq!(fs::read_to_string(&paths.old_exe).unwrap(), "old");
         assert!(!paths.update_exe.exists());
         assert!(!paths.version_file.exists());
-        assert!(!paths.digest_file.exists());
     }
 
     #[test]
@@ -574,13 +437,6 @@ mod tests {
     impl FileSystem for FailingRename {
         fn exists(&self, path: &Path) -> bool {
             path.exists()
-        }
-        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-            std::fs::read(path)
-        }
-
-        fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-            std::fs::write(path, bytes)
         }
 
         fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
@@ -619,165 +475,5 @@ mod tests {
     #[test]
     fn running_version_is_set() {
         assert!(!running_version().is_empty());
-    }
-
-    #[test]
-    fn update_mode_parsing_is_strict() {
-        assert_eq!(UpdateMode::default(), UpdateMode::Manual);
-        for mode in UpdateMode::ALL {
-            assert_eq!(UpdateMode::parse(mode.as_str()), Some(mode));
-        }
-        assert_eq!(UpdateMode::parse("Off"), None);
-        assert_eq!(UpdateMode::parse("release_page"), None);
-        assert_eq!(UpdateMode::parse("auto"), None);
-        assert!(UpdateMode::Manual.downloads());
-        assert!(UpdateMode::Automatic.downloads());
-        assert!(!UpdateMode::Off.downloads());
-        assert!(!UpdateMode::ReleasePage.downloads());
-        assert!(UpdateMode::Automatic.polls());
-        assert!(!UpdateMode::Manual.polls());
-    }
-
-    #[test]
-    fn legacy_linux_toggle_migrates_to_a_mode() {
-        for (legacy, expected) in [("0", UpdateMode::Off), ("1", UpdateMode::Automatic)] {
-            let store = Store::open_in_memory().unwrap();
-            store.set_meta("linux.updates.enabled", legacy).unwrap();
-            assert_eq!(load_update_mode(&store), expected);
-            assert_eq!(
-                store.meta(UPDATE_MODE_KEY).unwrap().as_deref(),
-                Some(expected.as_str())
-            );
-            assert_eq!(store.meta("linux.updates.enabled").unwrap(), None);
-        }
-    }
-
-    #[test]
-    fn a_new_profile_defaults_to_manual_and_rejects_unknown_modes() {
-        let store = Store::open_in_memory().unwrap();
-        assert_eq!(load_update_mode(&store), UpdateMode::Manual);
-        store
-            .set_meta(UPDATE_MODE_KEY, "automatic-download")
-            .unwrap();
-        assert_eq!(load_update_mode(&store), UpdateMode::Manual);
-        save_update_mode(&store, UpdateMode::ReleasePage).unwrap();
-        assert_eq!(load_update_mode(&store), UpdateMode::ReleasePage);
-    }
-
-    #[test]
-    fn a_staged_release_is_compared_with_the_running_release_tag() {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = install(directory.path());
-        assert!(check(&paths));
-        fs::write(&paths.version_file, crate::version::running_release_tag()).unwrap();
-        assert!(!check(&paths));
-    }
-
-    #[test]
-    fn only_installed_linux_builds_may_swap_themselves() {
-        assert!(self_update_allowed_on("linux", true));
-        assert!(!self_update_allowed_on("linux", false));
-        assert!(!self_update_allowed_on("windows", true));
-        assert!(!self_update_allowed_on("macos", true));
-    }
-
-    struct FailingReplace {
-        fail_on: PathBuf,
-    }
-
-    impl FileSystem for FailingReplace {
-        fn exists(&self, path: &Path) -> bool {
-            path.exists()
-        }
-
-        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-            std::fs::read(path)
-        }
-
-        fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-            std::fs::write(path, bytes)
-        }
-
-        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-            if from == self.fail_on {
-                return Err(io::Error::other("locked"));
-            }
-            std::fs::rename(from, to)
-        }
-
-        fn remove_file(&self, path: &Path) -> io::Result<()> {
-            std::fs::remove_file(path)
-        }
-    }
-
-    #[test]
-    fn replace_errors_are_propagated_and_the_original_symbols_survive() {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = install(directory.path());
-        fs::write(&paths.pdb, "old symbols").unwrap();
-        fs::write(&paths.update_pdb, "new symbols").unwrap();
-        let files = FailingReplace {
-            fail_on: paths.update_pdb.clone(),
-        };
-        let operation = FileOperation::ReplaceIfPresent {
-            from: paths.update_pdb.clone(),
-            to: paths.pdb.clone(),
-        };
-        let error = apply_plan(&files, std::slice::from_ref(&operation)).unwrap_err();
-        assert!(error.contains("locked"));
-        assert_eq!(fs::read_to_string(&paths.pdb).unwrap(), "old symbols");
-        assert_eq!(
-            fs::read_to_string(&paths.update_pdb).unwrap(),
-            "new symbols"
-        );
-    }
-
-    struct FailingRemove {
-        fail_on: PathBuf,
-    }
-
-    impl FileSystem for FailingRemove {
-        fn exists(&self, path: &Path) -> bool {
-            path.exists()
-        }
-
-        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-            std::fs::read(path)
-        }
-
-        fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-            std::fs::write(path, bytes)
-        }
-
-        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-            std::fs::rename(from, to)
-        }
-
-        fn remove_file(&self, path: &Path) -> io::Result<()> {
-            if path == self.fail_on {
-                return Err(io::Error::other("busy"));
-            }
-            std::fs::remove_file(path)
-        }
-    }
-
-    #[test]
-    fn rollback_restores_files_that_were_removed() {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = install(directory.path());
-        fs::write(&paths.old_exe, "stale").unwrap();
-        let files = FailingRemove {
-            fail_on: paths.version_file.clone(),
-        };
-        let error = apply_plan(&files, &swap_plan(&paths)).unwrap_err();
-        assert!(error.contains("busy"));
-        assert_eq!(fs::read_to_string(&paths.exe).unwrap(), "old");
-        assert_eq!(fs::read_to_string(&paths.old_exe).unwrap(), "stale");
-        assert_eq!(fs::read_to_string(&paths.update_exe).unwrap(), "new");
-        assert_eq!(fs::read_to_string(&paths.version_file).unwrap(), "b-2");
-        assert_eq!(
-            fs::read_to_string(&paths.digest_file).unwrap(),
-            "sha256:test"
-        );
     }
 }

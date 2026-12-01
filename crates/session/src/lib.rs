@@ -6,6 +6,7 @@ mod http;
 pub mod msal_key;
 mod native;
 mod page_script;
+pub mod personal_account;
 mod request;
 mod scope;
 mod session;
@@ -18,6 +19,7 @@ pub use events::{TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
 pub use host_check::{TOKEN_DOMAINS, host_in_domain, https_url, may_carry_token};
 pub use native::ensure_crypto_provider;
 pub use page_script::token_acquirer_script;
+pub use personal_account::is_consumer_token_refused;
 pub use request::{
     ApiResponse, AugloopExchange, AugloopStage, BodyToken, Method, Request, SignalrExchange,
 };

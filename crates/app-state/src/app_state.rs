@@ -29,7 +29,6 @@ use calling::meeting::LiveMeeting;
 
 const COLLAPSED_META_KEY: &str = "ui.collapsed_sections";
 const RECENT_MESSAGES_FOR_TYPING: usize = 5;
-const AGENTS_MCP_META_KEY: &str = "features.agents_mcp";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuickView {
@@ -112,7 +111,8 @@ pub enum AppEvent {
     /// A new message in an org that is not open in this window.
     OrgMessage(crate::org_watch::OrgMessage),
     /// User-visible state changed and no more specific event applies.
-    /// Timers and hover ticks stay on `notify`: call windows still observe those.
+    /// Prefer [`AppState::changed`]. Plain `notify` stays for presence, typing,
+    /// and call timers/chrome (call windows still observe those).
     Refresh,
 }
 
@@ -146,6 +146,10 @@ pub struct AppState {
     pub orgs: app_base::orgs::Orgs,
     /// Chats with new messages per org that is not open, for the account menu badge.
     pub org_unread: HashMap<String, HashSet<String>>,
+    /// Tenant id of the guest org this start left because Microsoft refused its sign-in; told once online.
+    pub refused_org: Option<String>,
+    /// A failed org restart is told once; the refused guest org asks for it again on every retry.
+    pub(crate) org_restart_failure_shown: bool,
     pub pending_jump: Option<(String, String)>,
     pub cards: CardState,
     pub task_dialog: Option<TaskDialogState>,
@@ -203,7 +207,6 @@ pub struct AppState {
     pub call_share_sound: bool,
     pub recording_policy: teams_core::RecordingPolicy,
     pub allow_priority_messages: bool,
-    pub agents_mcp_enabled: bool,
     pub account_sounds: Option<chatsvc::sound_settings::SoundSettings>,
     pub chat_settings: teams_core::ChatSettingsDocument,
     pub markdown_mode: bool,
@@ -213,6 +216,9 @@ pub struct AppState {
     pub call_share_motion: bool,
     pub call_share_standout: bool,
     pub call_report_enabled: bool,
+    pub call_report_dir: std::path::PathBuf,
+    /// Call reports a quit may still have to write.
+    pub(crate) call_reports: Vec<crate::call::report::PendingReport>,
     pub call_view: crate::call::ViewSettings,
     pub call_background: crate::call::BackgroundPick,
     pub call_camera: calling::DeviceChoice,
@@ -293,6 +299,15 @@ pub fn selection_title(sidebar: &Sidebar, selection: &Selection) -> String {
 }
 
 impl AppState {
+    /// Emit [`AppEvent::Refresh`] and notify observers.
+    ///
+    /// Use for state changes that filtered views (chat, list, shell, …) must see.
+    /// Keep plain `cx.notify()` for presence, typing, and call timers/chrome.
+    pub fn changed(&mut self, cx: &mut Context<Self>) {
+        cx.emit(AppEvent::Refresh);
+        cx.notify();
+    }
+
     pub fn new(store: Arc<Store>, mode: Mode) -> Self {
         let sidebar = store.sidebar().unwrap_or_default();
         let speed_dial = crate::call::speed_dial::load(&store);
@@ -328,6 +343,8 @@ impl AppState {
             start_on_channels: false,
             orgs: app_base::orgs::Orgs::default(),
             org_unread: HashMap::new(),
+            refused_org: None,
+            org_restart_failure_shown: false,
             pending_jump: None,
             cards: CardState::default(),
             task_dialog: None,
@@ -383,7 +400,6 @@ impl AppState {
             call_share_sound: false,
             recording_policy: teams_core::RecordingPolicy::default(),
             allow_priority_messages: true,
-            agents_mcp_enabled: false,
             account_sounds: None,
             chat_settings,
             markdown_mode,
@@ -393,6 +409,8 @@ impl AppState {
             call_share_motion: false,
             call_share_standout: false,
             call_report_enabled: true,
+            call_report_dir: crate::call::actions::default_report_directory(),
+            call_reports: Vec::new(),
             call_view: crate::call::ViewSettings::default(),
             call_background: crate::call::BackgroundPick::None,
             call_camera: calling::DeviceChoice::SystemDefault,
@@ -439,7 +457,6 @@ impl AppState {
         state.call_share_standout =
             crate::call::load_flag(&state.store, crate::call::SHARE_STANDOUT_META_KEY);
         state.call_report_enabled = crate::call::load_report_enabled(&state.store);
-        state.agents_mcp_enabled = crate::call::load_flag(&state.store, AGENTS_MCP_META_KEY);
         state.call_view = crate::call::ViewSettings::load(&state.store);
         state.call_background = crate::call::load_background(&state.store);
         state.call_camera = crate::call::load_camera(&state.store);
@@ -457,23 +474,6 @@ impl AppState {
             state.reload_directory();
         }
         state
-    }
-
-    /// Agents and MCP stay off unless the user enables them in Settings. The globals are installed
-    /// at startup; turning the feature off stops the MCP server and hides both settings sections.
-    pub fn set_agents_mcp_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.agents_mcp_enabled = on;
-        let _ = self
-            .store
-            .set_meta(AGENTS_MCP_META_KEY, if on { "1" } else { "0" });
-        if on {
-            if let Some(runs) = crate::agents::runs_handle(cx) {
-                runs.update(cx, |runs, cx| runs.start_when_enabled(cx));
-            }
-        } else {
-            crate::agent_api::update_policy(cx, |policy| policy.enabled = false);
-            crate::agent_api::uninstall_agent_configs(cx);
-        }
     }
 
     fn load_collapsed(&self) -> HashSet<String> {
@@ -616,17 +616,20 @@ impl AppState {
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
-        let previous = self.directory.section_settings;
-        let mut updated = previous;
+        let mut updated = self.directory.section_settings;
         updated.set(section, enabled);
         self.apply_section_settings(updated, cx);
         let Some(engine) = engine_or_demo else {
+            let _ = teams_core::store_section_settings(&self.store, &updated);
             return;
         };
         self.run_chat_action(
             "Chat list setting",
             async move { engine.set_section_enabled(section, enabled).await },
-            move |state, cx| state.apply_section_settings(previous, cx),
+            |state, cx| {
+                let stored = teams_core::stored_section_settings(&state.store);
+                state.apply_section_settings(stored, cx);
+            },
             |_, _| {},
             cx,
         );
@@ -654,7 +657,6 @@ impl AppState {
 
     fn apply_section_settings(&mut self, settings: ChatSectionSettings, cx: &mut Context<Self>) {
         self.directory.section_settings = settings;
-        let _ = teams_core::store_section_settings(&self.store, &settings);
         cx.emit(AppEvent::Sidebar);
         cx.notify();
     }
@@ -770,7 +772,7 @@ impl AppState {
                             log::warn!("image from {host} not loaded: {failure}");
                             this.update(cx, |state, cx| {
                                 state.directory.mark_image_failed(&image.url);
-                                cx.notify();
+                                state.changed(cx);
                             })
                             .ok();
                         }
@@ -1213,6 +1215,13 @@ impl AppState {
                 }
                 app_base::diagnostics::record(format!("connection: {connection:?}"));
                 self.connection = connection;
+                // Kept until the org list can name the org.
+                if self.connection == ConnectionState::Online
+                    && let Some(tenant_id) = self.refused_org.clone()
+                    && self.announce_refused_org(&tenant_id, cx)
+                {
+                    self.refused_org = None;
+                }
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
             }
@@ -1238,11 +1247,6 @@ impl AppState {
                 self.refresh_visible_calendar(cx);
             }
             BackendEvent::CalendarNudge(nudge) => self.calendar_nudge = Some(nudge),
-            BackendEvent::CalendarRefresh => {
-                if let Some(nudge) = &self.calendar_nudge {
-                    let _ = nudge.send(());
-                }
-            }
             BackendEvent::Ring(event) => self.on_engine_event(event, cx),
             BackendEvent::ThreadChanged(conversation_id) => {
                 self.on_thread_changed(&conversation_id, cx)
@@ -1331,6 +1335,9 @@ impl AppState {
                 }
                 cx.emit(AppEvent::Status);
             }
+            BackendEvent::GuestOrgRefused(tenant_id) => {
+                self.leave_refused_guest_org(&tenant_id, cx)
+            }
             BackendEvent::OrgMessage(message) => {
                 self.org_unread
                     .entry(message.org.id.clone())
@@ -1375,7 +1382,7 @@ mod tests {
     };
     use teams_core::CoreEvent;
 
-    use super::{AppHandle, AppState, Mode, Selection, chat_title, selection_for, selection_title};
+    use super::{AppState, Mode, Selection, chat_title, selection_for, selection_title};
     use crate::backend::BackendEvent;
     use crate::data::Person;
     use store::Sidebar;
@@ -1468,30 +1475,6 @@ mod tests {
                 state.toggle_collapsed("pending-section:1", cx);
                 assert!(state.collapsed.is_empty());
             })
-        });
-    }
-
-    #[gpui_kit::test]
-    fn agents_and_mcp_are_off_until_the_user_enables_them(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
-        let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
-        cx.update(|cx| {
-            cx.set_global(AppHandle(app.clone()));
-            assert!(!app.read(cx).agents_mcp_enabled);
-            assert!(!crate::agents::agents_mcp_enabled(cx));
-            app.update(cx, |state, cx| state.set_agents_mcp_enabled(true, cx));
-            assert!(crate::agents::agents_mcp_enabled(cx));
-            assert_eq!(
-                store.meta("features.agents_mcp").ok().flatten().as_deref(),
-                Some("1")
-            );
-            app.update(cx, |state, cx| state.set_agents_mcp_enabled(false, cx));
-            assert!(!crate::agents::agents_mcp_enabled(cx));
-            assert_eq!(
-                store.meta("features.agents_mcp").ok().flatten().as_deref(),
-                Some("0")
-            );
         });
     }
 

@@ -42,5 +42,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0024](0024-product-ui-locale-italian.md) | Product UI also supports Italian |
 | [0025](0025-calendar-slot-selection-for-new-meetings.md) | Picking empty calendar slots for a new meeting |
 | [0026](0026-google-oauth-client-in-settings.md) | A saved Google OAuth client in Settings overrides the built-in client |
+| [0025](0025-personal-teams-path.md) | Refuse personal accounts on the work path until Teams Free (#169) |
 
-Records `0001` to `0021` are the decisions already shipped. `0024` is proposed. `0001` follows Daniel's call-window note in `GUARDRAILS.md`.
+Records `0001` to `0021` are the decisions already shipped. `0024` and `0025` are proposed. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` is proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

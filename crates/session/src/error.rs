@@ -1,9 +1,6 @@
 use serde_json::Value;
 
-/// Microsoft code for a silent token refresh that needs interactive MFA.
-pub const INTERACTIVE_MFA_CODE: &str = "AADSTS50076";
-
-pub type Result<T, E = Error> = std::result::Result<T, E>;
+pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -11,8 +8,8 @@ pub enum Error {
     NoBrowser { endpoint: String, reason: String },
     #[error("no open Teams or Outlook tab in the browser")]
     NoAppTab,
-    #[error("Microsoft 365 login required{}", login_detail_suffix(.detail))]
-    LoginRequired { detail: Option<String> },
+    #[error("Microsoft 365 login required: {0}")]
+    LoginRequired(String),
     #[error("no fresh token for {scope}{detail}")]
     NoFreshToken { scope: String, detail: String },
     #[error("HTTP {status}: {message} ({url})")]
@@ -26,13 +23,6 @@ pub enum Error {
     Cdp(String),
     #[error("tab connection lost during a write ({0}); check whether it was sent before retrying")]
     WriteInterrupted(String),
-}
-
-fn login_detail_suffix(detail: &Option<String>) -> String {
-    detail
-        .as_deref()
-        .map(|text| format!(": {text}"))
-        .unwrap_or_default()
 }
 
 impl Error {
@@ -49,20 +39,14 @@ impl Error {
         }
     }
 
-    /// The page's `refreshError` text, whichever login error variant carried it.
-    pub fn login_detail(&self) -> Option<&str> {
-        match self {
-            Error::LoginRequired { detail } => detail.as_deref(),
-            Error::NoFreshToken { detail, .. } => Some(detail),
-            _ => None,
-        }
+    /// Microsoft refused the refresh token, e.g. a tenant that wants MFA: only a sign-in page can help.
+    pub fn refresh_refused(&self) -> bool {
+        matches!(self, Error::NoFreshToken { detail, .. } if is_refusal(detail))
     }
+}
 
-    /// Microsoft asked for interactive MFA while refreshing a token.
-    pub fn requires_interactive_mfa(&self) -> bool {
-        self.login_detail()
-            .is_some_and(|detail| detail.contains(INTERACTIVE_MFA_CODE))
-    }
+pub(crate) fn is_refusal(reason: &str) -> bool {
+    reason.contains("invalid_grant") || reason.contains("interaction_required")
 }
 
 #[cfg(test)]
@@ -85,41 +69,29 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_refresh_is_told_apart_from_a_missing_token() {
+        let refused = |detail: &str| {
+            Error::NoFreshToken {
+                scope: "s".into(),
+                detail: detail.into(),
+            }
+            .refresh_refused()
+        };
+        assert!(refused(
+            " (token refresh failed in teams: invalid_grant: AADSTS50076: MFA)"
+        ));
+        assert!(refused(
+            " (token refresh failed in teams: interaction_required)"
+        ));
+        assert!(!refused(" [teams: https://teams.cloud.microsoft/]"));
+        assert!(!Error::LoginRequired("x".into()).refresh_refused());
+    }
+
+    #[test]
     fn api_error_truncates_plain_bodies() {
         let Error::Api { message, .. } = Error::api(0, "u", json!("x".repeat(1000))) else {
             unreachable!()
         };
         assert_eq!(message.chars().count(), 300);
-    }
-
-    #[test]
-    fn login_errors_keep_the_refresh_detail() {
-        let detail = format!("invalid_grant: {INTERACTIVE_MFA_CODE}: finish MFA in the browser");
-        let error = Error::NoFreshToken {
-            scope: "scope".into(),
-            detail: detail.clone(),
-        };
-        assert_eq!(error.login_detail(), Some(detail.as_str()));
-        assert!(error.requires_interactive_mfa());
-
-        let error = Error::LoginRequired {
-            detail: Some(detail.clone()),
-        };
-        assert_eq!(error.login_detail(), Some(detail.as_str()));
-        assert!(error.requires_interactive_mfa());
-        assert!(error.to_string().contains(INTERACTIVE_MFA_CODE));
-    }
-
-    #[test]
-    fn other_login_failures_are_not_an_mfa_challenge() {
-        let error = Error::LoginRequired {
-            detail: Some("invalid_grant".into()),
-        };
-        assert!(!error.requires_interactive_mfa());
-
-        let error = Error::LoginRequired { detail: None };
-        assert_eq!(error.login_detail(), None);
-        assert!(!error.requires_interactive_mfa());
-        assert_eq!(error.to_string(), "Microsoft 365 login required");
     }
 }

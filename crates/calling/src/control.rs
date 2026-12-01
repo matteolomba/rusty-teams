@@ -161,11 +161,8 @@ pub enum CallUpdate {
     ScreenShare(Option<String>),
     Camera(bool),
     Cameras(Vec<CameraDevice>),
-    LocalShare(Option<String>),
-    /// The exact source, not just its label: two screens can share the same label.
-    LocalShareSource(Option<ShareSource>),
+    LocalShare(Option<ShareSource>),
     SharePicker(SharePicker),
-    ShareKind(Option<ShareKind>),
     ShareSources(Vec<ShareSource>),
     ShareThumbnail {
         source: ShareSource,

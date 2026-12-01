@@ -15,10 +15,9 @@ use super::share_overlay::{
     minimize_on_share_start, overlay_plan,
 };
 use crate::app_state::AppState;
-use crate::i18n::{tr, tr_with};
 use crate::notify::platform::{self, NativeHandle, ScreenRect, ShareGeometry, WorkArea};
 use crate::views::call_mini_window::MiniWindowView;
-use crate::views::call_pop_out::{POP_OUT_SIZE, SharePopOutView, pop_out_title};
+use crate::views::call_pop_out::{POP_OUT_SIZE, POP_OUT_TITLE, SharePopOutView};
 use crate::views::call_share_gallery::ShareGalleryView;
 use crate::views::call_window::{
     CALL_WINDOW_MIN_SIZE, CALL_WINDOW_SIZE, CallWindowView, call_window_title,
@@ -53,6 +52,7 @@ struct Placed {
     handle: AnyWindowHandle,
     native: Option<NativeHandle>,
     rect: Option<ScreenRect>,
+    retry: Option<ScreenRect>,
     anchor: Option<NativeHandle>,
     visible: bool,
 }
@@ -62,7 +62,6 @@ impl Placed {
         if self.rect == Some(rect) {
             return;
         }
-        self.rect = Some(rect);
         let Some(native) = self.native else {
             return;
         };
@@ -71,6 +70,24 @@ impl Placed {
                 platform::place_rect(native, rect.left, rect.top, rect.width(), rect.height())
             }
             None => platform::place(native, rect.left, rect.top, rect.width(), rect.height()),
+        }
+        // A mixed-DPI monitor transition can resize the native window during SetWindowPos.
+        // Allow one correction per target, even if Windows permanently rounds its bounds.
+        #[cfg(windows)]
+        {
+            if self.retry != Some(rect)
+                && platform::window_rect(native).is_some_and(|actual| actual != rect)
+            {
+                self.retry = Some(rect);
+                self.rect = None;
+            } else {
+                self.retry = None;
+                self.rect = Some(rect);
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            self.rect = Some(rect);
         }
         // WM_SIZE arrives while the app is borrowed, so GPUI drops its own resize report.
         self.handle
@@ -169,36 +186,6 @@ fn overlay_options(role: Role, rect: ScreenRect, scale: f32) -> WindowOptions {
     }
 }
 
-enum SourceResolution {
-    Found(ShareSource),
-    Fallback(ShareSource),
-    Missing,
-}
-
-/// Two screens can both render as "Entire screen", so a label match alone puts the red border on
-/// the primary monitor. Prefer the exact source reported by the call. If it is gone (unplugged
-/// monitor, source list refresh), do not fall back to another screen: stop sharing instead.
-fn resolve_share_source(
-    sources: &[ShareSource],
-    label: &str,
-    exact: Option<&ShareSource>,
-) -> SourceResolution {
-    if let Some(exact) = exact {
-        return sources
-            .iter()
-            .find(|source| source.kind == exact.kind && source.id == exact.id)
-            .cloned()
-            .map(SourceResolution::Found)
-            .unwrap_or(SourceResolution::Missing);
-    }
-    sources
-        .iter()
-        .find(|source| source.label() == label)
-        .cloned()
-        .map(SourceResolution::Fallback)
-        .unwrap_or(SourceResolution::Missing)
-}
-
 impl CallWindows {
     /// Points at a main window reopened from the tray.
     pub fn attach_main_window(&mut self, window: &Window) {
@@ -288,11 +275,14 @@ impl CallWindows {
         let Some(session) = &self.share else {
             return String::new();
         };
-        let key = match session.source.as_ref().map(|source| source.kind) {
-            Some(ShareKind::Window) => "ui.calls.share.sharing_window",
-            _ => "ui.calls.share.sharing_screen",
+        let what = match session.source.as_ref().map(|source| source.kind) {
+            Some(ShareKind::Window) => "window",
+            _ => "screen",
         };
-        tr_with(key, &[("time", &format_elapsed(session.started.elapsed()))])
+        format!(
+            "Sharing {what} {}",
+            format_elapsed(session.started.elapsed())
+        )
     }
 
     pub fn toggle_pin(&mut self, cx: &mut Context<Self>) {
@@ -477,26 +467,6 @@ impl CallWindows {
         }
     }
 
-    fn local_share(&self, cx: &App) -> Option<Option<ShareSource>> {
-        let model = &self.app.read(cx).call.as_ref()?.model;
-        let label = model.local_share.as_ref()?;
-        match resolve_share_source(
-            &model.share_sources,
-            label,
-            model.local_share_source.as_ref(),
-        ) {
-            SourceResolution::Found(source) | SourceResolution::Fallback(source) => {
-                Some(Some(source))
-            }
-            SourceResolution::Missing if model.local_share_source.is_some() => Some(None),
-            SourceResolution::Missing => Some(model.share_kind.map(|kind| ShareSource {
-                id: 0,
-                kind,
-                title: label.clone(),
-            })),
-        }
-    }
-
     fn portal_picker(&self, cx: &App) -> bool {
         self.app
             .read(cx)
@@ -506,16 +476,14 @@ impl CallWindows {
     }
 
     fn sync_share(&mut self, refresh_geometry: bool, cx: &mut Context<Self>) {
-        let Some(source) = self.local_share(cx) else {
+        let Some(source) = self
+            .app
+            .read(cx)
+            .call
+            .as_ref()
+            .and_then(|call| call.model.local_share_source.clone())
+        else {
             self.end_share(cx);
-            return;
-        };
-        let Some(source) = source else {
-            self.end_share(cx);
-            self.app.update(cx, |state, cx| {
-                state.stop_call_share(cx);
-                state.raise_notice(tr("calls.screen_gone"), None, cx);
-            });
             return;
         };
         let mut refresh_geometry = refresh_geometry;
@@ -532,6 +500,7 @@ impl CallWindows {
         let Some(session) = self.share.as_mut() else {
             return;
         };
+        refresh_geometry |= session.source.as_ref() != Some(&source);
         session.source = Some(source);
         let shared_window = session
             .source
@@ -679,7 +648,7 @@ impl CallWindows {
                 cx,
             ))),
             titlebar: Some(TitlebarOptions {
-                title: Some(pop_out_title().into()),
+                title: Some(POP_OUT_TITLE.into()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -864,6 +833,7 @@ impl CallWindows {
                     handle,
                     native,
                     rect: None,
+                    retry: None,
                     anchor: None,
                     visible: true,
                 }
@@ -875,52 +845,5 @@ impl CallWindows {
                 }
             });
         });
-    }
-}
-
-#[cfg(test)]
-mod share_source_tests {
-    use calling::{ShareKind, ShareSource};
-
-    use super::{SourceResolution, resolve_share_source};
-
-    fn screen(id: u64) -> ShareSource {
-        ShareSource {
-            id,
-            kind: ShareKind::Screen,
-            title: "Display".to_owned(),
-        }
-    }
-
-    #[test]
-    fn the_second_screen_wins_even_when_both_have_the_same_label() {
-        let sources = [screen(0), screen(1)];
-        let exact = sources[1].clone();
-        let SourceResolution::Found(picked) =
-            resolve_share_source(&sources, "Display", Some(&exact))
-        else {
-            panic!("exact source should resolve");
-        };
-        assert_eq!(picked.id, 1);
-    }
-
-    #[test]
-    fn the_label_is_only_a_fallback() {
-        let sources = [screen(0), screen(1)];
-        let SourceResolution::Fallback(picked) = resolve_share_source(&sources, "Display", None)
-        else {
-            panic!("label should fall back");
-        };
-        assert_eq!(picked.id, 0);
-    }
-
-    #[test]
-    fn a_gone_exact_source_is_not_replaced_by_the_primary_screen() {
-        let sources = [screen(0)];
-        let exact = screen(1);
-        assert!(matches!(
-            resolve_share_source(&sources, "Display", Some(&exact)),
-            SourceResolution::Missing
-        ));
     }
 }

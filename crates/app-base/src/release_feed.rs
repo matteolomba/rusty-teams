@@ -9,31 +9,17 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::Duration;
 
 use futures_util::AsyncReadExt as _;
-use gpui_kit::http_client::{
-    AsyncBody, HttpRequestExt as _, RedirectPolicy, Request, Response, Result as HttpResult, Url,
-};
 use gpui_kit::{App, Task};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use crate::release_signature;
 use crate::updater::UpdatePaths;
 
 pub const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
-pub const REPOSITORY: &str = "matteolomba/rusty-teams";
-pub const RELEASES_URL: &str =
-    "https://api.github.com/repos/matteolomba/rusty-teams/releases?per_page=10";
-pub const RELEASES_PAGE_URL: &str = "https://github.com/matteolomba/rusty-teams/releases";
-pub const RELEASE_TAG_URL: &str = "https://github.com/matteolomba/rusty-teams/releases/tag/";
-/// Only assets hosted by this fork may be downloaded; upstream executables are ignored.
-pub const RELEASE_DOWNLOAD_URL: &str =
-    "https://github.com/matteolomba/rusty-teams/releases/download/";
-
-/// Where the release page of `tag` can be opened without downloading anything.
-pub fn release_page_url(tag: &str) -> String {
-    format!("{RELEASE_TAG_URL}{tag}")
-}
-
+const RELEASES_URL: &str =
+    "https://api.github.com/repos/danieldaeschle/rusty-teams/releases?per_page=10";
 /// The release asset this platform installs, and the magic bytes it must start with.
 #[cfg(test)]
 fn asset_suffix_for(os: &str, arch: &str) -> &'static str {
@@ -49,31 +35,21 @@ fn asset_suffix_for(os: &str, arch: &str) -> &'static str {
 const ASSET_SUFFIX: &str = "-windows-arm64.exe";
 #[cfg(all(windows, not(target_arch = "aarch64")))]
 const ASSET_SUFFIX: &str = "-windows-amd64.exe";
-#[cfg(target_os = "linux")]
-const ASSET_SUFFIX: &str = "-linux-amd64";
-#[cfg(not(any(windows, target_os = "linux")))]
-const ASSET_SUFFIX: &str = "-unsupported";
 #[cfg(windows)]
 const EXECUTABLE_MAGIC: &[u8] = b"MZ";
+#[cfg(target_os = "linux")]
+const ASSET_SUFFIX: &str = "-linux-amd64";
 #[cfg(target_os = "linux")]
 const EXECUTABLE_MAGIC: &[u8] = b"\x7fELF";
 /// macOS and any other target still compile. The suffix matches no release asset,
 /// so the feed stays idle. macOS updates by replacing the `.app`, not a Mach-O in place.
 #[cfg(not(any(windows, target_os = "linux")))]
+const ASSET_SUFFIX: &str = "-unsupported";
+#[cfg(not(any(windows, target_os = "linux")))]
 const EXECUTABLE_MAGIC: &[u8] = b"\0unsupported";
 const PARTIAL_SUFFIX: &str = ".partial";
 const DOWNLOAD_CHUNK: usize = 64 * 1024;
 const SHA256_PREFIX: &str = "sha256:";
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_DOWNLOAD_SIZE: u64 = 128 * 1024 * 1024;
-const MAX_METADATA_SIZE: u64 = 1024 * 1024;
-const MAX_REDIRECTS: usize = 3;
-const DOWNLOAD_HOSTS: [&str; 3] = [
-    "github.com",
-    "objects.githubusercontent.com",
-    "release-assets.githubusercontent.com",
-];
-const METADATA_HOSTS: [&str; 1] = ["api.github.com"];
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Release {
@@ -159,6 +135,13 @@ pub fn is_newer(tag: &str, running_tag: &str) -> bool {
     )
 }
 
+const RELEASE_PAGE: &str = "https://github.com/danieldaeschle/rusty-teams/releases/tag/";
+
+/// The GitHub page for one tag. Installs that must not replace themselves open this.
+pub fn release_page_url(tag: &str) -> String {
+    format!("{RELEASE_PAGE}{tag}")
+}
+
 /// A newer tag, even when this platform has no installable asset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaggedRelease {
@@ -192,40 +175,14 @@ pub fn newest_update<'a>(
         .filter(|release| !release.draft && (follows_pre_releases || !release.prerelease))
         .filter_map(|release| {
             let version = parse_version(&release.tag_name).filter(|version| *version > running)?;
-            let asset = release.assets.iter().find(|asset| {
-                asset.name.ends_with(ASSET_SUFFIX)
-                    && asset.browser_download_url.starts_with(RELEASE_DOWNLOAD_URL)
-            })?;
+            let asset = release
+                .assets
+                .iter()
+                .find(|asset| asset.name.ends_with(ASSET_SUFFIX))?;
             Some((version, release, asset))
         })
         .max_by(|left, right| left.0.cmp(&right.0))
         .map(|(_, release, asset)| (release, asset))
-}
-
-fn verify_digest(expected: &str, bytes: &[u8]) -> Result<(), String> {
-    let Some(hex) = expected.strip_prefix(SHA256_PREFIX) else {
-        return Err("release asset has no sha256 digest".to_owned());
-    };
-    let actual: String = Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    if !actual.eq_ignore_ascii_case(hex) {
-        return Err("sha256 mismatch".to_owned());
-    }
-    Ok(())
-}
-
-/// Re-checks the staged executable against the digest saved at download time,
-/// immediately before the swap. A tampered local file must not be installed.
-pub fn verify_staged(paths: &UpdatePaths) -> Result<(), String> {
-    let expected = fs::read_to_string(&paths.digest_file)
-        .map_err(|error| format!("digest del file staged: {error}"))?;
-    let bytes = fs::read(&paths.update_exe).map_err(|error| format!("file staged: {error}"))?;
-    if !bytes.starts_with(EXECUTABLE_MAGIC) {
-        return Err("il file staged non è un eseguibile per questa piattaforma".to_owned());
-    }
-    verify_digest(expected.trim(), &bytes)
 }
 
 pub fn verify_download(asset: &ReleaseAsset, bytes: &[u8]) -> Result<(), String> {
@@ -235,10 +192,21 @@ pub fn verify_download(asset: &ReleaseAsset, bytes: &[u8]) -> Result<(), String>
     if !bytes.starts_with(EXECUTABLE_MAGIC) {
         return Err("not an executable for this platform".to_owned());
     }
-    let Some(expected) = asset.digest.as_deref() else {
+    let Some(expected) = asset
+        .digest
+        .as_deref()
+        .and_then(|digest| digest.strip_prefix(SHA256_PREFIX))
+    else {
         return Err("release asset has no sha256 digest".to_owned());
     };
-    verify_digest(expected, bytes)
+    let actual: String = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err("sha256 mismatch".to_owned());
+    }
+    Ok(())
 }
 
 fn partial_path(path: &std::path::Path) -> std::path::PathBuf {
@@ -250,12 +218,44 @@ fn partial_path(path: &std::path::Path) -> std::path::PathBuf {
 fn already_staged(paths: &UpdatePaths, tag: &str) -> bool {
     paths.update_exe.exists()
         && fs::read_to_string(&paths.version_file).is_ok_and(|staged| staged.trim() == tag)
+        && release_signature::verify_file(&paths.update_exe).is_ok()
 }
 
-fn stage(paths: &UpdatePaths, tag: &str, bytes: &[u8], digest: &str) -> Result<(), String> {
-    if !digest.starts_with(SHA256_PREFIX) {
-        return Err("release asset has no sha256 digest".to_owned());
+fn signature_asset(release: &Release, asset: &ReleaseAsset) -> Option<String> {
+    let name = format!("{}{}", asset.name, release_signature::SIGNATURE_SUFFIX);
+    release
+        .assets
+        .iter()
+        .find(|candidate| candidate.name == name)
+        .map(|candidate| candidate.browser_download_url.clone())
+}
+
+async fn download_verified(
+    client: &HttpClient,
+    update: &AvailableUpdate,
+    progress: Option<&AtomicU64>,
+) -> Result<(Vec<u8>, Option<String>), String> {
+    let bytes = get(client, &update.asset.browser_download_url, progress).await?;
+    verify_download(&update.asset, &bytes)?;
+    if !release_signature::required() {
+        return Ok((bytes, None));
     }
+    let url = update
+        .signature_url
+        .as_deref()
+        .ok_or_else(|| "release has no signature".to_owned())?;
+    let signature = String::from_utf8(get(client, url, None).await?)
+        .map_err(|_| "release signature is not text".to_owned())?;
+    release_signature::verify(&bytes, &signature)?;
+    Ok((bytes, Some(signature)))
+}
+
+fn stage(
+    paths: &UpdatePaths,
+    tag: &str,
+    bytes: &[u8],
+    signature: Option<&str>,
+) -> Result<(), String> {
     let directory = paths
         .update_exe
         .parent()
@@ -270,11 +270,12 @@ fn stage(paths: &UpdatePaths, tag: &str, bytes: &[u8], digest: &str) -> Result<(
         fs::set_permissions(&partial, fs::Permissions::from_mode(0o755))
             .map_err(|error| error.to_string())?;
     }
+    let signature_file = release_signature::signature_path(&paths.update_exe);
+    let _ = fs::remove_file(&signature_file);
     fs::rename(&partial, &paths.update_exe).map_err(|error| error.to_string())?;
-    let digest_partial = partial_path(&paths.digest_file);
-    let _ = fs::remove_file(&paths.digest_file);
-    fs::write(&digest_partial, digest).map_err(|error| error.to_string())?;
-    fs::rename(&digest_partial, &paths.digest_file).map_err(|error| error.to_string())?;
+    if let Some(signature) = signature {
+        fs::write(&signature_file, signature).map_err(|error| error.to_string())?;
+    }
     fs::write(&paths.version_file, tag).map_err(|error| error.to_string())
 }
 
@@ -283,99 +284,40 @@ fn stage(paths: &UpdatePaths, tag: &str, bytes: &[u8], digest: &str) -> Result<(
 pub struct AvailableUpdate {
     pub tag: String,
     pub asset: ReleaseAsset,
+    pub signature_url: Option<String>,
 }
 
 type HttpClient = std::sync::Arc<dyn gpui_kit::http_client::HttpClient>;
 
-/// Only HTTPS on a fixed set of fork hosts may be fetched, including redirects.
-fn validate_https_url(url: &str, hosts: &[&str]) -> Result<Url, String> {
-    let parsed = Url::parse(url).map_err(|error| format!("URL non valida: {error}"))?;
-    if parsed.scheme() != "https" {
-        return Err("sono ammessi solo URL HTTPS".to_owned());
-    }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("URL con credenziali non ammesso".to_owned());
-    }
-    if parsed.port().is_some() {
-        return Err("URL con porta esplicita non ammesso".to_owned());
-    }
-    if !hosts.iter().any(|host| parsed.host_str() == Some(*host)) {
-        return Err("host di download non consentito".to_owned());
-    }
-    Ok(parsed)
-}
-
-/// Incremental bound: an oversized chunk fails before it is appended to the body.
-fn checked_body_len(current: usize, read: usize, limit: u64) -> Result<usize, String> {
-    let total = (current as u64)
-        .checked_add(read as u64)
-        .ok_or_else(|| "body too large".to_owned())?;
-    if total > limit {
-        return Err(format!("body exceeds {limit} bytes"));
-    }
-    usize::try_from(total).map_err(|_| "body too large".to_owned())
-}
-
-async fn read_body(
-    body: &mut AsyncBody,
+/// GETs `url`. `progress` counts the body bytes as they arrive.
+async fn get(
+    client: &HttpClient,
+    url: &str,
     progress: Option<&AtomicU64>,
-    limit: u64,
 ) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
+    let mut response = client
+        .get(url, ().into(), true)
+        .await
+        .map_err(|error| error.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("status {}", response.status()));
+    }
+    let mut body = Vec::new();
     let mut chunk = vec![0; DOWNLOAD_CHUNK];
     loop {
-        let read = body
+        let read = response
+            .body_mut()
             .read(&mut chunk)
             .await
             .map_err(|error| error.to_string())?;
         if read == 0 {
-            return Ok(bytes);
+            return Ok(body);
         }
-        let total = checked_body_len(bytes.len(), read, limit)?;
-        bytes.extend_from_slice(&chunk[..read]);
+        body.extend_from_slice(&chunk[..read]);
         if let Some(progress) = progress {
-            progress.store(total as u64, AtomicOrdering::Relaxed);
+            progress.store(body.len() as u64, AtomicOrdering::Relaxed);
         }
     }
-}
-
-/// GETs `url` with an explicit timeout and no automatic redirects: every hop is
-/// validated against `hosts` and the body is bounded incrementally.
-async fn get(
-    client: &HttpClient,
-    url: &str,
-    hosts: &[&str],
-    progress: Option<&AtomicU64>,
-    max_bytes: u64,
-) -> Result<Vec<u8>, String> {
-    let mut next = validate_https_url(url, hosts)?.to_string();
-    let limit = max_bytes.min(MAX_DOWNLOAD_SIZE);
-    for _ in 0..=MAX_REDIRECTS {
-        let request = Request::builder()
-            .uri(next.as_str())
-            .follow_redirects(RedirectPolicy::NoFollow)
-            .timeout(DOWNLOAD_TIMEOUT)
-            .body(().into())
-            .map_err(|error| error.to_string())?;
-        let mut response = client
-            .send(request)
-            .await
-            .map_err(|error| error.to_string())?;
-        if response.status().is_redirection() {
-            let location = response
-                .headers()
-                .get(gpui_kit::http_client::http::header::LOCATION)
-                .and_then(|value| value.to_str().ok())
-                .ok_or_else(|| "redirect senza destinazione".to_owned())?;
-            next = validate_https_url(location, hosts)?.to_string();
-            continue;
-        }
-        if !response.status().is_success() {
-            return Err(format!("status {}", response.status()));
-        }
-        return read_body(response.body_mut(), progress, limit).await;
-    }
-    Err("too many redirects".to_owned())
 }
 
 /// Looks for a newer tag, without requiring an asset and without downloading.
@@ -385,17 +327,9 @@ pub fn find_release(
 ) -> Task<Result<Option<TaggedRelease>, String>> {
     let client = cx.http_client();
     cx.background_executor().spawn(async move {
-        let releases: Vec<Release> = serde_json::from_slice(
-            &get(
-                &client,
-                RELEASES_URL,
-                &METADATA_HOSTS,
-                None,
-                MAX_METADATA_SIZE,
-            )
-            .await?,
-        )
-        .map_err(|error| error.to_string())?;
+        let releases: Vec<Release> =
+            serde_json::from_slice(&get(&client, RELEASES_URL, None).await?)
+                .map_err(|error| error.to_string())?;
         Ok(
             newest_release(running_tag, &releases).map(|release| TaggedRelease {
                 tag: release.tag_name.clone(),
@@ -411,21 +345,14 @@ pub fn find_update(
 ) -> Task<Result<Option<AvailableUpdate>, String>> {
     let client = cx.http_client();
     cx.background_executor().spawn(async move {
-        let releases: Vec<Release> = serde_json::from_slice(
-            &get(
-                &client,
-                RELEASES_URL,
-                &METADATA_HOSTS,
-                None,
-                MAX_METADATA_SIZE,
-            )
-            .await?,
-        )
-        .map_err(|error| error.to_string())?;
+        let releases: Vec<Release> =
+            serde_json::from_slice(&get(&client, RELEASES_URL, None).await?)
+                .map_err(|error| error.to_string())?;
         Ok(
             newest_update(running_tag, &releases).map(|(release, asset)| AvailableUpdate {
                 tag: release.tag_name.clone(),
                 asset: asset.clone(),
+                signature_url: signature_asset(release, asset),
             }),
         )
     })
@@ -440,26 +367,12 @@ pub fn download_update(
 ) -> Task<Result<(), String>> {
     let client = cx.http_client();
     cx.background_executor().spawn(async move {
-        if !crate::updater::self_update_allowed() {
-            return Err(
-                "aggiornamento automatico non disponibile per questa installazione".to_owned(),
-            );
-        }
         if already_staged(&paths, &update.tag) {
             progress.store(update.asset.size, AtomicOrdering::Relaxed);
             return Ok(());
         }
-        let digest = update.asset.digest.clone().unwrap_or_default();
-        let bytes = get(
-            &client,
-            &update.asset.browser_download_url,
-            &DOWNLOAD_HOSTS,
-            Some(&progress),
-            update.asset.size,
-        )
-        .await?;
-        verify_download(&update.asset, &bytes)?;
-        stage(&paths, &update.tag, &bytes, &digest)
+        let (bytes, signature) = download_verified(&client, &update, Some(&progress)).await?;
+        stage(&paths, &update.tag, &bytes, signature.as_deref())
     })
 }
 
@@ -475,25 +388,11 @@ pub fn fetch_update(
         let Some(update) = find.await? else {
             return Ok(None);
         };
-        if !crate::updater::self_update_allowed() {
-            return Err(
-                "aggiornamento automatico non disponibile per questa installazione".to_owned(),
-            );
-        }
         if already_staged(&paths, &update.tag) {
             return Ok(None);
         }
-        let digest = update.asset.digest.clone().unwrap_or_default();
-        let bytes = get(
-            &client,
-            &update.asset.browser_download_url,
-            &DOWNLOAD_HOSTS,
-            None,
-            update.asset.size,
-        )
-        .await?;
-        verify_download(&update.asset, &bytes)?;
-        stage(&paths, &update.tag, &bytes, &digest)?;
+        let (bytes, signature) = download_verified(&client, &update, None).await?;
+        stage(&paths, &update.tag, &bytes, signature.as_deref())?;
         Ok(Some(update.tag))
     })
 }
@@ -502,15 +401,6 @@ pub fn fetch_update(
 mod tests {
 
     use super::*;
-    use std::sync::{Arc, Mutex};
-
-    fn digest_of(bytes: &[u8]) -> String {
-        let digest: String = Sha256::digest(bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        format!("{SHA256_PREFIX}{digest}")
-    }
 
     /// Published asset name drops the leading `v` (`rusty-teams-0.5.0-windows-amd64.exe`).
     fn asset_name(tag: &str) -> String {
@@ -525,7 +415,7 @@ mod tests {
             prerelease,
             assets: vec![ReleaseAsset {
                 name: asset_name(tag),
-                browser_download_url: format!("{RELEASE_DOWNLOAD_URL}{tag}/{tag}.exe"),
+                browser_download_url: format!("https://example.test/{tag}.exe"),
                 size: EXECUTABLE_MAGIC.len() as u64,
                 digest: None,
             }],
@@ -604,7 +494,7 @@ mod tests {
     fn the_release_page_is_the_tag_url() {
         assert_eq!(
             release_page_url("v0.5.0"),
-            "https://github.com/matteolomba/rusty-teams/releases/tag/v0.5.0"
+            "https://github.com/danieldaeschle/rusty-teams/releases/tag/v0.5.0"
         );
     }
 
@@ -653,13 +543,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let paths = UpdatePaths::beside(&directory.path().join("teams"));
         assert!(!already_staged(&paths, "v0.2.0"));
-        stage(
-            &paths,
-            "v0.2.0",
-            EXECUTABLE_MAGIC,
-            &digest_of(EXECUTABLE_MAGIC),
-        )
-        .unwrap();
+        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, None).unwrap();
         assert_eq!(fs::read(&paths.update_exe).unwrap(), EXECUTABLE_MAGIC);
         #[cfg(unix)]
         {
@@ -671,222 +555,7 @@ mod tests {
             assert_eq!(mode & 0o111, 0o111);
         }
         assert!(already_staged(&paths, "v0.2.0"));
-        assert_eq!(
-            fs::read_to_string(&paths.digest_file).unwrap(),
-            digest_of(EXECUTABLE_MAGIC)
-        );
         assert!(!already_staged(&paths, "v0.3.0"));
         assert!(!partial_path(&paths.update_exe).exists());
-    }
-
-    #[test]
-    fn the_feed_and_release_page_point_at_the_fork() {
-        assert!(RELEASES_URL.contains("repos/matteolomba/rusty-teams/"));
-        assert!(!RELEASES_URL.contains("danieldaeschle"));
-        assert_eq!(
-            RELEASES_PAGE_URL,
-            "https://github.com/matteolomba/rusty-teams/releases"
-        );
-        assert_eq!(
-            release_page_url("v0.7.0-rc.1"),
-            "https://github.com/matteolomba/rusty-teams/releases/tag/v0.7.0-rc.1"
-        );
-    }
-
-    #[test]
-    fn only_assets_hosted_by_the_fork_are_selected() {
-        let fork = release("v0.7.0-rc.1", true);
-        let mut upstream = release("v0.7.1-rc.1", true);
-        upstream.assets[0].browser_download_url = upstream.assets[0].browser_download_url.replace(
-            RELEASE_DOWNLOAD_URL,
-            "https://github.com/danieldaeschle/rusty-teams/releases/download/",
-        );
-        let releases = [upstream.clone(), fork];
-        let (found, asset) = newest_update("v0.7.0-rc.0", &releases).unwrap();
-        assert_eq!(found.tag_name, "v0.7.0-rc.1");
-        assert_eq!(
-            asset.browser_download_url,
-            format!("{RELEASE_DOWNLOAD_URL}v0.7.0-rc.1/v0.7.0-rc.1.exe")
-        );
-        assert!(newest_update("v0.7.0-rc.1", std::slice::from_ref(&upstream)).is_none());
-    }
-
-    #[test]
-    fn staging_keeps_the_release_tag() {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = UpdatePaths::beside(&directory.path().join("teams"));
-        stage(
-            &paths,
-            "v0.7.0-rc.1",
-            EXECUTABLE_MAGIC,
-            &digest_of(EXECUTABLE_MAGIC),
-        )
-        .unwrap();
-        assert_eq!(
-            fs::read_to_string(&paths.version_file).unwrap(),
-            "v0.7.0-rc.1"
-        );
-        assert!(already_staged(&paths, "v0.7.0-rc.1"));
-        assert!(!already_staged(&paths, "v0.7.1-rc.1"));
-    }
-
-    #[test]
-    fn staged_release_is_reverified_against_the_saved_digest() {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = UpdatePaths::beside(&directory.path().join("teams"));
-        stage(
-            &paths,
-            "v0.2.0",
-            EXECUTABLE_MAGIC,
-            &digest_of(EXECUTABLE_MAGIC),
-        )
-        .unwrap();
-        assert!(verify_staged(&paths).is_ok());
-        fs::write(&paths.update_exe, [EXECUTABLE_MAGIC, b"!"].concat()).unwrap();
-        assert!(verify_staged(&paths).is_err());
-        fs::remove_file(&paths.digest_file).unwrap();
-        assert!(verify_staged(&paths).is_err());
-    }
-
-    #[test]
-    fn downloads_only_accept_https_on_fixed_hosts() {
-        assert!(validate_https_url("https://github.com/a/b", &DOWNLOAD_HOSTS).is_ok());
-        assert!(
-            validate_https_url("https://objects.githubusercontent.com/a", &DOWNLOAD_HOSTS).is_ok()
-        );
-        assert!(validate_https_url("http://github.com/a", &DOWNLOAD_HOSTS).is_err());
-        assert!(validate_https_url("https://evil.example/a", &DOWNLOAD_HOSTS).is_err());
-        assert!(validate_https_url("https://github.com.evil.test/a", &DOWNLOAD_HOSTS).is_err());
-        assert!(validate_https_url("https://user@github.com/a", &DOWNLOAD_HOSTS).is_err());
-        assert!(validate_https_url("https://github.com:8443/a", &DOWNLOAD_HOSTS).is_err());
-        assert!(validate_https_url(RELEASES_URL, &METADATA_HOSTS).is_ok());
-        assert!(validate_https_url(RELEASES_URL, &DOWNLOAD_HOSTS).is_err());
-    }
-
-    #[test]
-    fn body_limits_are_checked_before_appending() {
-        assert_eq!(checked_body_len(4, 2, 6).unwrap(), 6);
-        assert!(checked_body_len(4, 3, 6).is_err());
-        assert!(checked_body_len(0, DOWNLOAD_CHUNK, MAX_DOWNLOAD_SIZE).is_ok());
-        assert!(checked_body_len(MAX_DOWNLOAD_SIZE as usize, 1, MAX_DOWNLOAD_SIZE).is_err());
-    }
-
-    struct StubResponse {
-        status: u16,
-        location: Option<String>,
-        body: Vec<u8>,
-    }
-
-    impl StubResponse {
-        fn redirect(location: &str) -> Self {
-            Self {
-                status: 302,
-                location: Some(location.to_owned()),
-                body: Vec::new(),
-            }
-        }
-
-        fn ok(body: &[u8]) -> Self {
-            Self {
-                status: 200,
-                location: None,
-                body: body.to_vec(),
-            }
-        }
-    }
-
-    struct StubClient {
-        responses: Mutex<Vec<StubResponse>>,
-    }
-
-    impl StubClient {
-        fn new(responses: Vec<StubResponse>) -> Self {
-            Self {
-                responses: Mutex::new(responses),
-            }
-        }
-    }
-
-    impl gpui_kit::http_client::HttpClient for StubClient {
-        fn user_agent(&self) -> Option<&gpui_kit::http_client::http::HeaderValue> {
-            None
-        }
-
-        fn proxy(&self) -> Option<&Url> {
-            None
-        }
-
-        fn send(
-            &self,
-            _request: Request<AsyncBody>,
-        ) -> futures_util::future::BoxFuture<'static, HttpResult<Response<AsyncBody>>> {
-            let response = self
-                .responses
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .remove(0);
-            let mut builder = Response::builder().status(response.status);
-            if let Some(location) = response.location {
-                builder = builder.header("location", location);
-            }
-            let built = builder.body(AsyncBody::from(response.body)).expect("stub");
-            Box::pin(async move { Ok(built) })
-        }
-    }
-
-    #[tokio::test]
-    async fn redirects_are_followed_only_to_known_hosts() {
-        let client: HttpClient = Arc::new(StubClient::new(vec![
-            StubResponse::redirect("https://objects.githubusercontent.com/asset"),
-            StubResponse::ok(EXECUTABLE_MAGIC),
-        ]));
-        let bytes = get(
-            &client,
-            "https://github.com/a/b",
-            &DOWNLOAD_HOSTS,
-            None,
-            MAX_DOWNLOAD_SIZE,
-        )
-        .await
-        .unwrap();
-        assert_eq!(bytes.as_slice(), EXECUTABLE_MAGIC);
-
-        let client: HttpClient = Arc::new(StubClient::new(vec![StubResponse::redirect(
-            "https://evil.example/asset",
-        )]));
-        let error = get(
-            &client,
-            "https://github.com/a/b",
-            &DOWNLOAD_HOSTS,
-            None,
-            MAX_DOWNLOAD_SIZE,
-        )
-        .await
-        .unwrap_err();
-        assert!(error.contains("host"), "{error}");
-    }
-
-    #[tokio::test]
-    async fn too_many_redirects_and_oversized_bodies_are_rejected() {
-        let redirects = (0..=MAX_REDIRECTS)
-            .map(|_| StubResponse::redirect("https://github.com/next"))
-            .collect();
-        let client: HttpClient = Arc::new(StubClient::new(redirects));
-        let error = get(
-            &client,
-            "https://github.com/a/b",
-            &DOWNLOAD_HOSTS,
-            None,
-            MAX_DOWNLOAD_SIZE,
-        )
-        .await
-        .unwrap_err();
-        assert!(error.contains("redirect"), "{error}");
-
-        let client: HttpClient = Arc::new(StubClient::new(vec![StubResponse::ok(b"ABCD")]));
-        let error = get(&client, "https://github.com/a/b", &DOWNLOAD_HOSTS, None, 2)
-            .await
-            .unwrap_err();
-        assert!(error.contains("exceeds"), "{error}");
     }
 }

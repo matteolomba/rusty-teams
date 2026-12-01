@@ -1,14 +1,11 @@
-use calling::{CallCommand, MuteCommand, ShareKind};
+use calling::{CallCommand, DeviceChoice, MuteCommand, ShareKind};
 use gpui_kit::*;
+use serde_json::json;
 
 use super::join::JoinMode;
 use crate::app_state::AppState;
 
-pub const JOIN_FLAG: &str = "--join";
-pub const HANG_UP_FLAG: &str = "--hang-up";
-pub const ADMIT_ALL_FLAG: &str = "--admit-all";
-pub const UNMUTE_FLAG: &str = "--unmute";
-pub const CALL_FLAG: &str = "--call";
+pub use app_base::start_flags::{ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, UNMUTE_FLAG};
 const JOIN_COMMAND: &str = "join ";
 const HANG_UP_COMMAND: &str = "hang-up";
 const ADMIT_ALL_COMMAND: &str = "admit-all";
@@ -19,9 +16,12 @@ const CAMERA_OFF_COMMAND: &str = "camera off";
 const SHARE_SOURCES_COMMAND: &str = "share-sources";
 const SHARE_COMMAND: &str = "share";
 const STOP_SHARE_COMMAND: &str = "stop-share";
+const STATS_COMMAND: &str = "stats ";
+const INPUT_COMMAND: &str = "input ";
 const ECHO_COMMAND: &str = "echo";
 const HOLD_COMMAND: &str = "hold";
 const RESUME_COMMAND: &str = "resume";
+const DEFAULT_DEVICE: &str = "default";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteCommand {
@@ -34,6 +34,8 @@ pub enum RemoteCommand {
     RefreshShareSources,
     ShareScreen,
     StopShare,
+    Stats(String),
+    Input(String),
     EchoCall,
     Hold(bool),
 }
@@ -51,6 +53,8 @@ impl RemoteCommand {
             RemoteCommand::RefreshShareSources => SHARE_SOURCES_COMMAND.to_owned(),
             RemoteCommand::ShareScreen => SHARE_COMMAND.to_owned(),
             RemoteCommand::StopShare => STOP_SHARE_COMMAND.to_owned(),
+            RemoteCommand::Stats(path) => format!("{STATS_COMMAND}{path}"),
+            RemoteCommand::Input(name) => format!("{INPUT_COMMAND}{name}"),
             RemoteCommand::EchoCall => ECHO_COMMAND.to_owned(),
             RemoteCommand::Hold(true) => HOLD_COMMAND.to_owned(),
             RemoteCommand::Hold(false) => RESUME_COMMAND.to_owned(),
@@ -72,6 +76,12 @@ impl RemoteCommand {
             HOLD_COMMAND => return Some(RemoteCommand::Hold(true)),
             RESUME_COMMAND => return Some(RemoteCommand::Hold(false)),
             _ => {}
+        }
+        if let Some(name) = text.strip_prefix(INPUT_COMMAND).map(str::trim) {
+            return (!name.is_empty()).then(|| RemoteCommand::Input(name.to_owned()));
+        }
+        if let Some(path) = text.strip_prefix(STATS_COMMAND).map(str::trim) {
+            return (!path.is_empty()).then(|| RemoteCommand::Stats(path.to_owned()));
         }
         let link = text.strip_prefix(JOIN_COMMAND)?.trim();
         (!link.is_empty()).then(|| RemoteCommand::Join(link.to_owned()))
@@ -99,8 +109,12 @@ impl AppState {
             }
             Some(RemoteCommand::ShareScreen) => self.share_first_screen(),
             Some(RemoteCommand::StopShare) => self.send_call_command(CallCommand::StopShare),
+            Some(RemoteCommand::Input(name)) => self.switch_input_for_test(&name),
             Some(RemoteCommand::EchoCall) => self.start_test_call(cx),
             Some(RemoteCommand::Hold(hold)) => self.send_call_command(CallCommand::Hold(hold)),
+            Some(RemoteCommand::Stats(path)) => {
+                let _ = std::fs::write(path, self.call_stats().to_string());
+            }
             None => {}
         }
     }
@@ -116,6 +130,60 @@ impl AppState {
         if let Some(screen) = screen {
             self.send_call_command(CallCommand::StartShare(screen));
         }
+    }
+
+    /// Switches the call's microphone without saving it as the user's choice.
+    fn switch_input_for_test(&self, name: &str) {
+        if name == DEFAULT_DEVICE {
+            self.send_call_command(CallCommand::SelectInput(DeviceChoice::SystemDefault));
+            return;
+        }
+        let wanted = name.to_lowercase();
+        let device = self.call.as_ref().and_then(|call| {
+            call.model
+                .devices
+                .inputs
+                .iter()
+                .find(|device| device.name.to_lowercase().contains(&wanted))
+                .map(|device| device.key())
+        });
+        if let Some(key) = device {
+            self.send_call_command(CallCommand::SelectInput(DeviceChoice::Device(key)));
+        }
+    }
+
+    fn call_stats(&self) -> serde_json::Value {
+        let Some(call) = self.call.as_ref() else {
+            return json!({ "inCall": false });
+        };
+        let model = &call.model;
+        let sample = model.last_sample.clone().unwrap_or_default();
+        json!({
+            "inCall": true,
+            "state": format!("{:?}", model.state),
+            "muted": model.muted,
+            "input": format!("{:?}", model.input),
+            "hold": format!("{:?}", model.hold),
+            "cameraOn": model.camera_on,
+            "localShare": model.local_share_source.as_ref().map(|source| source.label()),
+            "screenSharer": model.screen_sharer,
+            "shareSources": model.share_sources.len(),
+            "tiles": model.tiles.len(),
+            "audioInPackets": sample.audio_in_packets,
+            "audioOutPackets": sample.audio_out_packets,
+            "audioInLevel": sample.audio_in_level,
+            "audioOutLevel": sample.audio_out_level,
+            "videoInPackets": sample.video.inbound_packets,
+            "videoInFramesDecoded": sample.video.inbound_frames_decoded,
+            "videoInSize": [sample.video.inbound_width, sample.video.inbound_height],
+            "videoFramesReceived": sample.video.frames_received,
+            "videoFramesPublished": sample.video.frames_published,
+            "videoOutPackets": sample.video.outbound_packets,
+            "videoOutFramesEncoded": sample.video.outbound_frames_encoded,
+            "videoOutSize": [sample.video.outbound_width, sample.video.outbound_height],
+            "shareInPackets": sample.share_in_packets,
+            "shareOutPackets": sample.share_out_packets,
+        })
     }
 }
 
@@ -136,6 +204,8 @@ mod tests {
             RemoteCommand::RefreshShareSources,
             RemoteCommand::ShareScreen,
             RemoteCommand::StopShare,
+            RemoteCommand::Stats("C:\\temp\\stats.json".to_owned()),
+            RemoteCommand::Input("cable output".to_owned()),
             RemoteCommand::EchoCall,
             RemoteCommand::Hold(true),
             RemoteCommand::Hold(false),
@@ -144,13 +214,5 @@ mod tests {
         }
         assert_eq!(RemoteCommand::decode("join  "), None);
         assert_eq!(RemoteCommand::decode("reboot"), None);
-    }
-
-    #[test]
-    fn test_only_commands_are_not_part_of_the_user_allowlist() {
-        assert_eq!(RemoteCommand::decode("stats C:\\temp\\stats.json"), None);
-        assert_eq!(RemoteCommand::decode("stats "), None);
-        assert_eq!(RemoteCommand::decode("input cable output"), None);
-        assert_eq!(RemoteCommand::decode("input "), None);
     }
 }

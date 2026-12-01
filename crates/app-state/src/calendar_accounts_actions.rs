@@ -12,7 +12,7 @@ use chatsvc::{
     wait_for_code,
 };
 
-use crate::app_state::{AppEvent, AppState};
+use crate::app_state::AppState;
 use crate::runtime;
 
 impl AppState {
@@ -30,8 +30,7 @@ impl AppState {
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.load_calendar_week(cx);
-        cx.emit(AppEvent::Refresh);
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn connect_caldav_account(
@@ -55,8 +54,7 @@ impl AppState {
                     state.raise_notice(tr("settings.calendar.caldav_connected"), None, cx);
                     state.refresh_calendar(cx);
                     state.load_calendar_week(cx);
-                    cx.emit(AppEvent::Refresh);
-                    cx.notify();
+                    state.changed(cx);
                 })
                 .ok();
             }
@@ -89,8 +87,7 @@ impl AppState {
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.load_calendar_week(cx);
-        cx.emit(AppEvent::Refresh);
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn toggle_caldav_calendar_selected(
@@ -111,8 +108,7 @@ impl AppState {
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.load_calendar_week(cx);
-        cx.emit(AppEvent::Refresh);
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn connect_ics_subscription(
@@ -134,8 +130,7 @@ impl AppState {
                     state.raise_notice(tr("settings.calendar.ics_connected"), None, cx);
                     state.refresh_calendar(cx);
                     state.load_calendar_week(cx);
-                    cx.emit(AppEvent::Refresh);
-                    cx.notify();
+                    state.changed(cx);
                 })
                 .ok();
             }
@@ -159,8 +154,7 @@ impl AppState {
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.load_calendar_week(cx);
-        cx.emit(AppEvent::Refresh);
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn toggle_ics_subscription_selected(
@@ -179,117 +173,14 @@ impl AppState {
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.load_calendar_week(cx);
-        cx.emit(AppEvent::Refresh);
-        cx.notify();
-    }
-
-    /// Picks from recent chats carry no mail; free/busy needs it, so it is looked up by user id.
-    pub fn add_person_calendar(
-        &mut self,
-        user_id: String,
-        mail: Option<String>,
-        name: String,
-        cx: &mut Context<Self>,
-    ) {
-        let engine = self.engine.clone();
-        let resolving = runtime::spawn(async move {
-            match mail.filter(|mail| !mail.is_empty()) {
-                Some(mail) => Some(mail),
-                None => {
-                    let engine = engine?;
-                    graph::Graph::new(engine.remote().session().clone())
-                        .user_mail(&user_id)
-                        .await
-                        .ok()
-                        .flatten()
-                }
-            }
-        });
-        cx.spawn(async move |this, cx| {
-            let mail = resolving.await.ok().flatten();
-            this.update(cx, |state, cx| match mail {
-                Some(mail) => {
-                    let mut accounts = load_calendar_accounts(&state.store);
-                    let known = accounts
-                        .people_calendars
-                        .iter()
-                        .any(|person| person.mail.eq_ignore_ascii_case(&mail));
-                    let color = crate::call::week_grid::free_palette_color(
-                        &accounts,
-                        app_base::theme::avatar_palette_len(),
-                    );
-                    accounts.add_person_calendar(&mail, &name);
-                    if !known {
-                        accounts.set_person_color(&mail, color);
-                    }
-                    if let Err(error) = save_calendar_accounts(&state.store, &accounts) {
-                        log::warn!(
-                            "account calendario non salvato dopo l'aggiunta di {mail}: {error}"
-                        );
-                    }
-                    state.load_calendar_week(cx);
-                    cx.notify();
-                }
-                None => state.raise_notice(tr("settings.calendar.people_no_mail"), None, cx),
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    pub fn set_person_calendar_color(&mut self, mail: &str, color: usize, cx: &mut Context<Self>) {
-        let mut accounts = load_calendar_accounts(&self.store);
-        accounts.set_person_color(mail, color);
-        if let Err(error) = save_calendar_accounts(&self.store, &accounts) {
-            log::warn!("colore della persona {mail} non salvato: {error}");
-        }
-        cx.notify();
-    }
-
-    pub fn remove_person_calendar(&mut self, mail: &str, cx: &mut Context<Self>) {
-        let mut accounts = load_calendar_accounts(&self.store);
-        accounts.remove_person_calendar(mail);
-        if let Err(error) = save_calendar_accounts(&self.store, &accounts) {
-            log::warn!("rimozione della persona {mail} non salvata: {error}");
-        }
-        self.load_calendar_week(cx);
-        cx.notify();
-    }
-
-    pub fn toggle_person_calendar_selected(&mut self, mail: &str, cx: &mut Context<Self>) {
-        let mut accounts = load_calendar_accounts(&self.store);
-        if let Some(person) = accounts
-            .people_calendars
-            .iter_mut()
-            .find(|person| person.mail.eq_ignore_ascii_case(mail))
-        {
-            person.selected = !person.selected;
-        }
-        if let Err(error) = save_calendar_accounts(&self.store, &accounts) {
-            log::warn!("selezione della persona {mail} non salvata: {error}");
-        }
-        self.load_calendar_week(cx);
-        cx.notify();
-    }
-
-    pub fn set_people_calendars_selected(&mut self, selected: bool, cx: &mut Context<Self>) {
-        let mut accounts = load_calendar_accounts(&self.store);
-        for person in &mut accounts.people_calendars {
-            person.selected = selected;
-        }
-        if let Err(error) = save_calendar_accounts(&self.store, &accounts) {
-            log::warn!("selezione delle persone non salvata: {error}");
-        }
-        self.load_calendar_week(cx);
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn set_home_calendar(&mut self, home: CalendarRef, cx: &mut Context<Self>) {
         let mut accounts = load_calendar_accounts(&self.store);
         accounts.home = home;
         let _ = save_calendar_accounts(&self.store, &accounts);
-        cx.emit(AppEvent::Refresh);
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn toggle_write_target(&mut self, target: CalendarRef, cx: &mut Context<Self>) {
@@ -304,8 +195,7 @@ impl AppState {
             accounts.write_targets.push(target);
         }
         let _ = save_calendar_accounts(&self.store, &accounts);
-        cx.emit(AppEvent::Refresh);
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn toggle_google_calendar_selected(
@@ -326,8 +216,7 @@ impl AppState {
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.load_calendar_week(cx);
-        cx.emit(AppEvent::Refresh);
-        cx.notify();
+        self.changed(cx);
     }
 
     /// Group check box: turn every calendar of one Google account on or off.
@@ -345,8 +234,7 @@ impl AppState {
         }
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
-        cx.emit(AppEvent::Refresh);
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn toggle_outlook_calendar_selected(&mut self, cx: &mut Context<Self>) {
@@ -355,8 +243,7 @@ impl AppState {
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
         self.load_calendar_week(cx);
-        cx.emit(AppEvent::Refresh);
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn reopen_google_connect(&mut self, cx: &mut Context<Self>) {
@@ -369,8 +256,7 @@ impl AppState {
         self.google_connect_generation = self.google_connect_generation.wrapping_add(1);
         self.google_connect_pending = None;
         self.raise_notice(tr("settings.calendar.sign_in_cancelled"), None, cx);
-        cx.emit(AppEvent::Refresh);
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn connect_google_calendar(&mut self, cx: &mut Context<Self>) {
@@ -422,8 +308,7 @@ impl AppState {
                     }
                     state.google_connect_pending = Some(authorize_url.clone());
                     crate::external_browser::open_url(cx, &state.store, &authorize_url);
-                    cx.emit(AppEvent::Refresh);
-                    cx.notify();
+                    state.changed(cx);
                     true
                 })
                 .unwrap_or(false);
@@ -444,8 +329,7 @@ impl AppState {
                         args.insert("email".to_owned(), email);
                         state.raise_notice(tr_args("settings.calendar.connected", &args), None, cx);
                         state.refresh_calendar(cx);
-                        cx.emit(AppEvent::Refresh);
-                        cx.notify();
+                        state.changed(cx);
                     })
                     .ok();
                 }
@@ -456,8 +340,7 @@ impl AppState {
                         }
                         state.google_connect_pending = None;
                         state.raise_notice(error, None, cx);
-                        cx.emit(AppEvent::Refresh);
-                        cx.notify();
+                        state.changed(cx);
                     })
                     .ok();
                 }
@@ -468,8 +351,7 @@ impl AppState {
                         }
                         state.google_connect_pending = None;
                         state.raise_notice(tr("settings.calendar.sign_in_cancelled"), None, cx);
-                        cx.emit(AppEvent::Refresh);
-                        cx.notify();
+                        state.changed(cx);
                     })
                     .ok();
                 }

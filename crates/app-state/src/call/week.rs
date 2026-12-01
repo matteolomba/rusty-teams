@@ -1,5 +1,8 @@
-use std::sync::Arc;
 use std::time::Instant;
+
+use chatsvc::{Calendar, CalendarEvent, CalendarSource, ResponseType, ShowAs};
+use chrono::{Duration, FixedOffset, Local, NaiveDate, Offset, Weekday};
+use gpui_kit::Context;
 
 use super::agenda::demo_events;
 use super::calendar::demo_anchor;
@@ -8,10 +11,6 @@ use super::week_grid::{
     CalendarSpan, WeekLayout, dates_range, local_midnight, visible_dates, week_start,
 };
 use crate::app_state::AppState;
-use crate::backend::Engine;
-use chatsvc::{Calendar, CalendarEvent, CalendarSource, ResponseType, ShowAs};
-use chrono::{DateTime, Duration, FixedOffset, Local, NaiveDate, Offset, Utc, Weekday};
-use gpui_kit::Context;
 
 pub const CALENDAR_LOAD_FAILURE: &str = "We couldn't load your calendar.";
 
@@ -22,47 +21,6 @@ pub struct CalendarLoadFailure {
     pub message: String,
     /// The user must sign in again. Retry would use the same rejected token.
     pub sign_in: bool,
-}
-
-#[derive(Default)]
-struct CalendarFetch {
-    events: Vec<CalendarEvent>,
-    failures: Vec<CalendarLoadFailure>,
-}
-
-impl CalendarFetch {
-    /// Adds one source's events and partial failures, or a failure with its own source.
-    fn collect<T, E>(
-        &mut self,
-        source: CalendarSource,
-        result: Result<T, E>,
-        outcome: impl FnOnce(T) -> (Vec<CalendarEvent>, Vec<String>),
-    ) where
-        E: ToString,
-    {
-        match result {
-            Ok(value) => {
-                let (events, partial) = outcome(value);
-                self.events.extend(events);
-                self.failures
-                    .extend(partial.into_iter().map(|message| CalendarLoadFailure {
-                        sign_in: source == CalendarSource::Google
-                            && crate::google_calendar_sync::needs_sign_in(&message),
-                        source,
-                        message,
-                    }));
-            }
-            Err(error) => {
-                let message = error.to_string();
-                self.failures.push(CalendarLoadFailure {
-                    sign_in: source == CalendarSource::Google
-                        && crate::google_calendar_sync::needs_sign_in(&message),
-                    source,
-                    message,
-                });
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -77,8 +35,6 @@ pub struct CalendarWeek {
     pub visible: bool,
     /// A load was asked for before the session existed; run it once it does.
     pending: bool,
-    /// Bumped for each RSVP write so a late response cannot undo a newer choice.
-    pub(crate) response_generation: u64,
     request: u64,
 }
 
@@ -268,17 +224,17 @@ impl AppState {
         let offset = Local::now().offset().fix();
         let (from, to) = dates_range(&self.calendar_dates(), offset);
         if self.mode.demo {
-            let accounts = store::load_calendar_accounts(&self.store);
-            self.calendar_week.events = demo_week_events(
-                start,
-                &self.calendar_dates(),
-                from,
-                to,
-                offset,
-                &accounts,
-                &self.demo_meetings,
-            );
-            cx.notify();
+            let mut events = demo_events(demo_anchor());
+            // Demo meetings sit Monday to Friday of the week the grid shows.
+            // The Monday inside the first shown week, whatever day the week starts on.
+            let dates = self.calendar_dates();
+            let anchor = dates.get(6).or(dates.last()).copied().unwrap_or(start);
+            events.extend(demo_week(week_start(anchor, Weekday::Mon), offset));
+            events.extend(self.demo_meetings.iter().cloned());
+            events.retain(|event| event.end > from && event.start < to);
+            events.sort_by_key(|event| (event.start, event.end));
+            self.calendar_week.events = events;
+            self.calendar_changed(cx);
             return;
         }
         // Grid load needs only the signed-in session, never the calling engine.
@@ -291,193 +247,142 @@ impl AppState {
         self.calendar_week.loading = true;
         self.calendar_changed(cx);
         let store = self.store.clone();
-        let receiver =
-            crate::runtime::spawn(
-                async move { load_calendar_sources(engine, store, from, to).await },
-            );
-        cx.spawn(async move |this, cx| {
-            let loaded = match receiver.await {
-                Ok(loaded) => Some(loaded),
-                Err(error) => {
-                    // A panic in any fetch fails the whole load, not one named source.
-                    crate::diagnostics::record(format!("{CALENDAR_LOAD_FAILURE}: {error}"));
-                    None
+        let receiver = crate::runtime::spawn(async move {
+            let started = Instant::now();
+            let accounts = store::load_calendar_accounts(&store);
+            let mut fetched_accounts = accounts.clone();
+            let mut combined = Vec::new();
+            let mut failures = Vec::new();
+            let mut outlook_count = None;
+            if accounts.outlook_selected {
+                match Calendar::new(engine.remote().session())
+                    .calendar_view(from, to)
+                    .await
+                {
+                    Ok(events) => {
+                        outlook_count = Some(events.len());
+                        combined.extend(events);
+                    }
+                    Err(error) => failures.push(CalendarLoadFailure {
+                        source: CalendarSource::Outlook,
+                        message: error.to_string(),
+                        sign_in: false,
+                    }),
                 }
-            };
+            }
+            let mut google_count = None;
+            if accounts.has_google() {
+                match crate::google_calendar_sync::fetch_google_events(
+                    &store,
+                    &mut fetched_accounts,
+                    from,
+                    to,
+                )
+                .await
+                {
+                    Ok((events, account_errors)) => {
+                        // Keep only refreshed tokens: a toggle made meanwhile must survive.
+                        let _ = store::merge_google_tokens(&store, &fetched_accounts);
+                        google_count = Some(events.len());
+                        combined.extend(events);
+                        for message in account_errors {
+                            failures.push(CalendarLoadFailure {
+                                source: CalendarSource::Google,
+                                sign_in: crate::google_calendar_sync::needs_sign_in(&message),
+                                message,
+                            });
+                        }
+                    }
+                    Err(error) => failures.push(CalendarLoadFailure {
+                        source: CalendarSource::Google,
+                        sign_in: crate::google_calendar_sync::needs_sign_in(&error),
+                        message: error,
+                    }),
+                }
+            }
+            let mut caldav_count = None;
+            if accounts.has_caldav() {
+                match crate::caldav_sync::fetch_caldav_events(&mut fetched_accounts, from, to).await
+                {
+                    Ok((events, partial)) => {
+                        let _ = store::merge_caldav_metadata(&store, &fetched_accounts);
+                        caldav_count = Some(events.len());
+                        combined.extend(events);
+                        for message in partial {
+                            failures.push(CalendarLoadFailure {
+                                source: CalendarSource::CalDav,
+                                message,
+                                sign_in: false,
+                            });
+                        }
+                    }
+                    Err(error) => failures.push(CalendarLoadFailure {
+                        source: CalendarSource::CalDav,
+                        message: error,
+                        sign_in: false,
+                    }),
+                }
+            }
+            if accounts.has_ics() {
+                match crate::ics_sync::fetch_ics_events(&accounts, from, to).await {
+                    Ok((events, partial)) => {
+                        combined.extend(events);
+                        for message in partial {
+                            failures.push(CalendarLoadFailure {
+                                source: CalendarSource::Ics,
+                                message,
+                                sign_in: false,
+                            });
+                        }
+                    }
+                    Err(error) => failures.push(CalendarLoadFailure {
+                        source: CalendarSource::Ics,
+                        message: error,
+                        sign_in: false,
+                    }),
+                }
+            }
+            crate::diagnostics::record(load_summary(
+                from,
+                to,
+                outlook_count,
+                google_count,
+                caldav_count,
+                started.elapsed().as_millis(),
+                &failures,
+            ));
+            let home = home_calendar(&accounts);
+            (chatsvc::merge_calendar_events(combined, home), failures)
+        });
+        cx.spawn(async move |this, cx| {
+            let loaded = receiver.await.unwrap_or_else(|_| {
+                (
+                    Vec::new(),
+                    vec![CalendarLoadFailure {
+                        source: CalendarSource::Outlook,
+                        message: CALENDAR_LOAD_FAILURE.to_owned(),
+                        sign_in: false,
+                    }],
+                )
+            });
             this.update(cx, |state, cx| {
-                apply_calendar_load(state, request, loaded, cx)
+                if state.calendar_week.request != request {
+                    return;
+                }
+                state.calendar_week.loading = false;
+                let (events, failures) = loaded;
+                let previous = std::mem::take(&mut state.calendar_week.events);
+                let mut events = keep_failed_sources(&previous, events, &failures);
+                retain_peek_details(&previous, &mut events);
+                state.calendar_week.events = events;
+                state.calendar_week.failures = failures;
+                // The header date changes even when the events do not.
+                state.calendar_changed(cx);
             })
             .ok();
         })
         .detach();
     }
-}
-
-fn apply_calendar_load(
-    state: &mut AppState,
-    request: u64,
-    loaded: Option<(Vec<CalendarEvent>, Vec<CalendarLoadFailure>)>,
-    cx: &mut Context<AppState>,
-) {
-    if state.calendar_week.request != request {
-        return;
-    }
-    state.calendar_week.loading = false;
-    if let Some((events, failures)) = loaded {
-        let previous = std::mem::take(&mut state.calendar_week.events);
-        let mut events = keep_failed_sources(&previous, events, &failures);
-        retain_peek_details(&previous, &mut events);
-        state.calendar_week.events = events;
-        state.calendar_week.failures = failures;
-    } else {
-        state.calendar_week.failures.clear();
-    }
-    state.calendar_changed(cx);
-}
-
-fn demo_week_events(
-    start: NaiveDate,
-    dates: &[NaiveDate],
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
-    offset: FixedOffset,
-    accounts: &store::CalendarAccounts,
-    demo_meetings: &[CalendarEvent],
-) -> Vec<CalendarEvent> {
-    let mut events = demo_events(demo_anchor());
-    // Demo meetings sit Monday to Friday of the week the grid shows.
-    // The Monday inside the first shown week, whatever day the week starts on.
-    let anchor = dates.get(6).or(dates.last()).copied().unwrap_or(start);
-    let monday = week_start(anchor, Weekday::Mon);
-    events.extend(demo_week(monday, offset));
-    events.extend(demo_people_week(accounts, monday, offset));
-    events.extend(demo_meetings.iter().cloned());
-    events.retain(|event| event.end > from && event.start < to);
-    events.sort_by_key(|event| (event.start, event.end));
-    events
-}
-
-async fn load_calendar_sources(
-    engine: Arc<Engine>,
-    store: Arc<store::Store>,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
-) -> (Vec<CalendarEvent>, Vec<CalendarLoadFailure>) {
-    let started = Instant::now();
-    let accounts = store::load_calendar_accounts(&store);
-    let mut fetched_accounts = accounts.clone();
-    let mut fetched = CalendarFetch::default();
-    let outlook_count = if accounts.outlook_selected {
-        fetch_outlook(&engine, from, to, &mut fetched).await
-    } else {
-        None
-    };
-    let google_count = if accounts.has_google() {
-        fetch_google(&store, &mut fetched_accounts, from, to, &mut fetched).await
-    } else {
-        None
-    };
-    let caldav_count = if accounts.has_caldav() {
-        fetch_caldav(&store, &mut fetched_accounts, from, to, &mut fetched).await
-    } else {
-        None
-    };
-    if accounts.has_people() {
-        fetch_people(&engine, &accounts, from, to, &mut fetched).await;
-    }
-    if accounts.has_ics() {
-        fetch_ics(&accounts, from, to, &mut fetched).await;
-    }
-    crate::diagnostics::record(load_summary(
-        from,
-        to,
-        outlook_count,
-        google_count,
-        caldav_count,
-        started.elapsed().as_millis(),
-        &fetched.failures,
-    ));
-    let home = home_calendar(&accounts);
-    (
-        chatsvc::merge_calendar_events(fetched.events, home),
-        fetched.failures,
-    )
-}
-
-async fn fetch_outlook(
-    engine: &Engine,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
-    fetched: &mut CalendarFetch,
-) -> Option<usize> {
-    let result = Calendar::new(engine.remote().session())
-        .calendar_view(from, to)
-        .await;
-    let count = result.as_ref().ok().map(Vec::len);
-    fetched.collect(CalendarSource::Outlook, result, |events| {
-        (events, Vec::new())
-    });
-    count
-}
-
-async fn fetch_google(
-    store: &store::Store,
-    accounts: &mut store::CalendarAccounts,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
-    fetched: &mut CalendarFetch,
-) -> Option<usize> {
-    let result = crate::google_calendar_sync::fetch_google_events(store, accounts, from, to).await;
-    // Keep only refreshed tokens: a toggle made meanwhile must survive.
-    if result.is_ok() {
-        let _ = store::merge_google_tokens(store, accounts);
-    }
-    let count = result.as_ref().ok().map(|(events, _)| events.len());
-    fetched.collect(
-        CalendarSource::Google,
-        result,
-        |(events, account_errors)| (events, account_errors),
-    );
-    count
-}
-
-async fn fetch_caldav(
-    store: &store::Store,
-    accounts: &mut store::CalendarAccounts,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
-    fetched: &mut CalendarFetch,
-) -> Option<usize> {
-    let result = crate::caldav_sync::fetch_caldav_events(accounts, from, to).await;
-    if result.is_ok() {
-        let _ = store::merge_caldav_metadata(store, accounts);
-    }
-    let count = result.as_ref().ok().map(|(events, _)| events.len());
-    fetched.collect(CalendarSource::CalDav, result, |outcome| outcome);
-    count
-}
-
-async fn fetch_people(
-    engine: &Engine,
-    accounts: &store::CalendarAccounts,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
-    fetched: &mut CalendarFetch,
-) {
-    let calendar = Calendar::new(engine.remote().session());
-    let result =
-        crate::people_calendar_sync::fetch_people_events(&calendar, accounts, from, to).await;
-    fetched.collect(CalendarSource::Person, result, |outcome| outcome);
-}
-
-async fn fetch_ics(
-    accounts: &store::CalendarAccounts,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
-    fetched: &mut CalendarFetch,
-) {
-    let result = crate::ics_sync::fetch_ics_events(accounts, from, to).await;
-    fetched.collect(CalendarSource::Ics, result, |outcome| outcome);
 }
 
 /// A source that failed keeps its previous events on screen instead of blanking the week.
@@ -596,87 +501,6 @@ fn demo_show_as(subject: &str, response: ResponseType) -> ShowAs {
         ResponseType::Tentative | ResponseType::NotResponded => ShowAs::Tentative,
         _ => ShowAs::Busy,
     }
-}
-
-/// Day, start minute, length, status and the title when the owner shares it.
-const DEMO_PEOPLE_SLOTS: [(&str, i64, i64, i64, &str, Option<&str>); 7] = [
-    (
-        "mara.lindqvist@example.com",
-        0,
-        13 * 60,
-        60,
-        "busy",
-        Some("Vendor call"),
-    ),
-    (
-        "mara.lindqvist@example.com",
-        1,
-        10 * 60,
-        90,
-        "busy",
-        Some("Roadmap workshop"),
-    ),
-    (
-        "mara.lindqvist@example.com",
-        2,
-        9 * 60,
-        30,
-        "tentative",
-        Some("Coffee with Priya"),
-    ),
-    (
-        "mara.lindqvist@example.com",
-        4,
-        8 * 60,
-        9 * 60,
-        "oof",
-        Some("Day off"),
-    ),
-    ("lea.schneider@example.com", 0, 15 * 60, 60, "busy", None),
-    ("lea.schneider@example.com", 2, 11 * 60, 120, "busy", None),
-    (
-        "lea.schneider@example.com",
-        3,
-        14 * 60,
-        60,
-        "workingElsewhere",
-        None,
-    ),
-];
-
-fn demo_people_week(
-    accounts: &store::CalendarAccounts,
-    monday: NaiveDate,
-    offset: FixedOffset,
-) -> Vec<CalendarEvent> {
-    accounts
-        .people_calendars
-        .iter()
-        .filter(|person| person.selected)
-        .flat_map(|person| {
-            let busy = DEMO_PEOPLE_SLOTS
-                .iter()
-                .filter(|slot| slot.0 == person.mail)
-                .map(|(_, day, minute, length, status, subject)| {
-                    let start = local_midnight(monday + Duration::days(*day), offset)
-                        + Duration::minutes(*minute);
-                    chatsvc::BusyTime {
-                        start,
-                        end: start + Duration::minutes(*length),
-                        status: (*status).to_owned(),
-                        subject: subject.map(str::to_owned),
-                        location: None,
-                    }
-                })
-                .collect();
-            let schedule = chatsvc::PersonSchedule {
-                email: person.mail.clone(),
-                busy,
-                error: None,
-            };
-            crate::people_calendar_sync::person_events(person, &schedule)
-        })
-        .collect()
 }
 
 fn demo_week(monday: NaiveDate, offset: FixedOffset) -> Vec<CalendarEvent> {

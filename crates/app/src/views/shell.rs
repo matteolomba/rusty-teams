@@ -58,6 +58,16 @@ use app_ui_kit::layout::{ISLAND_GAP, SIDEBAR_WIDTH};
 use app_ui_kit::render::hooks::RenderHooks;
 use gpui_kit::prelude::FluentBuilder as _;
 
+/// Closing the main window quits the app unless it goes to the tray. During a call
+/// that quit asks first: the window stays and the quit question takes over.
+fn quit_instead_of_close(cx: &mut App) -> bool {
+    if crate::main_window::closes_into_tray(cx) || !crate::quit::would_ask(cx) {
+        return false;
+    }
+    crate::quit::request(crate::quit::QuitFrom::ActiveWindow, cx);
+    true
+}
+
 pub fn bind_keys(cx: &mut App) {
     super::composer::bind_keys(cx);
     super::shortcuts::bind_scopes(
@@ -445,7 +455,8 @@ impl AppShell {
         });
         let closing = notifications.clone();
         window.on_window_should_close(cx, move |_, cx| {
-            !closing.update(cx, |notifications, cx| notifications.intercept_close(cx))
+            let hidden = closing.update(cx, |notifications, cx| notifications.intercept_close(cx));
+            !hidden && !quit_instead_of_close(cx)
         });
         let mut shell = AppShell {
             state,
@@ -569,8 +580,24 @@ impl AppShell {
         if self.update != UpdateStatus::Ready {
             return;
         }
+        if self.update != UpdateStatus::Ready {
+            return;
+        }
         // Only the user installs an update: the update dialog or the title bar button.
         cx.notify();
+    }
+
+    fn sync_shown(&mut self, calendar_open: bool, calls_open: bool, cx: &mut Context<Self>) {
+        if self.calendar_shown != calendar_open {
+            self.calendar_shown = calendar_open;
+            self.calendar
+                .update(cx, |calendar, cx| calendar.set_shown(calendar_open, cx));
+        }
+        if self.calls_shown != calls_open {
+            self.calls_shown = calls_open;
+            self.calls_page
+                .update(cx, |page, cx| page.set_shown(calls_open, cx));
+        }
     }
 
     fn sync_shown(&mut self, calendar_open: bool, calls_open: bool, cx: &mut Context<Self>) {
@@ -1016,7 +1043,20 @@ impl AppShell {
         } else {
             Phase::Ready
         };
-        self.splash.render(&phase, cx)
+        // A stalled sign-in (window closed, MFA not possible) must not trap a guest org behind the splash.
+        let stalled = matches!(phase, Phase::Loading { running: false, .. });
+        let way_home = stalled
+            .then(|| self.state.read(cx).splash_way_home())
+            .flatten()
+            .map(|label| {
+                super::connection_banner::banner_button("splash-way-home", label)
+                    .debug_selector(|| "shell/splash-way-home".into())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.state.update(cx, |state, cx| state.leave_guest_org(cx))
+                    }))
+                    .into_any_element()
+            });
+        self.splash.render(&phase, way_home, cx)
     }
 
     fn islands(
@@ -1156,6 +1196,9 @@ impl Render for AppShell {
                             state.retry_live();
                         })
                     }),
+                    cx.listener(|this, _, _, cx| {
+                        this.state.update(cx, |state, cx| state.leave_guest_org(cx))
+                    }),
                 )
             });
         let title_bar = render_title_bar(
@@ -1177,6 +1220,19 @@ impl Render for AppShell {
             .id("app-shell")
             .key_context("AppShell")
             .track_focus(&self.focus_handle);
+        // Close (cmd-w) in the macOS Window menu takes the path of the close button:
+        // into the tray when the setting says so, otherwise the app quits.
+        #[cfg(target_os = "macos")]
+        let shell = shell.on_action(cx.listener(
+            |this, _: &crate::app_menu::CloseWindow, window, cx| {
+                let hidden = this
+                    .notifications
+                    .update(cx, |notifications, cx| notifications.intercept_close(cx));
+                if !hidden && !quit_instead_of_close(cx) {
+                    window.remove_window();
+                }
+            },
+        ));
         self.team_keys(shell, cx)
             .on_action(cx.listener(|this, _: &OpenSwitcher, window, cx| {
                 this.toggle_switcher("", window, cx);

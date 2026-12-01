@@ -14,7 +14,7 @@ use store::{
     ChannelNotificationLevel, ChannelNotifications, ChannelRecord, MessageImportance, SidebarTeam,
     Store,
 };
-use teams_core::team_avatar_key;
+use teams_core::{ChatSection, team_avatar_key};
 
 use super::activity_panel::ActivityPanel;
 use super::avatar::{spec_avatar, team_avatar, with_presence};
@@ -46,7 +46,6 @@ use crate::sidebar_model::{
     team_name_style, visible_channel_ids, wants_older_chats,
 };
 use crate::theme;
-use app_base::ui_locale::tr_with;
 use app_ui_kit::layout::SIDEBAR_WIDTH;
 use gpui_kit::component::input::InputState;
 
@@ -88,14 +87,16 @@ const NEW_CHAT_BUTTON_SIZE: f32 = 32.;
 const NOTIFICATION_ICON_SIZE: f32 = 13.;
 const MENTION_ICON_SIZE: f32 = 15.;
 const IMPORTANCE_MARKER_SIZE: f32 = 16.;
-const ROW_HEIGHT_NO_PREVIEW: f32 = 36.;
 
-fn chat_row_height(show_preview: bool) -> f32 {
-    if show_preview {
-        ROW_HEIGHT
-    } else {
-        ROW_HEIGHT_NO_PREVIEW
-    }
+fn proposal_label(agent: &str) -> String {
+    tr_args(
+        "sidebar.proposal_from",
+        &HashMap::from([("agent".to_owned(), agent.to_owned())]),
+    )
+}
+
+fn chat_row_height(compact: bool) -> f32 {
+    if compact { 32. } else { ROW_HEIGHT }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,7 +145,7 @@ impl Render for DragGhost {
             .bg(theme::surface_raised())
             .border_1()
             .border_color(theme::accent())
-            .text_size(theme::text_label())
+            .text_size(px(13.))
             .text_color(theme::text())
             .child(self.title.clone())
     }
@@ -376,7 +377,7 @@ pub struct SidebarView {
 fn preview_text(preview: &Preview) -> Option<(String, bool)> {
     match preview {
         Preview::Empty => None,
-        Preview::Deleted => Some((tr(DELETED_CHAT_PREVIEW), true)),
+        Preview::Deleted => Some((DELETED_CHAT_PREVIEW.to_owned(), true)),
         Preview::Event(text) => Some((text.clone(), true)),
         Preview::Typing(text) => Some((text.clone(), true)),
         Preview::Text {
@@ -394,7 +395,7 @@ fn local_preview_row(preview: &LocalPreview, color: Hsla) -> Div {
         .overflow_hidden()
         .gap(px(4.))
         .items_center()
-        .text_size(theme::text_small())
+        .text_size(px(12.5))
         .text_color(color);
     match preview {
         LocalPreview::Draft(text) => row
@@ -688,8 +689,14 @@ impl SidebarView {
             .size(px(NEW_CHAT_BUTTON_SIZE))
             .rounded(px(8.))
             .tooltip(tr("sidebar.more_options"))
-            .dropdown_menu(move |menu, _, _| {
+            .dropdown_menu(move |menu, _, cx| {
                 let (read_state, collapse_state) = (state.clone(), state.clone());
+                let preview_state = state.clone();
+                let previews = state
+                    .read(cx)
+                    .directory
+                    .section_settings
+                    .enabled(ChatSection::MessagePreviews);
                 let section_ids = section_ids.clone();
                 menu.item(
                     PopupMenuItem::new(tr("sidebar.mark_all_read"))
@@ -706,6 +713,16 @@ impl SidebarView {
                             let ids = section_ids.clone();
                             collapse_state
                                 .update(cx, |state, cx| state.collapse_sections(&ids, cx));
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(tr("sidebar.show_message_previews"))
+                        .checked(previews)
+                        .disabled(read_only)
+                        .on_click(move |_, _, cx| {
+                            preview_state.update(cx, |state, cx| {
+                                state.set_chat_section(ChatSection::MessagePreviews, !previews, cx)
+                            });
                         }),
                 )
                 .separator()
@@ -783,14 +800,14 @@ impl SidebarView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(theme::text_body())
+                            .text_size(px(14.))
                             .text_color(theme::text())
                             .child(tr("sidebar.new_chat")),
                     )
                     .child(
                         div()
                             .truncate()
-                            .text_size(theme::text_small())
+                            .text_size(px(12.5))
                             .text_color(theme::text_muted())
                             .child(tr("sidebar.draft")),
                     ),
@@ -846,7 +863,7 @@ impl SidebarView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(theme::text_small())
+                    .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_soft())
                     .child(section.name.clone()),
@@ -894,7 +911,7 @@ impl SidebarView {
             .child(
                 div()
                     .flex_1()
-                    .text_size(theme::text_small())
+                    .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_soft())
                     .child(tr("sidebar.quick_views")),
@@ -939,7 +956,7 @@ impl SidebarView {
             .child(symbol(glyph, QUICK_ICON_SIZE, theme::text_soft()))
             .child(
                 div()
-                    .text_size(theme::text_label())
+                    .text_size(px(13.))
                     .text_color(theme::text())
                     .child(view.title()),
             )
@@ -967,7 +984,7 @@ impl SidebarView {
             .items_center()
             .rounded(px(6.))
             .cursor_pointer()
-            .text_size(theme::text_small())
+            .text_size(px(12.5))
             .text_color(theme::accent_text())
             .hover(|row| row.bg(theme::row_hover()))
             .child(label)
@@ -982,13 +999,12 @@ impl SidebarView {
         &self,
         item: &ChatItem,
         selected: bool,
+        compact: bool,
         local_preview: Option<&LocalPreview>,
         proposal_agent: Option<&'static str>,
         directory: &Directory,
         menu: &MenuContext,
-        show_preview: bool,
     ) -> AnyElement {
-        let row_height = chat_row_height(show_preview);
         let ring = if selected {
             theme::surface_raised()
         } else {
@@ -999,16 +1015,17 @@ impl SidebarView {
             .presence_user
             .as_deref()
             .map(|user_id| directory.presence_of(user_id));
-        let avatar = spec_avatar(directory, &item.avatar, AVATAR_SIZE, ring);
+        let avatar_size = if compact { 20. } else { AVATAR_SIZE };
+        let avatar = spec_avatar(directory, &item.avatar, avatar_size, ring);
         let avatar = match presence {
-            Some(kind) => with_presence(avatar, kind, AVATAR_SIZE, ring).into_any_element(),
+            Some(kind) => with_presence(avatar, kind, avatar_size, ring).into_any_element(),
             None => avatar,
         };
         let name = div()
             .flex_1()
             .min_w_0()
             .truncate()
-            .text_size(theme::text_body())
+            .text_size(px(14.))
             .font_weight(if unread {
                 FontWeight::BOLD
             } else {
@@ -1021,7 +1038,7 @@ impl SidebarView {
             .flex_none()
             .gap(px(4.))
             .items_center()
-            .text_size(theme::text_caption())
+            .text_size(px(11.))
             .text_color(if unread {
                 theme::accent_text()
             } else {
@@ -1029,26 +1046,57 @@ impl SidebarView {
             })
             .group_hover(row_group.clone(), |time| time.invisible())
             .child(item.time_label.clone());
-        let preview_color = if matches!(item.preview, Preview::Typing(_)) {
-            theme::accent_text()
-        } else if unread {
-            theme::text_strong()
-        } else {
-            theme::text_muted()
+        let marker = match proposal_agent {
+            Some(_) => Some(
+                div()
+                    .size(px(PROPOSAL_DOT_SIZE))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(theme::accent())
+                    .into_any_element(),
+            ),
+            None => unread_marker(item.unread, item.muted).map(IntoElement::into_any_element),
         };
-        let preview = if show_preview {
-            match (proposal_agent, local_preview) {
+        let title = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(8.))
+            .items_baseline()
+            .child(name)
+            .child(time);
+        let lines = if compact {
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(8.))
+                .items_center()
+                .child(title)
+                .child(
+                    h_flex()
+                        .gap(px(4.))
+                        .items_center()
+                        .group_hover(row_group.clone(), |markers| markers.invisible())
+                        .children(importance_marker(item.importance))
+                        .children(marker),
+                )
+                .into_any_element()
+        } else {
+            let preview_color = if matches!(item.preview, Preview::Typing(_)) {
+                theme::accent_text()
+            } else if unread {
+                theme::text_strong()
+            } else {
+                theme::text_muted()
+            };
+            let preview = match (proposal_agent, local_preview) {
                 (Some(agent), _) => Some(
                     h_flex()
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
-                        .text_size(theme::text_small())
+                        .text_size(px(12.5))
                         .text_color(theme::accent_text())
-                        .child(div().truncate().child(tr_with(
-                            "ui.chat.sidebar.proposal_from",
-                            &[("agent", &agent)],
-                        ))),
+                        .child(div().truncate().child(proposal_label(agent))),
                 ),
                 (None, Some(local)) => Some(local_preview_row(local, preview_color)),
                 (None, None) => preview_text(&item.preview).map(|(text, italic)| {
@@ -1058,64 +1106,27 @@ impl SidebarView {
                         .overflow_hidden()
                         .gap(px(4.))
                         .items_center()
-                        .text_size(theme::text_small())
+                        .text_size(px(12.5))
                         .when(italic, |preview| preview.italic())
                         .text_color(preview_color)
                         .child(div().truncate().child(text))
                 }),
-            }
-        } else {
-            None
-        };
-        let markers = || {
-            h_flex()
-                .flex_none()
-                .gap(px(4.))
-                .children(importance_marker(item.importance))
-                .children(match proposal_agent {
-                    Some(_) => Some(
-                        div()
-                            .size(px(PROPOSAL_DOT_SIZE))
-                            .flex_none()
-                            .rounded_full()
-                            .bg(theme::accent())
-                            .into_any_element(),
-                    ),
-                    None => {
-                        unread_marker(item.unread, item.muted).map(IntoElement::into_any_element)
-                    }
-                })
-        };
-        let lines = if show_preview {
+            };
             v_flex()
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.))
-                .child(
-                    h_flex()
-                        .gap(px(8.))
-                        .items_baseline()
-                        .child(name)
-                        .child(time),
-                )
+                .child(title)
                 .child(
                     h_flex()
                         .h(px(18.))
                         .gap(px(8.))
                         .items_center()
                         .child(preview.unwrap_or_else(|| div().flex_1()))
-                        .child(markers()),
+                        .children(importance_marker(item.importance))
+                        .children(marker),
                 )
-        } else {
-            v_flex().flex_1().min_w_0().child(
-                h_flex()
-                    .min_w_0()
-                    .gap(px(8.))
-                    .items_center()
-                    .child(name)
-                    .child(time)
-                    .child(markers()),
-            )
+                .into_any_element()
         };
         let state = self.state.clone();
         let chat_id = item.id.clone();
@@ -1163,7 +1174,7 @@ impl SidebarView {
             .group(row_group)
             .relative()
             .mx(px(6.))
-            .h(px(row_height))
+            .h(px(chat_row_height(compact)))
             .flex_none()
             .px(px(10.))
             .gap(px(12.))
@@ -1246,12 +1257,6 @@ impl SidebarView {
             window_height.max(FALLBACK_VIEWPORT)
         };
         let (visible_from, visible_to) = (top - VIEWPORT_MARGIN, top + height + VIEWPORT_MARGIN);
-        let show_message_preview = self
-            .state
-            .read(cx)
-            .account_chat_settings()
-            .show_message_preview;
-        let row_height = chat_row_height(show_message_preview);
 
         let (selected, drafting) = {
             let state = self.state.read(cx);
@@ -1269,6 +1274,13 @@ impl SidebarView {
         let mut list = v_flex().w_full().pb(px(12.));
         let mut skipped_height = 0.;
         let mut others_end = None;
+        let compact = !self
+            .state
+            .read(cx)
+            .directory
+            .section_settings
+            .enabled(ChatSection::MessagePreviews);
+        let row_height = chat_row_height(compact);
         let directory_state = self.state.clone();
         if drafting {
             list = list.child(self.draft_row());
@@ -1300,11 +1312,11 @@ impl SidebarView {
                     list = list.child(self.chat_row(
                         item,
                         is_selected,
+                        compact,
                         local_preview,
                         proposal_agents.get(&item.id).copied(),
                         directory,
                         &menu,
-                        show_message_preview,
                     ));
                 } else {
                     skipped_height += row_height;
@@ -1328,10 +1340,10 @@ impl SidebarView {
                         .h(px(HINT_HEIGHT))
                         .flex()
                         .items_center()
-                        .text_size(theme::text_small())
+                        .text_size(px(12.))
                         .italic()
                         .text_color(theme::text_faint())
-                        .child(tr(EMPTY_FOLDER_HINT)),
+                        .child(EMPTY_FOLDER_HINT),
                 );
                 y += HINT_HEIGHT;
             }
@@ -1362,7 +1374,7 @@ impl SidebarView {
                     .h(px(SEE_MORE_HEIGHT))
                     .flex()
                     .items_center()
-                    .text_size(theme::text_small())
+                    .text_size(px(12.5))
                     .italic()
                     .text_color(theme::text_faint())
                     .child(tr("sidebar.loading_older")),
@@ -1446,7 +1458,7 @@ impl SidebarView {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(theme::text_label())
+                                    .text_size(px(13.5))
                                     .font_weight(name_weight(name_style))
                                     .text_color(name_color(name_style))
                                     .child(format!("{} / {}", team.name, channel.name)),
@@ -1455,7 +1467,7 @@ impl SidebarView {
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_size(theme::text_caption())
+                                    .text_size(px(11.))
                                     .text_color(if unread {
                                         theme::accent_text()
                                     } else {
@@ -1473,7 +1485,7 @@ impl SidebarView {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(theme::text_small())
+                                    .text_size(px(12.))
                                     .text_color(theme::text_muted())
                                     .child(team.name.clone()),
                             )
@@ -1504,7 +1516,7 @@ impl SidebarView {
             .px(px(16.))
             .flex()
             .items_center()
-            .text_size(theme::text_small())
+            .text_size(px(12.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text_soft())
             .child(label.into())
@@ -1564,7 +1576,7 @@ impl SidebarView {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(theme::text_label())
+                        .text_size(px(13.5))
                         .font_weight(name_weight(name_style))
                         .text_color(name_color(name_style))
                         .child(entry.team.name.clone()),
@@ -1658,7 +1670,7 @@ impl SidebarView {
             .rounded(px(8.))
             .cursor_pointer()
             .hover(|row| row.bg(theme::row_hover()))
-            .text_size(theme::text_label())
+            .text_size(px(13.5))
             .text_color(theme::accent_text())
             .child(if open {
                 tr("sidebar.see_fewer_channels")
@@ -1699,7 +1711,7 @@ impl SidebarView {
             ))
             .child(
                 div()
-                    .text_size(theme::text_small())
+                    .text_size(px(12.5))
                     .text_color(theme::text_muted())
                     .child(label),
             )
@@ -1744,7 +1756,7 @@ impl SidebarView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(theme::text_label())
+                            .text_size(px(13.5))
                             .font_weight(name_weight(name_style))
                             .text_color(name_color(name_style))
                             .child(channel.name.clone()),
@@ -1761,7 +1773,7 @@ impl SidebarView {
             .child(
                 div()
                     .flex_none()
-                    .text_size(theme::text_caption())
+                    .text_size(px(11.))
                     .text_color(theme::text_muted())
                     .child(channel_activity(channel)),
             )
@@ -1995,7 +2007,7 @@ pub(crate) fn channel_menu(
         };
         let (action_state, action_id) = (state.clone(), channel_id.to_owned());
         popup = popup.item(
-            PopupMenuItem::new(tr(item.label()))
+            PopupMenuItem::new(item.label())
                 .icon(menu_icon(channel_menu_icon(item)))
                 .disabled(menu_state.disables(item))
                 .on_click(move |_, window, cx| {
@@ -2057,7 +2069,7 @@ fn team_menu(
         };
         let (action_state, action_id) = (state.clone(), team_id.to_owned());
         popup = popup.item(
-            PopupMenuItem::new(tr(item.label()))
+            PopupMenuItem::new(item.label())
                 .icon(menu_icon(match item {
                     TeamMenuItem::AddChannel => IconName::Plus,
                     TeamMenuItem::Show => IconName::Eye,
@@ -2301,10 +2313,7 @@ impl Render for SidebarView {
 mod tests {
     use std::collections::HashSet;
 
-    use super::{
-        ROW_HEIGHT, chat_row_height, drop_target, parse_collapsed_teams, serialize_collapsed_teams,
-        team_expanded,
-    };
+    use super::{drop_target, parse_collapsed_teams, serialize_collapsed_teams, team_expanded};
     use crate::data::PENDING_FOLDER_PREFIX;
     use crate::sidebar_model::{Section, SectionKind};
 
@@ -2356,11 +2365,5 @@ mod tests {
         assert_eq!(json, r#"["a","b"]"#);
         assert_eq!(parse_collapsed_teams(&json), collapsed);
         assert!(parse_collapsed_teams("garbage").is_empty());
-    }
-
-    #[test]
-    fn hiding_the_preview_gives_one_line_chat_rows() {
-        assert_eq!(chat_row_height(true), ROW_HEIGHT);
-        assert!(chat_row_height(false) < ROW_HEIGHT);
     }
 }

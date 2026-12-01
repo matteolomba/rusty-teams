@@ -53,14 +53,14 @@ pub enum Phase {
 }
 
 pub fn phase(facts: &StartupFacts) -> Phase {
-    phase_for(facts, crate::backend::guest_mfa_pending())
-}
-
-fn phase_for(facts: &StartupFacts, guest_mfa: bool) -> Phase {
-    // A guest MFA challenge cannot be satisfied by reopening the same login window.
-    // Show the shell so the account menu stays reachable to return to the home org.
-    if guest_mfa && matches!(facts.connection, ConnectionState::LoginRequired) {
-        return Phase::Ready;
+    // Personal MSA refusal wins over a still-open managed browser (AwaitingSignIn
+    // after the user signed in with a consumer account) and over GIVE_UP_AFTER.
+    if matches!(facts.connection, ConnectionState::UnsupportedAccount) {
+        return Phase::Loading {
+            status: tr("auth.splash.personal_account_unsupported"),
+            running: false,
+            hint: None,
+        };
     }
     // Managed-browser phases must win over a warm cache, or re-auth would
     // skip the splash and never show opening/awaiting/finishing/failed copy.
@@ -168,7 +168,12 @@ impl Splash {
             .filter(|since| *since < CONTENT_RISE)
     }
 
-    pub fn render(&self, phase: &Phase, cx: &App) -> Option<AnyElement> {
+    pub fn render(
+        &self,
+        phase: &Phase,
+        action: Option<AnyElement>,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let fading = self.hidden_at.map(|hidden_at| hidden_at.elapsed());
         if fading.is_some_and(|since| since >= FADE_OUT) {
             return None;
@@ -205,7 +210,8 @@ impl Splash {
                     .text_size(px(HINT_SIZE))
                     .text_color(theme::text_faint())
                     .children(hint),
-            );
+            )
+            .children(action.map(|action| div().mt(px(12.)).child(action)));
         Some(match fading {
             Some(_) if !still => overlay
                 .with_animation(
@@ -308,7 +314,7 @@ fn status_line(status: String, still: bool) -> AnyElement {
 mod tests {
     use std::time::Duration;
 
-    use super::{ConnectionState, Phase, StartupFacts, phase, phase_for};
+    use super::{ConnectionState, Phase, StartupFacts, phase};
     use crate::browser_sign_in::BrowserSignInState;
 
     fn facts(elapsed_ms: u64, connection: &ConnectionState) -> StartupFacts<'_> {
@@ -401,6 +407,38 @@ mod tests {
     }
 
     #[test]
+    fn a_personal_account_shows_a_clear_stop_without_reprompting() {
+        let unsupported = ConnectionState::UnsupportedAccount;
+        let Phase::Loading {
+            running, status, ..
+        } = phase(&facts(2_000, &unsupported))
+        else {
+            panic!("still loading")
+        };
+        assert!(!running);
+        assert_translated(&status);
+        assert!(!status.to_ascii_lowercase().contains("browser"));
+        let Phase::Loading {
+            running: still, ..
+        } = phase(&facts(60_000, &unsupported))
+        else {
+            panic!("unsupported account must not give up after 30s")
+        };
+        assert!(!still);
+        // Stale AwaitingSignIn after the MSA signed in must not keep «awaiting browser».
+        let awaiting = BrowserSignInState::AwaitingSignIn;
+        let Phase::Loading {
+            status: over_browser,
+            ..
+        } = phase(&facts_with(2_000, &unsupported, &awaiting))
+        else {
+            panic!("unsupported account must win over managed browser state")
+        };
+        assert!(!over_browser.to_ascii_lowercase().contains("browser"));
+        assert_translated(&over_browser);
+    }
+
+    #[test]
     fn browser_awaiting_sign_in_stops_the_bar() {
         let connecting = ConnectionState::Connecting;
         let awaiting = BrowserSignInState::AwaitingSignIn;
@@ -444,17 +482,5 @@ mod tests {
         };
         assert!(!running);
         assert_translated(&status);
-    }
-
-    #[test]
-    fn guest_mfa_does_not_hide_the_org_switcher_behind_the_splash() {
-        let login = ConnectionState::LoginRequired;
-        let awaiting = BrowserSignInState::AwaitingSignIn;
-        let facts = facts_with(60_000, &login, &awaiting);
-        assert_eq!(phase_for(&facts, true), Phase::Ready);
-        let Phase::Loading { running, .. } = phase_for(&facts, false) else {
-            panic!("a plain login still keeps the splash up")
-        };
-        assert!(!running);
     }
 }

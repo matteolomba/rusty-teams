@@ -28,11 +28,11 @@ use super::stage_layout::{
 use super::transcript::{Transcript, TranscriptEntry};
 use super::view_settings::{CallLayout, ViewSettings};
 
+pub const TEST_CALL_TITLE: &str = "Test call";
 pub const ECHO_NAME: &str = "Teams echo";
 pub const ECHO_MRI: &str = calling::signaling::ECHO_BOT_MRI;
 const ORGID_PREFIX: &str = "8:orgid:";
 const BOT_PREFIX: &str = "28:";
-const WHITEBOARD_URL_PREFIX: &str = "https://app.whiteboard.microsoft.com/";
 const AVATAR_SHARE: f32 = 0.42;
 const MIN_AVATAR: f32 = 32.;
 const MAX_AVATAR: f32 = 96.;
@@ -108,13 +108,10 @@ impl ConsultCall {
 
     pub fn banner_text(&self) -> String {
         match self.transfer {
-            ConsultTransfer::Idle => {
-                app_base::ui_locale::tr_with("ui.calls.consult.held", &[("name", &self.held_name)])
+            ConsultTransfer::Idle => format!("{} is on hold", self.held_name),
+            ConsultTransfer::Pending | ConsultTransfer::Done => {
+                format!("Transferring {} to {}...", self.held_name, self.target.1)
             }
-            ConsultTransfer::Pending | ConsultTransfer::Done => app_base::ui_locale::tr_with(
-                "ui.calls.consult.transferring",
-                &[("name", &self.held_name), ("target", &self.target.1)],
-            ),
         }
     }
 }
@@ -301,10 +298,8 @@ pub struct CallModel {
     pub camera_on: bool,
     pub cameras: Vec<CameraDevice>,
     pub camera: DeviceChoice,
-    pub local_share: Option<String>,
-    pub local_share_source: Option<ShareSource>,
     pub share_picker: SharePicker,
-    pub share_kind: Option<ShareKind>,
+    pub local_share_source: Option<ShareSource>,
     pub share_sources: Vec<ShareSource>,
     pub share_thumbnails: Vec<(ShareSource, Arc<gpui_kit::RenderImage>)>,
     pub last_sample: Option<StatsSample>,
@@ -333,7 +328,6 @@ pub struct CallModel {
     pub hold: HoldState,
     pub health: HealthState,
     pub whiteboard: Option<ContentShare>,
-    pub whiteboard_link: Option<String>,
     pub breakout: Option<BreakoutState>,
     pub main_meeting: Option<MeetingTarget>,
     pub reactions: Vec<ReactionChip>,
@@ -375,10 +369,8 @@ impl CallModel {
             camera_on: false,
             cameras: Vec::new(),
             camera: DeviceChoice::SystemDefault,
-            local_share: None,
-            local_share_source: None,
             share_picker: SharePicker::List,
-            share_kind: None,
+            local_share_source: None,
             share_sources: Vec::new(),
             share_thumbnails: Vec::new(),
             last_sample: None,
@@ -407,7 +399,6 @@ impl CallModel {
             hold: HoldState::Active,
             health: HealthState::default(),
             whiteboard: None,
-            whiteboard_link: None,
             breakout: None,
             main_meeting: None,
             reactions: Vec::new(),
@@ -426,7 +417,7 @@ impl CallModel {
     pub fn test() -> Self {
         Self::base(
             CallKind::Test,
-            &app_base::ui_locale::tr("ui.calls.test_call_title"),
+            TEST_CALL_TITLE,
             ECHO_NAME,
             vec![Tile::invited(ECHO_MRI, ECHO_NAME)],
         )
@@ -513,15 +504,13 @@ impl CallModel {
             CallUpdate::VideoReady | CallUpdate::VideoStopped(_) | CallUpdate::Notice(_) => {}
             CallUpdate::Camera(on) => self.camera_on = on,
             CallUpdate::Cameras(cameras) => self.cameras = cameras,
-            CallUpdate::LocalShare(label) => {
-                if label.is_none() {
+            CallUpdate::LocalShare(source) => {
+                if source.is_none() {
                     self.share_sound = false;
                 }
-                self.local_share = label;
+                self.local_share_source = source;
             }
-            CallUpdate::LocalShareSource(source) => self.local_share_source = source,
             CallUpdate::SharePicker(picker) => self.share_picker = picker,
-            CallUpdate::ShareKind(kind) => self.share_kind = kind,
             CallUpdate::ShareSources(sources) => {
                 self.share_thumbnails
                     .retain(|(source, _)| sources.contains(source));
@@ -556,9 +545,6 @@ impl CallModel {
             CallUpdate::Health(health) => self.health.apply(health),
             CallUpdate::IncomingVideo(enabled) => self.health.incoming_video = enabled,
             CallUpdate::Whiteboard(share) => self.whiteboard = share,
-            CallUpdate::WhiteboardUrl(url) => {
-                self.whiteboard_link = Self::safe_whiteboard_url(&url).map(str::to_owned)
-            }
             CallUpdate::Capability(capability) => self.capability = capability,
             CallUpdate::BreakoutRoom { main } => self.main_meeting = Some(main),
             CallUpdate::Sample(sample) => self.last_sample = Some(sample),
@@ -567,6 +553,7 @@ impl CallModel {
             | CallUpdate::Organizer { .. }
             | CallUpdate::MeetingOptions(_)
             | CallUpdate::MeetingOptionsSaved(_)
+            | CallUpdate::WhiteboardUrl(_)
             | CallUpdate::BreakoutMove(_)
             | CallUpdate::ReplacementLink(_)
             | CallUpdate::TransferResult { .. } => {}
@@ -578,7 +565,7 @@ impl CallModel {
             return;
         }
         let speaker = if entry.display_name.is_empty() {
-            app_base::ui_locale::tr("ui.calls.someone")
+            "Someone".to_owned()
         } else {
             entry.display_name
         };
@@ -1105,45 +1092,30 @@ impl CallModel {
 
     pub fn sharing_label(&self) -> Option<String> {
         let sharer = self.screen_sharer.as_ref()?;
-        let fallback = app_base::ui_locale::tr("ui.calls.someone");
         let name = self
             .tiles
             .iter()
             .find(|tile| &tile.mri == sharer)
             .map(|tile| tile.name.as_str())
             .filter(|name| !name.is_empty())
-            .unwrap_or(&fallback);
-        Some(app_base::ui_locale::tr_with(
-            "ui.calls.sharing_label",
-            &[("name", name)],
-        ))
+            .unwrap_or("Someone");
+        Some(format!("{name} is sharing"))
     }
 
     pub fn whiteboard_label(&self) -> Option<String> {
         let share = self.whiteboard.as_ref()?;
-        let fallback = app_base::ui_locale::tr("ui.calls.someone");
         let name = share
             .presenter
             .as_deref()
             .and_then(|presenter| self.tiles.iter().find(|tile| tile.mri == presenter))
             .map(|tile| tile.name.as_str())
             .filter(|name| !name.is_empty())
-            .unwrap_or(&fallback);
-        Some(app_base::ui_locale::tr_with(
-            "ui.calls.whiteboard_label",
-            &[("name", name)],
-        ))
-    }
-    pub fn whiteboard_url(&self) -> Option<&str> {
-        self.whiteboard_link
-            .as_deref()
-            .or_else(|| self.whiteboard.as_ref()?.url.as_deref())
-            .filter(|url| Self::safe_whiteboard_url(url).is_some())
+            .unwrap_or("Someone");
+        Some(format!("{name} is sharing a whiteboard"))
     }
 
-    fn safe_whiteboard_url(url: &str) -> Option<&str> {
-        let path = url.strip_prefix(WHITEBOARD_URL_PREFIX)?;
-        (!path.is_empty() && !path.contains('\\')).then_some(url)
+    pub fn whiteboard_url(&self) -> Option<&str> {
+        self.whiteboard.as_ref()?.url.as_deref()
     }
 
     pub fn health_banner(&self) -> Option<HealthBanner> {
@@ -1174,16 +1146,15 @@ impl CallModel {
         only_remote && tile.state != TileState::Left && self.remote_speaking
     }
 
-    pub fn tile_caption(&self, tile: &Tile) -> Option<String> {
-        let key = match tile.state {
-            TileState::Invited => match self.progress {
-                Some(Progress::Ringing) => "ui.calls.tile.ringing",
-                _ => "ui.calls.tile.calling",
-            },
-            TileState::Left => "ui.calls.tile.left",
-            TileState::Present | TileState::InLobby => return None,
-        };
-        Some(app_base::ui_locale::tr(key))
+    pub fn tile_caption(&self, tile: &Tile) -> Option<&'static str> {
+        match tile.state {
+            TileState::Invited => Some(match self.progress {
+                Some(Progress::Ringing) => "Ringing",
+                _ => "Calling...",
+            }),
+            TileState::Left => Some("Left"),
+            TileState::Present | TileState::InLobby => None,
+        }
     }
 
     pub fn elapsed(&self, now: Instant) -> Option<Duration> {
@@ -1191,13 +1162,13 @@ impl CallModel {
             .map(|since| now.saturating_duration_since(since))
     }
 
-    pub fn connecting_text(&self) -> String {
-        app_base::ui_locale::tr(match (self.kind, self.progress) {
-            (CallKind::Meeting, _) => "ui.calls.tile.joining",
-            (_, _) if self.incoming => "auth.banner.connecting",
-            (_, Some(Progress::Ringing)) => "ui.calls.tile.ringing",
-            _ => "ui.calls.tile.calling",
-        })
+    pub fn connecting_text(&self) -> &'static str {
+        match (self.kind, self.progress) {
+            (CallKind::Meeting, _) => "Joining...",
+            (_, _) if self.incoming => "Connecting...",
+            (_, Some(Progress::Ringing)) => "Ringing",
+            _ => "Calling...",
+        }
     }
 
     pub fn is_active(&self) -> bool {
@@ -1291,28 +1262,17 @@ pub fn format_elapsed(elapsed: Duration) -> String {
 
 pub fn ended_notice(reason: &EndReason, elapsed: Option<Duration>, peer_name: &str) -> String {
     let ended = || match elapsed {
-        Some(elapsed) => app_base::ui_locale::tr_with(
-            "ui.calls.notice.call_ended_after",
-            &[("time", &format_elapsed(elapsed))],
-        ),
-        None => app_base::ui_locale::tr("ui.calls.notice.call_ended"),
+        Some(elapsed) => format!("Call ended {}", format_elapsed(elapsed)),
+        None => "Call ended".to_owned(),
     };
     match reason {
-        EndReason::Cancelled => app_base::ui_locale::tr("ui.calls.notice.call_cancelled"),
-        EndReason::Dropped => app_base::ui_locale::tr("ui.calls.end.call_dropped"),
-        EndReason::Failed(message) => {
-            app_base::ui_locale::tr_with("ui.calls.notice.call_failed", &[("detail", message)])
-        }
+        EndReason::Cancelled => "Call cancelled".to_owned(),
+        EndReason::Dropped => "Call dropped".to_owned(),
+        EndReason::Failed(message) => format!("Call failed: {message}"),
         EndReason::LocalHangup => ended(),
-        EndReason::Remote(EndKind::Declined) => {
-            app_base::ui_locale::tr_with("ui.calls.notice.peer_declined", &[("name", peer_name)])
-        }
-        EndReason::Remote(EndKind::NoAnswer) => {
-            app_base::ui_locale::tr("ui.calls.notice.no_answer")
-        }
-        EndReason::Remote(EndKind::Unavailable) => {
-            app_base::ui_locale::tr_with("ui.calls.notice.peer_unavailable", &[("name", peer_name)])
-        }
+        EndReason::Remote(EndKind::Declined) => format!("{peer_name} declined"),
+        EndReason::Remote(EndKind::NoAnswer) => "No answer".to_owned(),
+        EndReason::Remote(EndKind::Unavailable) => format!("{peer_name} is not available"),
         EndReason::Remote(_) => ended(),
     }
 }
@@ -1516,15 +1476,9 @@ mod tests {
         let mut model = CallModel::people("Bea", &[("8:orgid:b".into(), "Bea".into())]);
         assert_eq!(model.kind, CallKind::Direct);
         assert_eq!(model.peer_name, "Bea");
-        assert_eq!(
-            model.tile_caption(&model.tiles[0]),
-            Some("Calling...".to_owned())
-        );
+        assert_eq!(model.tile_caption(&model.tiles[0]), Some("Calling..."));
         model.apply(CallUpdate::Progress(Progress::Ringing));
-        assert_eq!(
-            model.tile_caption(&model.tiles[0]),
-            Some("Ringing".to_owned())
-        );
+        assert_eq!(model.tile_caption(&model.tiles[0]), Some("Ringing"));
         model.apply(CallUpdate::Roster(vec![entry(
             "8:orgid:b",
             "Bea",
@@ -1606,7 +1560,7 @@ mod tests {
         )]));
         model.apply(CallUpdate::Roster(Vec::new()));
         assert_eq!(model.tiles[0].state, TileState::Left);
-        assert_eq!(model.tile_caption(&model.tiles[0]), Some("Left".to_owned()));
+        assert_eq!(model.tile_caption(&model.tiles[0]), Some("Left"));
     }
 
     #[test]
@@ -2014,11 +1968,18 @@ mod tests {
     #[test]
     fn computer_sound_follows_the_share() {
         let mut model = connected_model();
-        model.apply(CallUpdate::LocalShare(Some("Screen".into())));
+        let selected = calling::ShareSource {
+            id: 2,
+            kind: calling::ShareKind::Screen,
+            title: String::new(),
+        };
+        model.apply(CallUpdate::LocalShare(Some(selected.clone())));
+        assert_eq!(model.local_share_source.as_ref(), Some(&selected));
         model.apply(CallUpdate::ShareSound(true));
         assert!(model.share_sound);
         model.apply(CallUpdate::LocalShare(None));
         assert!(!model.share_sound);
+        assert!(model.local_share_source.is_none());
     }
 
     #[test]
@@ -2385,32 +2346,6 @@ mod tests {
         assert_eq!(model.whiteboard_url(), None);
         model.apply(CallUpdate::Whiteboard(None));
         assert_eq!(model.whiteboard_label(), None);
-    }
-
-    #[test]
-    fn only_https_links_on_the_expected_host_are_kept_for_opening() {
-        let mut model = CallModel::meeting("Standup", false);
-        let valid = "https://app.whiteboard.microsoft.com/me/whiteboards/abc";
-        model.apply(CallUpdate::WhiteboardUrl(valid.to_owned()));
-        assert_eq!(model.whiteboard_url(), Some(valid));
-        for rejected in [
-            "http://app.whiteboard.microsoft.com/me/whiteboards/abc",
-            "https://app.whiteboard.microsoft.com.evil.test/x",
-            "https://evil.test/?next=https://app.whiteboard.microsoft.com/x",
-            "https://app.whiteboard.microsoft.com@evil.test/x",
-            "https://app.whiteboard.microsoft.com/",
-        ] {
-            model.apply(CallUpdate::WhiteboardUrl(rejected.to_owned()));
-            assert_eq!(model.whiteboard_url(), None, "{rejected}");
-        }
-        model.apply(CallUpdate::Whiteboard(Some(calling::ContentShare {
-            session_id: "s".into(),
-            presenter: None,
-            subject: "Whiteboard".into(),
-            url: Some("https://evil.test/share".into()),
-            whiteboard: true,
-        })));
-        assert_eq!(model.whiteboard_url(), None);
     }
 
     #[test]

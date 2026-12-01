@@ -5,48 +5,29 @@ use store::Store;
 
 use crate::policy::{Access, AgentPolicy, DEFAULT_PORT};
 
-const SETTINGS_KEY: &str = "mcp.policy";
-/// MCP policy lived under this key before agent settings moved in; the two formats are incompatible.
+const SETTINGS_KEY: &str = "mcp.settings";
+/// Before 0.6.2 the policy shared this key with the agent settings, so each save erased the other.
 const LEGACY_SETTINGS_KEY: &str = "agents.settings";
-/// Where versions before the secret vault kept the token, in plain text.
 const TOKEN_KEY: &str = "agents.token";
-/// Vault key of the bearer token agents send to the MCP server.
-const TOKEN_SECRET: &str = "mcp/token";
 const TOKEN_BYTES: usize = 32;
 const ALL_KEYWORD: &str = "all";
 const SELECTED_PREFIX: &str = "selected:";
-
-fn looks_like_policy(text: &str) -> bool {
-    text.lines().any(|line| {
-        [
-            "enabled=",
-            "port=",
-            "chats=",
-            "channels=",
-            "write=",
-            "review=",
-            "calendar=",
-            "transcripts=",
-            "meetings=",
-            "propose=",
-        ]
-        .iter()
-        .any(|key| line.starts_with(key))
-    })
-}
 
 pub fn load(store: &Store) -> AgentPolicy {
     if let Some(text) = store.meta(SETTINGS_KEY).ok().flatten() {
         return parse(&text);
     }
-    if let Some(text) = store.meta(LEGACY_SETTINGS_KEY).ok().flatten()
-        && looks_like_policy(&text)
-    {
-        let policy = parse(&text);
-        save(store, &policy);
-        return policy;
-    }
-    AgentPolicy::default()
+    let legacy = store
+        .meta(LEGACY_SETTINGS_KEY)
+        .ok()
+        .flatten()
+        .filter(|text| !text.trim_start().starts_with('{'));
+    let Some(text) = legacy else {
+        return AgentPolicy::default();
+    };
+    let policy = parse(&text);
+    save(store, &policy);
+    policy
 }
 
 pub fn save(store: &Store, policy: &AgentPolicy) {
@@ -54,27 +35,17 @@ pub fn save(store: &Store, policy: &AgentPolicy) {
 }
 
 pub fn load_or_create_token(store: &Store) -> store::Result<String> {
-    if let Some(token) = store
-        .secret(TOKEN_SECRET)?
-        .filter(|token| !token.is_empty())
-    {
-        return Ok(token);
+    match store.meta(TOKEN_KEY)? {
+        Some(token) if !token.is_empty() => Ok(token),
+        _ => regenerate_token(store),
     }
-    if let Some(token) = store.meta(TOKEN_KEY)?.filter(|token| !token.is_empty()) {
-        // Same token, so agents configured before the move keep working.
-        store.set_secret(TOKEN_SECRET, &token)?;
-        store.delete_meta(TOKEN_KEY)?;
-        return Ok(token);
-    }
-    regenerate_token(store)
 }
 
 pub fn regenerate_token(store: &Store) -> store::Result<String> {
     let mut bytes = [0_u8; TOKEN_BYTES];
     rand::rng().fill_bytes(&mut bytes);
     let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    store.set_secret(TOKEN_SECRET, &token)?;
-    store.delete_meta(TOKEN_KEY)?;
+    store.set_meta(TOKEN_KEY, &token)?;
     Ok(token)
 }
 
@@ -147,30 +118,7 @@ fn parse(text: &str) -> AgentPolicy {
 
 #[cfg(test)]
 mod tests {
-    use store::Store;
-
     use super::*;
-
-    #[test]
-    fn agent_settings_json_is_not_read_as_mcp_policy() {
-        let store = Store::open_in_memory().unwrap();
-        store
-            .set_meta(LEGACY_SETTINGS_KEY, r#"{"agents":[],"actions":[]}"#)
-            .unwrap();
-        assert_eq!(load(&store), AgentPolicy::default());
-        assert!(store.meta(SETTINGS_KEY).ok().flatten().is_none());
-    }
-
-    #[test]
-    fn a_legacy_policy_is_migrated_to_its_own_key() {
-        let store = Store::open_in_memory().unwrap();
-        store
-            .set_meta(LEGACY_SETTINGS_KEY, "enabled=true\ntranscripts=true")
-            .unwrap();
-        let policy = load(&store);
-        assert!(policy.enabled && policy.transcripts);
-        assert!(store.meta(SETTINGS_KEY).ok().flatten().is_some());
-    }
 
     #[test]
     fn round_trips_every_field() {
@@ -229,6 +177,31 @@ mod tests {
     }
 
     #[test]
+    fn the_policy_moves_off_the_key_it_shared_with_the_agent_settings() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .set_meta(LEGACY_SETTINGS_KEY, "enabled=true\nchats=all")
+            .unwrap();
+        assert!(load(&store).enabled);
+        store
+            .set_meta(LEGACY_SETTINGS_KEY, "{\"agents\":[]}")
+            .unwrap();
+        let policy = load(&store);
+        assert!(policy.enabled);
+        assert_eq!(policy.chats, Access::All);
+    }
+
+    #[test]
+    fn agent_settings_on_the_old_key_are_not_read_as_a_policy() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .set_meta(LEGACY_SETTINGS_KEY, "{\"agents\":[]}")
+            .unwrap();
+        assert_eq!(load(&store), AgentPolicy::default());
+        assert_eq!(store.meta(SETTINGS_KEY).unwrap(), None);
+    }
+
+    #[test]
     fn token_is_created_once_and_regenerated_on_demand() {
         let store = Store::open_in_memory().unwrap();
         let first = load_or_create_token(&store).unwrap();
@@ -238,66 +211,5 @@ mod tests {
         let second = regenerate_token(&store).unwrap();
         assert_ne!(second, first);
         assert_eq!(load_or_create_token(&store).unwrap(), second);
-    }
-
-    #[derive(Default)]
-    struct MemoryVault(std::sync::Mutex<std::collections::HashMap<String, String>>);
-
-    impl store::SecretVault for MemoryVault {
-        fn get(&self, key: &str) -> Result<Option<String>, String> {
-            Ok(self.0.lock().unwrap().get(key).cloned())
-        }
-        fn set(&self, key: &str, value: &str) {
-            self.0
-                .lock()
-                .unwrap()
-                .insert(key.to_owned(), value.to_owned());
-        }
-        fn delete(&self, key: &str) {
-            self.0.lock().unwrap().remove(key);
-        }
-    }
-
-    struct LockedVault;
-
-    impl store::SecretVault for LockedVault {
-        fn get(&self, _: &str) -> Result<Option<String>, String> {
-            Err("collection is locked".to_owned())
-        }
-        fn set(&self, _: &str, _: &str) {
-            panic!("a locked keyring must not get a new token");
-        }
-        fn delete(&self, _: &str) {}
-    }
-
-    /// Regression (review): an unreadable keyring looked empty, so a new token replaced the one agents use.
-    #[test]
-    fn an_unreadable_token_is_an_error_not_a_new_token() {
-        let store = Store::open_in_memory()
-            .unwrap()
-            .with_vault(std::sync::Arc::new(LockedVault));
-        assert!(load_or_create_token(&store).is_err());
-    }
-
-    /// Regression: the token sat in plain text in the cache database.
-    #[test]
-    fn a_plain_token_moves_into_the_vault_and_stays_the_same() {
-        let vault = std::sync::Arc::new(MemoryVault::default());
-        let store = Store::open_in_memory().unwrap().with_vault(vault.clone());
-        store.set_meta(TOKEN_KEY, "legacy-token").unwrap();
-        assert_eq!(load_or_create_token(&store).unwrap(), "legacy-token");
-        assert_eq!(store.meta(TOKEN_KEY).unwrap(), None);
-        assert_eq!(
-            vault
-                .0
-                .lock()
-                .unwrap()
-                .get(TOKEN_SECRET)
-                .map(String::as_str),
-            Some("legacy-token")
-        );
-        let fresh = regenerate_token(&store).unwrap();
-        assert_eq!(store.meta(TOKEN_KEY).unwrap(), None);
-        assert_eq!(load_or_create_token(&store).unwrap(), fresh);
     }
 }

@@ -82,8 +82,8 @@ struct Inner {
     mcas: AtomicBool,
     /// Set for a Firefox browser, which speaks WebDriver BiDi instead of CDP.
     bidi: Option<Bidi>,
-    /// When the Teams page first had fresh tokens but none for IC3, for the sign-in fallback.
-    other_tokens_since: std::sync::Mutex<Option<std::time::Instant>>,
+    /// How long the Teams page has fresh tokens but none for IC3, for the sign-in fallback.
+    other_wait: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
 }
 
 #[derive(Clone)]
@@ -113,6 +113,34 @@ pub(crate) fn start_urls(mcas: bool) -> Vec<String> {
     APPS.iter()
         .map(|app| app.start_url(mcas).to_owned())
         .collect()
+}
+
+/// Teams opened in a guest tenant, as its deep links do; that tenant's sign-in (e.g. MFA) shows there.
+/// `None` for anything that is not a tenant id.
+pub fn tenant_start_url(tenant_id: &str) -> Option<String> {
+    tenant_url(tenant_id, false)
+}
+
+fn tenant_url(tenant_id: &str, mcas: bool) -> Option<String> {
+    let is_tenant_id = !tenant_id.is_empty()
+        && tenant_id
+            .chars()
+            .all(|character| character.is_ascii_hexdigit() || character == '-');
+    is_tenant_id.then(|| format!("{}?tenantId={tenant_id}", App::Teams.start_url(mcas)))
+}
+
+/// The normal start URLs, with Teams pointed at `tenant_id` so a later load stays in that org.
+pub(crate) fn start_urls_for_tenant(mcas: bool, tenant_id: &str) -> Vec<String> {
+    let mut urls = start_urls(mcas);
+    if let Some(teams) = tenant_url(tenant_id, mcas) {
+        for url in &mut urls {
+            if url.starts_with(App::Teams.start_url(mcas)) {
+                *url = teams;
+                break;
+            }
+        }
+    }
+    urls
 }
 
 pub(crate) fn jitter_between(min: Duration, max: Duration, random: u64) -> Duration {
@@ -155,7 +183,7 @@ impl Browser {
                 operation: Mutex::new(()),
                 wanted: AtomicBool::new(false),
                 mcas,
-                other_tokens_since: std::sync::Mutex::new(None),
+                other_wait: std::sync::Mutex::new(None),
             }),
         }
     }
@@ -364,36 +392,17 @@ impl Browser {
             .unwrap_or(false)
     }
 
-    /// Persists the MSAL cache key as soon as a sign-in produced it, so a later crash, OOM kill
-    /// or logout does not lose the key and force another interactive sign-in.
-    pub async fn persist_msal_key(&self) {
-        if self.inner.bidi.is_some() {
-            return;
-        }
-        let Some(info) = self.version().await else {
-            return;
-        };
-        self.persist_msal_key_at(&info.websocket_url).await;
-    }
-
-    async fn persist_msal_key_at(&self, websocket_url: &str) {
-        let budget = self.inner.timeouts.msal_key;
-        if let Err(error) = tokio::time::timeout(budget, keep_msal_cache_key(websocket_url)).await {
-            log::warn!("MSAL cache key not kept within the {budget:?} budget: {error}");
-        }
-    }
-
     /// True when the Teams page holds a still-valid access token for IC3, plain or decrypted
     /// from a sealed cache entry. Other fresh tokens count only after `IC3_GRACE`. Key names
     /// and expired unsealed entries do not count.
     pub async fn teams_sign_in_ready(&self) -> bool {
         use crate::sign_in_ready::{PageTokens, sign_in_ready};
         let tokens = self.teams_page_tokens().await;
-        let Ok(mut since) = self.inner.other_tokens_since.lock() else {
+        let Ok(mut wait) = self.inner.other_wait.lock() else {
             return tokens == PageTokens::Ic3;
         };
-        let waited = since.is_some();
-        let ready = sign_in_ready(tokens, &mut since, std::time::Instant::now());
+        let waited = wait.is_some();
+        let ready = sign_in_ready(tokens, &mut wait, std::time::Instant::now());
         if ready && tokens == PageTokens::OnlyOther && waited {
             log::warn!(
                 "Teams has no chat (IC3) token after sign-in, going on with its other tokens"
@@ -402,8 +411,19 @@ impl Browser {
         ready
     }
 
+    /// True when the Teams page holds a fresh access token of `realm` that the refused guest call
+    /// can use, or one cached at or after `since_ms`. Any other fresh token of that tenant does
+    /// not count: MFA often leaves those in the cache.
+    pub async fn teams_guest_sign_in_ready(&self, realm: &str, since_ms: u64) -> bool {
+        if tenant_start_url(realm).is_none() {
+            return false;
+        }
+        let expression = crate::sign_in_ready::guest_page_expression(realm, since_ms);
+        self.teams_page_flag(&expression).await
+    }
+
     async fn teams_page_tokens(&self) -> crate::sign_in_ready::PageTokens {
-        use crate::sign_in_ready::{PageTokens, page_tokens};
+        use crate::sign_in_ready::PageTokens;
         let Ok(tabs) = self.tabs().await else {
             return PageTokens::None;
         };
@@ -413,16 +433,17 @@ impl Browser {
         if tab.parked {
             return PageTokens::None;
         }
-        let ready = self.page_sign_in_ready(tab).await;
+        let tokens = self.page_tokens_of(tab).await;
         // only forget when no tab at all is proxied, else a plain tab next to a proxied one
-        // would flip the flag on every poll
-        if ready && !targets::has_mcas_app_tab(&tabs) {
+        // would flip the flag on every poll. any fresh token shows the plain host works
+        if tokens != PageTokens::None && !targets::has_mcas_app_tab(&tabs) {
             self.forget_mcas();
         }
-        ready
+        tokens
     }
 
-    async fn page_sign_in_ready(&self, tab: &Tab) -> bool {
+    async fn page_tokens_of(&self, tab: &Tab) -> crate::sign_in_ready::PageTokens {
+        use crate::sign_in_ready::{PageTokens, page_tokens};
         let expression = crate::sign_in_ready::PAGE_EXPRESSION.as_str();
         if let Some(bidi) = &self.inner.bidi {
             let evaluate = tokio::time::timeout(
@@ -450,19 +471,102 @@ impl Browser {
             .map_or(PageTokens::None, |value| page_tokens(&value))
     }
 
+    async fn teams_page_flag(&self, expression: &str) -> bool {
+        let Ok(tabs) = self.tabs().await else {
+            return false;
+        };
+        let Some(tab) = targets::app_tab(&tabs, App::Teams) else {
+            return false;
+        };
+        if tab.parked {
+            return false;
+        }
+        let value = if let Some(bidi) = &self.inner.bidi {
+            let evaluate = tokio::time::timeout(
+                self.inner.timeouts.probe,
+                bidi.evaluate(&tab.id, expression),
+            );
+            match evaluate.await {
+                Ok(Ok(value)) => value,
+                _ => return false,
+            }
+        } else {
+            let url = format!(
+                "ws://127.0.0.1:{}/devtools/page/{}",
+                self.inner.config.port, tab.id
+            );
+            let params = json!({
+                "expression": expression,
+                "returnByValue": true,
+                "awaitPromise": true
+            });
+            let Some(value) = cdp_call(&url, "Runtime.evaluate", params, self.inner.timeouts.probe)
+                .await
+                .ok()
+                .and_then(|value| value.pointer("/result/value").cloned())
+            else {
+                return false;
+            };
+            value
+        };
+        crate::sign_in_ready::guest_sign_in_ready(&value)
+    }
+
+    /// Closes the login pages of `tenants` (Chromium only; Firefox keeps them). Returns how many.
+    pub async fn close_tenant_login_tabs(&self, tenants: &[String]) -> usize {
+        if self.inner.bidi.is_some() || tenants.is_empty() {
+            return 0;
+        }
+        let _guard = self.inner.operation.lock().await;
+        let Ok(response) =
+            http::request(self.inner.config.port, "GET", "/json/list", HTTP_TIMEOUT).await
+        else {
+            return 0;
+        };
+        let mut closed = 0;
+        for id in targets::tenant_login_tab_ids(&response.body, tenants) {
+            let path = format!("/json/close/{id}");
+            if http::request(self.inner.config.port, "GET", &path, HTTP_TIMEOUT)
+                .await
+                .is_ok()
+            {
+                closed += 1;
+            }
+        }
+        closed
+    }
+
     pub async fn login_window(&self) -> Result<(), BrowserError> {
+        // the window starts on the plain host, behind MCAS the sign-in redirects to the proxy
+        // by itself. So a user who is not behind MCAS anymore gets the plain origin back.
+        self.login_window_at(start_urls(false)).await
+    }
+
+    /// The visible window, opened on `urls` unless it is already showing.
+    /// A guest sign-in passes that tenant's Teams URL.
+    pub async fn login_window_at(&self, urls: Vec<String>) -> Result<(), BrowserError> {
         let _guard = self.inner.operation.lock().await;
         if self.is_visible_managed() && self.is_running().await {
             return Ok(());
         }
         self.inner.wanted.store(true, Ordering::SeqCst);
         self.stop_locked(false).await?;
-        // the window starts on the plain host, behind MCAS the sign-in redirects to the proxy
-        // by itself. So a user who is not behind MCAS anymore gets the plain origin back.
-        self.launch_with_urls_locked(false, start_urls(false)).await
+        self.launch_with_urls_locked(false, urls).await
     }
 
     pub async fn headless(&self) -> Result<(), BrowserError> {
+        self.headless_on(start_urls(self.behind_mcas())).await
+    }
+
+    /// Headless again, with Teams opened in `tenant_id` so the shared tab stays in the guest org
+    /// after its sign-in window hides. A plain load (`teams.cloud.microsoft/` without `tenantId`)
+    /// is the home org.
+    pub async fn headless_on_tenant(&self, tenant_id: &str) -> Result<(), BrowserError> {
+        self.headless_on(start_urls_for_tenant(self.behind_mcas(), tenant_id))
+            .await
+    }
+
+    async fn headless_on(&self, urls: Vec<String>) -> Result<(), BrowserError> {
         let _guard = self.inner.operation.lock().await;
         if self.inner.config.mode_file.exists()
             && self.mode() == Mode::Headless
@@ -470,7 +574,9 @@ impl Browser {
         {
             return Ok(());
         }
-        self.relaunch_locked(true).await
+        self.inner.wanted.store(true, Ordering::SeqCst);
+        self.stop_locked(false).await?;
+        self.launch_with_urls_locked(true, urls).await
     }
 
     pub async fn stop(&self) -> Result<(), BrowserError> {
@@ -489,12 +595,6 @@ impl Browser {
 
     pub fn is_busy(&self) -> bool {
         self.inner.operation.try_lock().is_err()
-    }
-
-    async fn relaunch_locked(&self, headless: bool) -> Result<(), BrowserError> {
-        self.inner.wanted.store(true, Ordering::SeqCst);
-        self.stop_locked(false).await?;
-        self.launch_locked(headless).await
     }
 
     async fn version(&self) -> Option<VersionInfo> {
@@ -790,6 +890,28 @@ mod tests {
             max,
             random_u64().wrapping_add(seed)
         ))));
+    }
+
+    #[test]
+    fn a_guest_tenant_opens_teams_in_that_tenant_and_nothing_else() {
+        assert_eq!(
+            tenant_start_url("aaaa-01").as_deref(),
+            Some("https://teams.cloud.microsoft/?tenantId=aaaa-01")
+        );
+        assert_eq!(tenant_start_url("x&y"), None);
+        assert_eq!(tenant_start_url(""), None);
+        assert_eq!(
+            start_urls_for_tenant(false, "aaaa-01"),
+            ["https://teams.cloud.microsoft/?tenantId=aaaa-01"]
+        );
+        assert_eq!(
+            start_urls_for_tenant(true, "aaaa-01"),
+            ["https://teams.cloud.microsoft.mcas.ms/?tenantId=aaaa-01"]
+        );
+        assert_eq!(
+            start_urls_for_tenant(false, "not a tenant"),
+            start_urls(false)
+        );
     }
 
     #[test]

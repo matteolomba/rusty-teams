@@ -1,9 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use calling::{
-    DeviceEntry, MicSettings, NoiseSuppression, Reaction, ShareKind, ShareSource, VideoKey,
-};
+use calling::{DeviceEntry, MicSettings, NoiseSuppression, Reaction, ShareKind, VideoKey};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -32,19 +30,19 @@ use super::call_organizer::{
     spotlight_chip, with_tile_menu,
 };
 use super::call_people::{lock_banner, lock_chip, options_dialog, people_button, people_panel};
-use super::call_stage::{StageMode, pop_out_tooltip, popped_placeholder, render_stage};
+use super::call_stage::{POP_OUT_TOOLTIP, StageMode, popped_placeholder, render_stage};
 use super::call_toolbar::{
     GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, group_divider, split_chevron,
     tool_face, tool_trigger,
 };
-use super::call_view_menu::view_button;
+use super::call_view_menu::{menu_switch, switch_item, view_button};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::REACTION_SHOWN;
 use crate::call::TileSize;
 use crate::call::measured_stage;
 use crate::call::{ActiveCall, CallKind, CallModel, Tile, TileState};
-use crate::i18n::{tr, tr_with};
+use crate::emoticons::emoji_presentation;
 use crate::rows::reaction_glyph as chat_reaction_glyph;
 use crate::theme;
 use app_ui_kit::layout::ISLAND_GAP;
@@ -64,35 +62,19 @@ const TILE_RADIUS: f32 = 12.;
 const NAME_PLATE_BACKGROUND: f32 = 0.6;
 const COMPACT_PLATE_BELOW: f32 = 200.;
 pub const CHAT_PANEL_TAG: &str = "shell/islands/main/call-chat-panel";
-pub fn no_microphone_hint() -> String {
-    tr("calls.chrome.no_microphone")
-}
-
-fn audio_off_hint() -> String {
-    tr("calls.chrome.audio_off_meeting")
-}
-
-pub fn no_camera_hint() -> String {
-    tr("calls.chrome.no_camera")
-}
-
-pub fn no_share_hint() -> String {
-    tr("calls.chrome.sharing_when_connected")
-}
-
-pub fn no_windows_hint() -> String {
-    tr("calls.chrome.no_windows")
-}
+pub const NO_MICROPHONE_HINT: &str = "No microphone found";
+const AUDIO_OFF_HINT: &str = "Audio is off for this meeting";
+pub const NO_CAMERA_HINT: &str = "No camera found";
+pub const NO_SHARE_HINT: &str = "Sharing starts once the call is connected";
+pub const NO_WINDOWS_HINT: &str = "No windows found";
 pub(super) const BANNER_HEIGHT: f32 = 40.;
-const MAX_WINDOW_ITEMS: usize = 12;
+const SHARE_MENU_MAX_HEIGHT: f32 = 460.;
 pub const SHARE_THUMBNAIL_TAG: &str = "call/share-menu/thumbnail";
 const SCREEN_THUMBNAIL: (f32, f32) = (128., 72.);
 const WINDOW_THUMBNAIL: (f32, f32) = (96., 54.);
 const THUMBNAIL_RADIUS: f32 = 6.;
 const THUMBNAIL_ICON: f32 = 22.;
-pub fn lobby_hint() -> String {
-    tr("calls.chrome.lobby_waiting")
-}
+pub const LOBBY_TEXT: &str = "Waiting in the lobby...";
 pub(super) const CHAT_PANEL_WIDTH: f32 = 320.;
 pub(super) const OVERLAY_BELOW: f32 = 720.;
 const HEADER_END_PADDING: f32 = 8.;
@@ -101,12 +83,20 @@ const CHAT_HEADER_HEIGHT: f32 = 48.;
 const REACTION_RISE: f32 = 24.;
 const REACTION_FADE_FROM: f32 = 0.75;
 const REACTION_CELL: f32 = 40.;
+const SHARE_SOUND_LABEL: &str = "Include computer sound";
+const SHARE_MOTION_LABEL: &str = "Optimize for motion";
+const SHARE_STANDOUT_LABEL: &str = "Show me over my content";
+const SHARE_STANDOUT_NEEDS_CAMERA: &str = "Turn your camera on first";
+const NOISE_SUPPRESSION_LABEL: &str = "Noise suppression";
+const MUSIC_MODE_LABEL: &str = "Music mode";
+const PUSH_TO_TALK_HINT: &str = "Unmuted - release Ctrl+Space to mute";
 const PUSH_TO_TALK_TOP: f32 = 12.;
 
+/// The glyph drawn for a call reaction, with emoji presentation for the heart.
 pub fn reaction_glyph(reaction: &Reaction) -> String {
     match reaction {
         Reaction::Applause => "\u{1F44F}".to_owned(),
-        other => chat_reaction_glyph(other.name()),
+        other => emoji_presentation(&chat_reaction_glyph(other.name())),
     }
 }
 
@@ -133,15 +123,12 @@ fn hand_badge(position: usize, own: bool) -> Div {
         .rounded_full()
         .bg(theme::amber())
         .text_color(hsla(0., 0., 0.08, 1.))
-        .text_size(theme::text_small())
+        .text_size(px(12.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(if own {
-            tr("calls.chrome.hand_raised")
+            "Hand raised".to_owned()
         } else {
-            tr_with(
-                "calls.chrome.hand_position",
-                &[("position", &position.to_string())],
-            )
+            format!("Hand {position}")
         })
 }
 
@@ -195,11 +182,11 @@ fn tile_overlays(extras: &TileExtras) -> Vec<AnyElement> {
 
 pub fn status_line(model: &CallModel, now: Instant) -> (String, Hsla) {
     if model.lobby {
-        (lobby_hint(), theme::amber())
+        (LOBBY_TEXT.to_owned(), theme::amber())
     } else if model.is_connecting() {
         (model.connecting_text().to_owned(), theme::text_muted())
     } else if model.is_reconnecting() {
-        (tr("calls.chrome.reconnecting"), theme::amber())
+        ("Reconnecting...".to_owned(), theme::amber())
     } else if model.view.hide_timer {
         (String::new(), theme::text_muted())
     } else {
@@ -375,7 +362,7 @@ fn tile(
                     div()
                         .max_w_full()
                         .truncate()
-                        .text_size(theme::text_body())
+                        .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(name.to_owned()),
                 )
@@ -432,24 +419,20 @@ fn toolbar_mic(app: &Entity<AppState>, model: &CallModel) -> Stateful<Div> {
     } else {
         IconName::Mic
     };
-    mic_action(
-        tool_face("call-mute", glyph, tr("ui.calls.chrome.mic"), false),
-        app,
-        model,
-    )
+    mic_action(tool_face("call-mute", glyph, "Mic", false), app, model)
 }
 
 fn mic_action(button: Stateful<Div>, app: &Entity<AppState>, model: &CallModel) -> Stateful<Div> {
     if !model.can_unmute() {
         let hint = if model.audio_off {
-            audio_off_hint()
+            AUDIO_OFF_HINT
         } else {
-            no_microphone_hint()
+            NO_MICROPHONE_HINT
         };
         return button
             .opacity(DISABLED_OPACITY)
             .cursor_default()
-            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx));
+            .tooltip(move |window, cx| Tooltip::new(hint).build(window, cx));
     }
     let app = app.clone();
     button.on_click(move |_, _, cx| {
@@ -465,9 +448,9 @@ pub fn leave_button(
     compact: bool,
 ) -> Stateful<Div> {
     let label = if model.is_connecting() {
-        tr("common.cancel")
+        "Cancel"
     } else {
-        tr("common.leave")
+        "Leave"
     };
     let app = app.clone();
     h_flex()
@@ -527,11 +510,7 @@ fn toolbar_camera(app: &Entity<AppState>, model: &CallModel) -> Stateful<Div> {
     } else {
         IconName::VideoOff
     };
-    camera_action(
-        tool_face("call-camera", glyph, tr("calls.prejoin.camera"), false),
-        app,
-        model,
-    )
+    camera_action(tool_face("call-camera", glyph, "Camera", false), app, model)
 }
 
 fn camera_action(
@@ -543,7 +522,7 @@ fn camera_action(
         return button
             .opacity(DISABLED_OPACITY)
             .cursor_default()
-            .tooltip(|window, cx| Tooltip::new(no_camera_hint()).build(window, cx));
+            .tooltip(|window, cx| Tooltip::new(NO_CAMERA_HINT).build(window, cx));
     }
     let app = app.clone();
     button.on_click(move |_, _, cx| {
@@ -552,52 +531,23 @@ fn camera_action(
     })
 }
 
-fn sound_switch_item(app: &Entity<AppState>, wanted: bool, active: bool) -> PopupMenuItem {
-    let app = app.clone();
-    PopupMenuItem::element(move |_, _| {
-        v_flex()
-            .id("call-share-sound-row")
-            .w_full()
-            .gap(px(2.))
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(px(16.))
-                    .items_center()
-                    .justify_between()
-                    .child(tr("calls.chrome.include_computer_sound"))
-                    .child(Switch::new("call-share-sound").checked(wanted)),
-            )
-            .child(
-                div()
-                    .pl(px(2.))
-                    .text_size(theme::text_caption())
-                    .text_color(theme::text_muted())
-                    .child(share_sound_detail(active, wanted)),
-            )
-            .into_any_element()
-    })
-    .on_click(move |_, _, cx| app.update(cx, |state, cx| state.set_call_share_sound(!wanted, cx)))
+fn camera_on(state: &AppState) -> bool {
+    state.call.as_ref().is_some_and(|call| call.model.camera_on)
 }
 
-fn motion_switch_item(app: &Entity<AppState>, motion: bool) -> PopupMenuItem {
+/// The "Show me over my content" row. It needs the camera, so it carries a
+/// hint and stays disabled while the camera is off.
+///
+/// The menu is built once, so `camera_on` only sets whether the row starts
+/// disabled. The row reads the camera live, and a click does nothing while
+/// the camera is off.
+fn standout_switch_item(app: &Entity<AppState>, camera_on_at_open: bool) -> PopupMenuItem {
+    let render_app = app.clone();
     let app = app.clone();
-    PopupMenuItem::element(move |_, _| {
-        h_flex()
-            .id("call-share-motion-row")
-            .w_full()
-            .gap(px(16.))
-            .items_center()
-            .justify_between()
-            .child(tr("calls.chrome.optimize_motion"))
-            .child(Switch::new("call-share-motion").checked(motion))
-    })
-    .on_click(move |_, _, cx| app.update(cx, |state, cx| state.set_call_share_motion(!motion, cx)))
-}
-
-fn standout_switch_item(app: &Entity<AppState>, standout: bool, camera_on: bool) -> PopupMenuItem {
-    let app = app.clone();
-    PopupMenuItem::element(move |_, _| {
+    PopupMenuItem::element(move |_, cx| {
+        let state = render_app.read(cx);
+        let standout = state.call_share_standout;
+        let camera_on = camera_on(state);
         v_flex()
             .id("call-share-standout-row")
             .w_full()
@@ -608,22 +558,49 @@ fn standout_switch_item(app: &Entity<AppState>, standout: bool, camera_on: bool)
                     .gap(px(16.))
                     .items_center()
                     .justify_between()
-                    .child(tr("calls.chrome.show_me_over_content"))
-                    .child(Switch::new("call-share-standout").checked(standout && camera_on)),
+                    .child(SHARE_STANDOUT_LABEL)
+                    .child(menu_switch("call-share-standout", standout && camera_on)),
             )
             .when(!camera_on, |row| {
                 row.child(
                     div()
-                        .text_size(theme::text_caption())
+                        .text_size(px(11.))
                         .text_color(theme::text_muted())
-                        .child(tr("calls.chrome.camera_on_first")),
+                        .child(SHARE_STANDOUT_NEEDS_CAMERA),
                 )
             })
     })
-    .disabled(!camera_on)
+    .disabled(!camera_on_at_open)
+    .keep_open(true)
     .on_click(move |_, _, cx| {
-        app.update(cx, |state, cx| state.set_call_share_standout(!standout, cx))
+        app.update(cx, |state, cx| {
+            if camera_on(state) {
+                state.set_call_share_standout(!state.call_share_standout, cx)
+            }
+        })
     })
+}
+
+/// The switch rows at the top of the share menu. They toggle in place and
+/// keep the menu open; only picking what to share closes it.
+fn share_switch_items(app: &Entity<AppState>, camera_on: bool) -> [PopupMenuItem; 3] {
+    [
+        switch_item(
+            "call-share-sound",
+            SHARE_SOUND_LABEL,
+            app,
+            |state| state.call_share_sound,
+            |state, cx| state.set_call_share_sound(!state.call_share_sound, cx),
+        ),
+        switch_item(
+            "call-share-motion",
+            SHARE_MOTION_LABEL,
+            app,
+            |state| state.call_share_motion,
+            |state, cx| state.set_call_share_motion(!state.call_share_motion, cx),
+        ),
+        standout_switch_item(app, camera_on),
+    ]
 }
 
 fn music_mode_item(app: &Entity<AppState>, mic: MicSettings) -> PopupMenuItem {
@@ -635,7 +612,7 @@ fn music_mode_item(app: &Entity<AppState>, mic: MicSettings) -> PopupMenuItem {
             .gap(px(16.))
             .items_center()
             .justify_between()
-            .child(tr("calls.chrome.music_mode"))
+            .child(MUSIC_MODE_LABEL)
             .child(Switch::new("call-music-mode").checked(mic.music_mode))
     })
     .on_click(move |_, _, cx| {
@@ -667,57 +644,35 @@ fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
                     .rounded_full()
                     .bg(hsla(0., 0., 0., NAME_PLATE_BACKGROUND))
                     .text_color(theme::white())
-                    .text_size(theme::text_label())
-                    .child(tr("calls.chrome.push_to_talk")),
+                    .text_size(px(13.))
+                    .child(PUSH_TO_TALK_HINT),
             )
             .into_any_element()
     })
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ShareOptions {
-    pub sound: bool,
-    pub motion: bool,
-    pub standout: bool,
-}
-
-impl ShareOptions {
-    pub(super) fn of(state: &AppState) -> Self {
-        ShareOptions {
-            sound: state.call_share_sound,
-            motion: state.call_share_motion,
-            standout: state.call_share_standout,
-        }
+fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> PopupMenu {
+    let mut popup = popup.min_w(px(SHARE_MENU_WIDTH));
+    for item in share_switch_items(app, model.camera_on) {
+        popup = popup.item(item);
     }
-}
-
-fn share_items(
-    popup: PopupMenu,
-    app: &Entity<AppState>,
-    model: &CallModel,
-    options: ShareOptions,
-) -> PopupMenu {
-    let mut popup = popup
-        .min_w(px(SHARE_MENU_WIDTH))
-        .item(sound_switch_item(app, options.sound, model.share_sound))
-        .item(motion_switch_item(app, options.motion))
-        .item(standout_switch_item(app, options.standout, model.camera_on))
+    popup = popup
+        .max_h(px(SHARE_MENU_MAX_HEIGHT))
+        .scrollable(true)
         .separator();
     if model.uses_portal_picker() {
         let screen_app = app.clone();
         let window_app = app.clone();
         return popup
             .item(
-                PopupMenuItem::new(tr("calls.chrome.share_entire_screen")).on_click(
-                    move |_, _, cx| {
-                        screen_app.update(cx, |state, cx| {
-                            state.start_portal_share(ShareKind::Screen, cx)
-                        })
-                    },
-                ),
+                PopupMenuItem::new("Share entire screen").on_click(move |_, _, cx| {
+                    screen_app.update(cx, |state, cx| {
+                        state.start_portal_share(ShareKind::Screen, cx)
+                    })
+                }),
             )
             .item(
-                PopupMenuItem::new(tr("calls.chrome.share_window")).on_click(move |_, _, cx| {
+                PopupMenuItem::new("Share a window").on_click(move |_, _, cx| {
                     window_app.update(cx, |state, cx| {
                         state.start_portal_share(ShareKind::Window, cx)
                     })
@@ -728,26 +683,12 @@ fn share_items(
     let single_screen = screens.len() == 1;
     for (index, source) in screens.into_iter().enumerate() {
         let label = if single_screen {
-            tr("calls.chrome.share_entire_screen")
+            "Share entire screen".to_owned()
         } else {
-            tr_with(
-                "calls.chrome.share_screen_n",
-                &[("n", &(index + 1).to_string())],
-            )
+            format!("Share screen {}", index + 1)
         };
-        let thumbnail = model.share_thumbnail(&source);
-        let title = if single_screen {
-            tr("ui.calls.share.entire_screen")
-        } else {
-            tr_with(
-                "ui.calls.share.screen_n",
-                &[("n", &(index + 1).to_string())],
-            )
-        };
-        let source = ShareSource {
-            title,
-            ..source.clone()
-        };
+        let thumbnail = model.share_thumbnail(source);
+        let source = source.clone();
         let app = app.clone();
         popup = popup.item(
             share_source_item(label, thumbnail, IconName::Monitor, SCREEN_THUMBNAIL).on_click(
@@ -757,14 +698,14 @@ fn share_items(
             ),
         );
     }
-    popup = popup.separator().item(PopupMenuItem::label(tr(
-        "calls.chrome.share_window_ellipsis",
-    )));
+    popup = popup
+        .separator()
+        .item(PopupMenuItem::label("Share a window..."));
     let windows = model.windows();
     if windows.is_empty() {
-        return popup.item(PopupMenuItem::new(no_windows_hint()).disabled(true));
+        return popup.item(PopupMenuItem::new(NO_WINDOWS_HINT).disabled(true));
     }
-    for source in windows.into_iter().take(MAX_WINDOW_ITEMS) {
+    for source in windows {
         let label = source.label();
         let thumbnail = model.share_thumbnail(source);
         let source = source.clone();
@@ -820,38 +761,23 @@ fn share_source_item(
     })
 }
 
-fn share_button(
-    app: &Entity<AppState>,
-    model: &CallModel,
-    options: ShareOptions,
-    menu_open: bool,
-) -> AnyElement {
-    if model.local_share.is_some() {
+fn share_button(app: &Entity<AppState>, model: &CallModel, menu_open: bool) -> AnyElement {
+    if model.local_share_source.is_some() {
         let app = app.clone();
-        return tool_face(
-            "call-share-stop",
-            IconName::ScreenShareOff,
-            tr("ui.calls.share.stop"),
-            true,
-        )
-        .tooltip(|window, cx| Tooltip::new(tr("calls.chrome.stop_sharing")).build(window, cx))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            app.update(cx, |state, cx| state.stop_call_share(cx));
-        })
-        .into_any_element();
+        return tool_face("call-share-stop", IconName::ScreenShareOff, "Stop", true)
+            .tooltip(|window, cx| Tooltip::new("Stop sharing").build(window, cx))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                app.update(cx, |state, cx| state.stop_call_share(cx));
+            })
+            .into_any_element();
     }
-    let face = tool_face(
-        "call-share-face",
-        IconName::ScreenShare,
-        tr("ui.calls.share.share"),
-        false,
-    );
+    let face = tool_face("call-share-face", IconName::ScreenShare, "Share", false);
     if !model.can_share() {
         return face
             .opacity(DISABLED_OPACITY)
             .cursor_default()
-            .tooltip(|window, cx| Tooltip::new(no_share_hint()).build(window, cx))
+            .tooltip(|window, cx| Tooltip::new(NO_SHARE_HINT).build(window, cx))
             .into_any_element();
     }
     let app = app.clone();
@@ -859,7 +785,7 @@ fn share_button(
     let model = model.clone();
     tool_trigger("call-share", face)
         .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            share_items(popup, &app, &model, options)
+            share_items(popup, &app, &model)
         })
         .open(menu_open)
         .on_open_change(move |open, _, cx| {
@@ -868,31 +794,8 @@ fn share_button(
         .into_any_element()
 }
 
-/// One label for every surface: the call's real state first, the saved preference second.
-pub(super) fn share_sound_status(active: bool, wanted: bool) -> String {
-    if active {
-        tr("calls.chrome.computer_sound_on")
-    } else if wanted {
-        tr("ui.calls.share.sound_failed")
-    } else {
-        tr("calls.chrome.computer_sound_off")
-    }
-}
-
-/// What others actually hear, independent of the saved preference.
-pub(crate) fn share_sound_detail(active: bool, wanted: bool) -> String {
-    if active {
-        tr("ui.calls.share.sound_state_on")
-    } else if wanted {
-        tr("ui.calls.share.sound_state_failed")
-    } else {
-        tr("ui.calls.share.sound_state_off")
-    }
-}
-
-fn sharing_banner(app: &Entity<AppState>, model: &CallModel, wanted: bool) -> Option<AnyElement> {
-    let label = model.local_share.as_ref()?;
-    let sound_active = model.share_sound;
+fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Option<AnyElement> {
+    let label = model.local_share_source.as_ref()?.label();
     let sound_app = app.clone();
     let app = app.clone();
     Some(
@@ -907,10 +810,10 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, wanted: bool) -> Op
             .justify_center()
             .bg(theme::accent())
             .text_color(theme::on_accent())
-            .text_size(theme::text_label())
+            .text_size(px(13.))
             .font_weight(FontWeight::SEMIBOLD)
             .child(icon(IconName::ScreenShare, 16., theme::on_accent()))
-            .child(tr_with("calls.chrome.sharing_label", &[("label", &label)]))
+            .child(format!("You are sharing: {label}"))
             .child(
                 div()
                     .id("call-sharing-sound")
@@ -922,30 +825,13 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, wanted: bool) -> Op
                     .bg(theme::on_accent().opacity(0.2))
                     .cursor_pointer()
                     .hover(|button| button.opacity(0.9))
-                    .child(icon(
-                        if sound_active {
-                            IconName::Volume2
-                        } else {
-                            IconName::VolumeOff
-                        },
-                        14.,
-                        theme::on_accent(),
-                    ))
-                    .child(share_sound_status(sound_active, wanted))
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(if sound_active {
-                            tr("ui.calls.share.sound_hint_on")
-                        } else if wanted {
-                            tr("ui.calls.share.sound_tip_failed")
-                        } else {
-                            tr("ui.calls.share.sound_tip_off")
-                        })
-                        .build(window, cx)
+                    .child(if sound {
+                        "Computer sound on"
+                    } else {
+                        "Computer sound off"
                     })
                     .on_click(move |_, _, cx| {
-                        sound_app.update(cx, |state, cx| {
-                            state.set_call_share_sound(!sound_active, cx)
-                        })
+                        sound_app.update(cx, |state, cx| state.set_call_share_sound(!sound, cx))
                     }),
             )
             .child(
@@ -960,7 +846,7 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, wanted: bool) -> Op
                     .text_color(theme::accent())
                     .cursor_pointer()
                     .hover(|button| button.opacity(0.9))
-                    .child(tr("calls.chrome.stop_sharing"))
+                    .child("Stop sharing")
                     .on_click(move |_, _, cx| {
                         app.update(cx, |state, cx| state.stop_call_share(cx))
                     }),
@@ -971,25 +857,20 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, wanted: bool) -> Op
 
 fn chat_button(app: &Entity<AppState>, open: bool, unread: u32) -> Stateful<Div> {
     let app = app.clone();
-    tool_face(
-        "call-chat",
-        IconName::MessageCircle,
-        tr("common.chat"),
-        open,
-    )
-    .relative()
-    .tooltip(move |window, cx| {
-        Tooltip::new(if open {
-            tr("calls.chrome.close_chat")
-        } else {
-            tr("calls.chrome.open_chat")
+    tool_face("call-chat", IconName::MessageCircle, "Chat", open)
+        .relative()
+        .tooltip(move |window, cx| {
+            Tooltip::new(if open {
+                "Close the chat"
+            } else {
+                "Open the chat"
+            })
+            .build(window, cx)
         })
-        .build(window, cx)
-    })
-    .when(unread > 0, |button| {
-        button.child(corner_badge(Corner::TopRight, 4.).child(count_badge(unread, false)))
-    })
-    .on_click(move |_, _, cx| app.update(cx, |state, cx| state.toggle_call_chat(cx)))
+        .when(unread > 0, |button| {
+            button.child(corner_badge(Corner::TopRight, 4.).child(count_badge(unread, false)))
+        })
+        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.toggle_call_chat(cx)))
 }
 
 fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
@@ -997,7 +878,7 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
     let face = tool_face(
         "call-reactions-face",
         IconName::FaceSlightlySmiling,
-        tr("ui.calls.chrome.react"),
+        "React",
         raised,
     );
     if !model.can_react() {
@@ -1060,10 +941,10 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
                             theme::text()
                         },
                     ))
-                    .child(div().text_size(theme::text_label()).child(if raised {
-                        tr("calls.chrome.lower_hand")
+                    .child(div().text_size(px(13.)).child(if raised {
+                        "Lower hand"
                     } else {
-                        tr("calls.chrome.raise_hand")
+                        "Raise hand"
                     }))
                     .on_click(move |_, window, cx| {
                         hand_app.update(cx, |state, cx| state.toggle_call_hand(cx));
@@ -1081,7 +962,7 @@ fn pop_out_tool(app: &Entity<AppState>) -> Stateful<Div> {
     tool_face(
         "call-pop-out",
         IconName::ExternalLink,
-        pop_out_tooltip(),
+        POP_OUT_TOOLTIP,
         false,
     )
     .on_click(move |_, _, cx| app.update(cx, |state, cx| state.pop_out_stage(cx)))
@@ -1141,18 +1022,16 @@ fn leave_menu(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
             let popup = popup.min_w(px(MENU_WIDTH));
             let popup = if can_lower_all {
                 popup.item(
-                    PopupMenuItem::new(tr("calls.chrome.lower_all_hands")).on_click(
-                        move |_, _, cx| {
-                            lower_app.update(cx, |state, cx| state.lower_all_call_hands(cx))
-                        },
-                    ),
+                    PopupMenuItem::new("Lower all hands").on_click(move |_, _, cx| {
+                        lower_app.update(cx, |state, cx| state.lower_all_call_hands(cx))
+                    }),
                 )
             } else {
                 popup
             };
             if can_end {
                 popup.item(
-                    PopupMenuItem::new(tr("calls.chrome.end_meeting_for_all"))
+                    PopupMenuItem::new("End meeting for everyone")
                         .icon(IconName::PhoneOff)
                         .on_click(move |_, _, cx| {
                             end_app.update(cx, |state, cx| state.end_meeting_for_all(cx))
@@ -1188,7 +1067,7 @@ fn devices_menu(
     mic: MicSettings,
 ) -> PopupMenu {
     if model.audio_off {
-        return popup.item(PopupMenuItem::new(audio_off_hint()).disabled(true));
+        return popup.item(PopupMenuItem::new(AUDIO_OFF_HINT).disabled(true));
     }
     let input_app = app.clone();
     let output_app = app.clone();
@@ -1208,9 +1087,9 @@ fn devices_menu(
     );
     let mut popup = popup
         .min_w(px(MENU_WIDTH))
-        .item(PopupMenuItem::label(tr("calls.chrome.microphone")));
+        .item(PopupMenuItem::label("Microphone"));
     if model.listen_only {
-        popup = popup.item(PopupMenuItem::new(no_microphone_hint()).disabled(true));
+        popup = popup.item(PopupMenuItem::new(NO_MICROPHONE_HINT).disabled(true));
     } else {
         for item in inputs {
             popup = popup.item(item);
@@ -1218,11 +1097,11 @@ fn devices_menu(
     }
     popup = popup
         .separator()
-        .item(PopupMenuItem::label(tr("calls.chrome.noise_suppression")));
+        .item(PopupMenuItem::label(NOISE_SUPPRESSION_LABEL));
     for level in NoiseSuppression::ALL {
         let level_app = app.clone();
         popup = popup.item(
-            PopupMenuItem::new(crate::labels::noise_suppression_label(level))
+            PopupMenuItem::new(level.label())
                 .checked(level == mic.noise_suppression)
                 .disabled(mic.music_mode)
                 .on_click(move |_, _, cx| {
@@ -1239,7 +1118,7 @@ fn devices_menu(
     popup = popup
         .item(music_mode_item(app, mic))
         .separator()
-        .item(PopupMenuItem::label(tr("calls.chrome.speaker")));
+        .item(PopupMenuItem::label("Speaker"));
     for item in outputs {
         popup = popup.item(item);
     }
@@ -1327,7 +1206,7 @@ fn person_tile_body(
     );
     let caption = model.tile_caption(remote).map(|text| {
         let label = div()
-            .text_size(theme::text_small())
+            .text_size(px(12.))
             .text_color(theme::text_muted())
             .child(text);
         if waiting {
@@ -1360,7 +1239,7 @@ pub(super) fn own_tile(
     if own_mri.is_empty() {
         return element;
     }
-    with_tile_menu(app, model, &own_mri, &tr("common.you"), true, element)
+    with_tile_menu(app, model, &own_mri, "You", true, element)
 }
 
 pub(super) fn plain_own_tile(
@@ -1399,24 +1278,23 @@ fn own_tile_body(
         return video_tile(
             size,
             image,
-            &tr("common.you"),
+            "You",
             model.local_speaking,
             model.muted,
             extras,
         )
         .into_any_element();
     }
-    let display_name = me.map_or_else(|| tr("common.you"), |person| person.display_name.clone());
     let avatar = person_avatar(
         &state.directory,
         me.map(|person| person.user_id.as_str()),
-        &display_name,
+        me.map_or("You", |person| person.display_name.as_str()),
         size.avatar,
     );
     tile(
         size,
         avatar,
-        &tr("common.you"),
+        "You",
         model.local_speaking,
         model.muted,
         None,
@@ -1486,14 +1364,14 @@ pub fn render_call_view(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(theme::text_heading())
+                .text_size(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(model.title.clone()),
         )
         .child(
             div()
                 .flex_none()
-                .text_size(theme::text_label())
+                .text_size(px(13.))
                 .text_color(status_color)
                 .child(status),
         )
@@ -1555,12 +1433,7 @@ pub fn render_call_view(
                 .child(toolbar_camera(app, model))
                 .children(camera_menu_button(app, model, CameraMenu::of(state))),
         )
-        .child(share_button(
-            app,
-            model,
-            ShareOptions::of(state),
-            call.share_menu_open,
-        ));
+        .child(share_button(app, model, call.share_menu_open));
     let controls = h_flex()
         .debug_selector(|| "shell/islands/main/call-header/controls".into())
         .flex_none()
@@ -1677,8 +1550,8 @@ fn chat_panel(app: &Entity<AppState>, chat: impl IntoElement) -> AnyElement {
     let app = app.clone();
     side_panel(
         "call-chat-panel",
-        tr("common.chat"),
-        tr("calls.chrome.close_chat"),
+        "Chat",
+        "Close the chat",
         move |cx| app.update(cx, |state, cx| state.toggle_call_chat(cx)),
         chat,
     )
@@ -1688,13 +1561,11 @@ fn chat_panel(app: &Entity<AppState>, chat: impl IntoElement) -> AnyElement {
 
 pub fn side_panel(
     panel_id: &'static str,
-    title: impl Into<SharedString>,
-    close_tooltip: impl Into<SharedString>,
+    title: &'static str,
+    close_tooltip: &'static str,
     on_close: impl Fn(&mut App) + 'static,
     body: impl IntoElement,
 ) -> Stateful<Div> {
-    let title: SharedString = title.into();
-    let close_tooltip: SharedString = close_tooltip.into();
     v_flex()
         .id(panel_id)
         .w(px(CHAT_PANEL_WIDTH))
@@ -1729,9 +1600,7 @@ pub fn side_panel(
                         .rounded(px(7.))
                         .cursor_pointer()
                         .hover(|button| button.bg(theme::row_hover()))
-                        .tooltip(move |window, cx| {
-                            Tooltip::new(close_tooltip.clone()).build(window, cx)
-                        })
+                        .tooltip(move |window, cx| Tooltip::new(close_tooltip).build(window, cx))
                         .child(icon(IconName::Close, 14., theme::text_muted()))
                         .on_click(move |_, _, cx| on_close(cx)),
                 ),
@@ -1741,7 +1610,26 @@ pub fn side_panel(
 
 #[cfg(test)]
 mod tests {
-    use super::{TileSize, name_plate_metrics};
+    use std::sync::Arc;
+
+    use gpui_kit::component::menu::PopupMenuItem;
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use store::Store;
+
+    use super::{TileSize, name_plate_metrics, share_switch_items};
+    use crate::app_state::{AppState, Mode};
+
+    /// The share menu's switches toggle in place: the menu stays open so the
+    /// user can set several options before picking what to share.
+    #[gpui_kit::test]
+    fn share_switches_keep_the_menu_open(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        for camera_on in [true, false] {
+            let items = cx.update(|_| share_switch_items(&app, camera_on));
+            assert!(items.iter().all(PopupMenuItem::keeps_open));
+        }
+    }
 
     #[test]
     fn small_strip_tiles_get_a_compact_name_plate() {
@@ -1761,43 +1649,5 @@ mod tests {
             avatar: 96.,
         });
         assert_eq!((stage.text_size, stage.inset), (12., 8.));
-    }
-}
-
-#[cfg(test)]
-mod share_sound_status_tests {
-    use super::{share_sound_detail, share_sound_status};
-
-    #[test]
-    fn the_label_follows_the_real_state_not_only_the_preference() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
-        assert_eq!(share_sound_status(true, true), "Computer sound: shared");
-        assert_eq!(
-            share_sound_status(false, true),
-            "Computer sound: requested, not shared"
-        );
-        assert_eq!(
-            share_sound_status(false, false),
-            "Computer sound: not shared"
-        );
-    }
-
-    #[test]
-    fn the_detail_says_what_other_people_hear() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
-        assert_eq!(
-            share_sound_detail(true, true),
-            "Transmitted to others with your microphone."
-        );
-        assert_eq!(
-            share_sound_detail(false, false),
-            "Not transmitted. Others hear only your microphone."
-        );
-        assert!(
-            share_sound_detail(false, true)
-                .starts_with("Requested, but the call could not start it")
-        );
     }
 }
