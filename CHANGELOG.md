@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.7.0-rc.12] - 2026-12-03
+
+### Changed
+- Synced with upstream main through dace8d06: message previews, emoji rendering, presence on avatars, replies keeping quotes, faster startup sync, screen share quality, and many sign-in/window/notification fixes.
+
+
 ## [0.7.0-rc.11] - 2026-12-01
 
 ### Changed
