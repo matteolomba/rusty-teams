@@ -474,6 +474,9 @@ async fn refresh_loop(
                     let engine = engine.clone();
                     tokio::spawn(async move { engine.heal_all_forwards(FORWARD_HEAL_PAUSE).await });
                 }
+                // Sidebar success proves the session works; folders can stall on a token wait and must not hold the banner.
+                let _ = events.send(BackendEvent::Connection(ConnectionState::Online));
+                let _ = events.send(BackendEvent::Synced(Utc::now()));
                 if let Err(error) = engine.refresh_folders().await {
                     crate::diagnostics::record(format!(
                         "sync: chat folders and channel layout not refreshed: {error}"

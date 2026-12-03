@@ -38,23 +38,6 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                 })
             }),
         )
-        .child(
-            toggle_row(
-                "settings-show-message-preview",
-                tr("settings.chats.message_preview"),
-                tr("settings.chats.message_preview_detail"),
-                theme::text_muted(),
-                settings.show_message_preview,
-            )
-            .on_click(move |_, _, cx| {
-                preview_app.update(cx, |state, cx| {
-                    state.save_chat_setting(
-                        ChatSettingChange::ShowMessagePreview(!settings.show_message_preview),
-                        cx,
-                    )
-                })
-            }),
-        )
         .child(caption(tr("ui.settings.chats.caption")))
         .child(account_select(
             app,

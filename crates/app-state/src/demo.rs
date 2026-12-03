@@ -1937,7 +1937,7 @@ fn release_messages() -> Vec<MessageRecord> {
             None,
             me,
             at(0, 13, 35),
-            "<p>Thanks, renamed. Tagging now.</p>",
+            "<p>Thanks, renamed \u{1f60a} <strong>Tagging</strong> now \u{1f680}</p>",
             "[]",
             false,
         ),
@@ -2531,6 +2531,31 @@ fn encode_rgb(width: usize, height: usize, pixel: impl Fn(usize, usize) -> [u8; 
     png_chunk(&mut png, b"IDAT", &zlib);
     png_chunk(&mut png, b"IEND", &[]);
     png
+}
+
+/// The demo person with this email address, as the directory lookup would find them.
+pub fn user_id_for_address(address: &str) -> Option<&'static str> {
+    PEOPLE_DIRECTORY
+        .iter()
+        .find(|(_, _, _, email)| email.eq_ignore_ascii_case(address))
+        .map(|(user_id, ..)| *user_id)
+}
+
+/// The demo person's email address for a display name, so demo meetings carry one like real ones.
+pub fn address_for_name(name: &str) -> Option<String> {
+    PEOPLE_DIRECTORY
+        .iter()
+        .find(|(_, person, _, _)| *person == name)
+        .map(|(.., email)| (*email).to_owned())
+}
+
+/// Gives demo meetings of a known demo person that person's address as organizer.
+pub fn add_organizer_addresses(events: &mut [chatsvc::calendar::CalendarEvent]) {
+    for event in events {
+        if event.organizer_address.is_none() {
+            event.organizer_address = event.organizer_name.as_deref().and_then(address_for_name);
+        }
+    }
 }
 
 pub fn team_members() -> Vec<crate::manage_team::TeamMember> {

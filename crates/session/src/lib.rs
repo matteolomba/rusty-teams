@@ -10,6 +10,9 @@ pub mod personal_account;
 mod request;
 mod scope;
 mod session;
+#[cfg(test)]
+mod test_tab;
+mod trace;
 mod transport;
 pub mod trusted_url;
 
@@ -25,4 +28,5 @@ pub use request::{
 };
 pub use scope::{GRAPH, IC3, NestedApp, PRESENCE, SPACES, Scope};
 pub use session::{DEFAULT_ENDPOINT, Session, SessionConfig, TabHold, UNSEAL_SCRIPT};
+pub use trace::{RequestTrace, TraceSink};
 pub use transport::{BoxFuture, CdpTransport, Diagnosis, OpenedTab, Transport};

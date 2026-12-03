@@ -96,7 +96,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             tr("settings.notifications.position_detail"),
             select(
                 "settings-position",
-                crate::labels::corner_label(corner),
+                corner.label(),
                 false,
                 corner_choices(center, corner),
             ),
@@ -140,21 +140,33 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             |settings| &mut settings.sounds.urgent_sound_type,
         ))
         .children(call_sounds)
-        .child(caption(tr(
-            "ui.settings.notifications.caption_teams_channels",
-        )))
+        .child(caption("TEAMS AND CHANNELS"))
         .child(account_select(
             app,
             (
                 "settings-notification-preset",
                 tr("settings.notifications.teams_channels"),
-                tr(preset_detail(account.preset)),
+                preset_detail(account.preset),
             ),
             &PRESETS,
             account.preset,
             ChatSettingChange::Preset,
         ))
-        .child(caption(tr("ui.settings.notifications.caption_chat")))
+        .child(account_select(
+            app,
+            ("settings-team-mentions", "Team @mentions", ""),
+            &ACTIVITY_OR_OFF,
+            account.team_mentions,
+            ChatSettingChange::TeamMentions,
+        ))
+        .child(account_select(
+            app,
+            ("settings-channel-mentions", "Channel @mentions", ""),
+            &ACTIVITY_OR_OFF,
+            account.channel_mentions,
+            ChatSettingChange::ChannelMentions,
+        ))
+        .child(caption("CHAT"))
         .child(account_select(
             app,
             (
@@ -168,11 +180,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         ))
         .child(account_select(
             app,
-            (
-                "settings-personal-mentions",
-                tr("ui.settings.notifications.personal_mentions"),
-                "",
-            ),
+            ("settings-personal-mentions", "Personal @mentions", ""),
             &MENTIONS,
             account.personal_mentions,
             ChatSettingChange::PersonalMentions,
@@ -181,7 +189,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             app,
             (
                 "settings-everyone-mentions",
-                tr("ui.settings.notifications.everyone_mentions"),
+                "Everyone in chat @mentions",
                 "",
             ),
             &ACTIVITY_OR_OFF,
@@ -199,22 +207,20 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             account.likes,
             ChatSettingChange::Likes,
         ))
-        .child(caption(tr(
-            "ui.settings.notifications.caption_meetings_calls",
-        )))
+        .child(caption("MEETINGS AND CALLS"))
         .child(account_select(
             app,
             (
                 "settings-meeting-chats",
                 tr("settings.notifications.meeting_chats"),
-                tr(meeting_chats_detail(account.meeting_chats)),
+                meeting_chats_detail(account.meeting_chats),
             ),
             &MEETING_CHATS,
             account.meeting_chats,
             ChatSettingChange::MeetingChats,
         ))
         .child(hide_in_calls)
-        .child(caption(tr("ui.settings.notifications.caption_people")))
+        .child(caption("PEOPLE"))
         .child(control_row(
             MANAGE_STATUS_NOTIFICATIONS,
             STATUS_NOTIFICATIONS_DESCRIPTION,
@@ -250,7 +256,7 @@ fn preview_toggle(app: &Entity<AppState>, on: bool) -> Stateful<Div> {
     toggle_row(
         "settings-preview",
         tr("settings.notifications.show_preview"),
-        tr("ui.settings.notifications.preview_off_detail"),
+        "Off: only \"New message\"",
         theme::text_muted(),
         on,
     )
@@ -287,15 +293,11 @@ fn corner_choices(center: &Entity<NotificationCenter>, current: Corner) -> Vec<C
         .into_iter()
         .map(|corner| {
             let center = center.clone();
-            Choice::new(
-                crate::labels::corner_label(corner),
-                corner == current,
-                move |cx| {
-                    center.update(cx, |center, cx| {
-                        center.update_settings(cx, |settings| settings.corner = corner)
-                    })
-                },
-            )
+            Choice::new(corner.label(), corner == current, move |cx| {
+                center.update(cx, |center, cx| {
+                    center.update_settings(cx, |settings| settings.corner = corner)
+                })
+            })
         })
         .collect()
 }
@@ -313,16 +315,12 @@ fn sound_row(
         .iter()
         .map(|sound| {
             let (center, sound) = (center.clone(), *sound);
-            Choice::new(
-                crate::labels::alert_sound_label(sound),
-                sound == current,
-                move |cx| {
-                    center.update(cx, |center, cx| {
-                        center.update_settings(cx, |settings| *field(settings) = sound);
-                        center.preview_sound(sound.file_name(), cx);
-                    })
-                },
-            )
+            Choice::new(sound.label(), sound == current, move |cx| {
+                center.update(cx, |center, cx| {
+                    center.update_settings(cx, |settings| *field(settings) = sound);
+                    center.preview_sound(sound.file_name(), cx);
+                })
+            })
         })
         .collect();
     let preview_center = center.clone();
@@ -332,20 +330,13 @@ fn sound_row(
         h_flex()
             .gap(px(8.))
             .items_center()
-            .child(select(
-                id,
-                crate::labels::alert_sound_label(current),
-                !enabled,
-                choices,
-            ))
+            .child(select(id, current.label(), !enabled, choices))
             .child(
-                text_button(preview_id, tr("ui.settings.common.preview")).on_click(
-                    move |_, _, cx| {
-                        preview_center.update(cx, |center, cx| {
-                            center.preview_sound(current.file_name(), cx)
-                        })
-                    },
-                ),
+                text_button(preview_id, "Preview").on_click(move |_, _, cx| {
+                    preview_center.update(cx, |center, cx| {
+                        center.preview_sound(current.file_name(), cx)
+                    })
+                }),
             ),
     )
 }

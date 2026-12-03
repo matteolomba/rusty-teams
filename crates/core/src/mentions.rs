@@ -8,7 +8,7 @@ use crate::draft::{Draft, LineKind, MarkKind};
 use crate::error::{Error, Result};
 use crate::markdown::escape_html;
 use crate::spans::Span;
-use crate::stored::MentionTargetKind;
+use crate::stored::GroupMentionKind;
 
 /// `text` is the display name exactly as it appears after the `@` in the message text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,26 +154,18 @@ fn collect_saved_mentions(
                 let Some(target_id) = info.target_id.as_deref().filter(|id| !id.is_empty()) else {
                     continue;
                 };
-                let target = match info.target_kind {
-                    Some(MentionTargetKind::User) => MentionTarget::User {
-                        user_id: info
-                            .user_id
-                            .as_deref()
-                            .filter(|id| !id.is_empty())
-                            .unwrap_or(target_id)
-                            .to_owned(),
-                    },
-                    Some(MentionTargetKind::Channel) => MentionTarget::Channel {
+                let target = match info.group_kind {
+                    Some(GroupMentionKind::Channel) => MentionTarget::Channel {
                         channel_id: target_id.to_owned(),
                     },
-                    Some(MentionTargetKind::Team) => MentionTarget::Team {
+                    Some(GroupMentionKind::Team) => MentionTarget::Team {
                         team_id: target_id.to_owned(),
                     },
-                    Some(MentionTargetKind::Everyone) => MentionTarget::Everyone {
-                        chat_id: target_id.to_owned(),
-                    },
-                    Some(MentionTargetKind::Tag) => MentionTarget::Tag {
+                    Some(GroupMentionKind::Tag) => MentionTarget::Tag {
                         tag_id: target_id.to_owned(),
+                    },
+                    Some(GroupMentionKind::Chat) => MentionTarget::Channel {
+                        channel_id: target_id.to_owned(),
                     },
                     None => match info.user_id.as_deref().filter(|id| !id.is_empty()) {
                         Some(user_id) => MentionTarget::User {
@@ -772,9 +764,9 @@ mod tests {
             "19:c@thread.tacv2",
             "<p><at id=\"0\">Squad</at> <at id=\"1\">Design</at> <at id=\"2\">Ada</at></p>",
             serde_json::json!([
-                {"name": "Squad", "id": 0, "target_id": "team-1", "group": true, "target_kind": "team"},
-                {"name": "Design", "id": 1, "target_id": "tag-1", "group": true, "target_kind": "tag"},
-                {"name": "Ada", "id": 2, "target_id": "u1", "user_id": "u1", "target_kind": "user"},
+                {"name": "Squad", "id": 0, "target_id": "team-1", "group": true, "group_kind": "team"},
+                {"name": "Design", "id": 1, "target_id": "tag-1", "group": true, "group_kind": "tag"},
+                {"name": "Ada", "id": 2, "target_id": "u1", "user_id": "u1"},
             ]),
         );
         let (_, outgoing) = tagged_mentions(&record, false, |_, _| {
@@ -805,7 +797,7 @@ mod tests {
             "19:c@thread.tacv2",
             "<p><at id=\"0\">General</at></p>",
             serde_json::json!([
-                {"name": "General", "id": 0, "target_id": "19:c@thread.tacv2", "group": true, "target_kind": "channel"},
+                {"name": "General", "id": 0, "target_id": "19:c@thread.tacv2", "group": true, "group_kind": "channel"},
             ]),
         );
         let (_, outgoing) = tagged_mentions(&channel, true, |_, _| {
@@ -822,7 +814,7 @@ mod tests {
             "19:g@thread.v2",
             "<p><at id=\"0\">Everyone</at></p>",
             serde_json::json!([
-                {"name": "Everyone", "id": 0, "target_id": "19:g@thread.v2", "group": true, "target_kind": "everyone"},
+                {"name": "Everyone", "id": 0, "target_id": "19:g@thread.v2", "group": true},
             ]),
         );
         let (_, outgoing) =

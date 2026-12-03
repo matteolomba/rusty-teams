@@ -212,17 +212,6 @@ pub struct ReactionInfo {
     pub created_at: Option<DateTime<Utc>>,
 }
 
-/// Explicit kind of a mention target, as reported by Graph. Older records may lack it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MentionTargetKind {
-    User,
-    Channel,
-    Team,
-    Everyone,
-    Tag,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MentionInfo {
     pub user_id: Option<String>,
@@ -233,8 +222,29 @@ pub struct MentionInfo {
     pub target_id: Option<String>,
     #[serde(default)]
     pub group: bool,
-    #[serde(default)]
-    pub target_kind: Option<MentionTargetKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_kind: Option<GroupMentionKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GroupMentionKind {
+    Channel,
+    Team,
+    Tag,
+    Chat,
+}
+
+impl GroupMentionKind {
+    pub fn parse(kind: &str) -> Option<Self> {
+        match kind {
+            "channel" => Some(Self::Channel),
+            "team" => Some(Self::Team),
+            "tag" => Some(Self::Tag),
+            "chat" => Some(Self::Chat),
+            _ => None,
+        }
+    }
 }
 
 pub fn attachments(record: &MessageRecord) -> Vec<AttachmentInfo> {

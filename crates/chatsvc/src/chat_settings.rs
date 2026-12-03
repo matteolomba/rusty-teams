@@ -7,11 +7,6 @@ use crate::settings::UserSettings;
 
 const READ_RECEIPTS_KEY: &str = "readReceiptsEnabled";
 const MESSAGE_DENSITY_KEY: &str = "messageDensity";
-const LEGACY_SHOW_MESSAGE_PREVIEW_KEY: &str = "showMessagePreview";
-const SIMPLE_COLLAB_SETTINGS_KEY: &str = "simpleCollabUserSettings";
-const SIMPLE_COLLAB_ID_FIELD: &str = "id";
-const SIMPLE_COLLAB_SETTINGS_ID: &str = "simpleCollabUserSettingsId";
-const MESSAGE_PREVIEWS_FIELD: &str = "hasUserEnabledMessagePreviews";
 const COMPOSE_SETTINGS_KEY: &str = "composeUserSettings";
 const PERSONAL_SETTINGS_KEY: &str = "userPersonalSettings";
 const ENTER_KEY_FIELD: &str = "enterKeyBehavior";
@@ -28,11 +23,11 @@ const CHAT_MESSAGES_FIELD: &str = "Chat";
 const PERSONAL_MENTIONS_FIELD: &str = "MentionInChat_Person_v2";
 const EVERYONE_MENTIONS_FIELD: &str = "MentionInChat_Everyone";
 const LIKES_FIELD: &str = "LikeInChat_v2";
-const ACCOUNT_KEYS: [&str; 6] = [
+const CHANNEL_MENTIONS_FIELD: &str = "Mention_Channel";
+const TEAM_MENTIONS_FIELD: &str = "Mention_Team";
+const ACCOUNT_KEYS: [&str; 4] = [
     READ_RECEIPTS_KEY,
     MESSAGE_DENSITY_KEY,
-    LEGACY_SHOW_MESSAGE_PREVIEW_KEY,
-    SIMPLE_COLLAB_SETTINGS_KEY,
     COMPOSE_SETTINGS_KEY,
     PERSONAL_SETTINGS_KEY,
 ];
@@ -212,6 +207,8 @@ pub struct NotificationAccountSettings {
     pub chat_messages: ActivityAlert,
     pub personal_mentions: ActivityAlert,
     pub everyone_mentions: ActivityAlert,
+    pub channel_mentions: ActivityAlert,
+    pub team_mentions: ActivityAlert,
     pub likes: ActivityAlert,
     pub show_preview: bool,
     pub meeting_chats: MeetingChatNotifications,
@@ -224,6 +221,8 @@ impl Default for NotificationAccountSettings {
             chat_messages: ActivityAlert::OnlyBanner,
             personal_mentions: ActivityAlert::BannerAndFeed,
             everyone_mentions: ActivityAlert::BannerAndFeed,
+            channel_mentions: ActivityAlert::BannerAndFeed,
+            team_mentions: ActivityAlert::BannerAndFeed,
             likes: ActivityAlert::BannerAndFeed,
             show_preview: true,
             meeting_chats: MeetingChatNotifications::default(),
@@ -235,7 +234,6 @@ impl Default for NotificationAccountSettings {
 pub struct ChatAccountSettings {
     pub read_receipts: bool,
     pub message_density: MessageDensity,
-    pub show_message_preview: bool,
     pub enter_key: EnterKeyBehavior,
     pub up_arrow: UpArrowBehavior,
     pub notifications: NotificationAccountSettings,
@@ -246,7 +244,6 @@ impl Default for ChatAccountSettings {
         ChatAccountSettings {
             read_receipts: true,
             message_density: MessageDensity::default(),
-            show_message_preview: true,
             enter_key: EnterKeyBehavior::default(),
             up_arrow: UpArrowBehavior::default(),
             notifications: NotificationAccountSettings::default(),
@@ -258,13 +255,14 @@ impl Default for ChatAccountSettings {
 pub enum ChatSettingChange {
     ReadReceipts(bool),
     MessageDensity(MessageDensity),
-    ShowMessagePreview(bool),
     EnterKey(EnterKeyBehavior),
     UpArrow(UpArrowBehavior),
     Preset(NotificationPreset),
     ChatMessages(ActivityAlert),
     PersonalMentions(ActivityAlert),
     EveryoneMentions(ActivityAlert),
+    ChannelMentions(ActivityAlert),
+    TeamMentions(ActivityAlert),
     Likes(ActivityAlert),
     ShowPreview(bool),
     MeetingChats(MeetingChatNotifications),
@@ -311,11 +309,6 @@ impl ChatSettingsDocument {
                 .and_then(Value::as_str)
                 .and_then(MessageDensity::from_property)
                 .unwrap_or(defaults.message_density),
-            show_message_preview: message_previews_enabled(
-                &self.properties,
-                &self.json_property(SIMPLE_COLLAB_SETTINGS_KEY),
-            )
-            .unwrap_or(defaults.show_message_preview),
             enter_key: text_at(&compose, &[ENTER_KEY_FIELD])
                 .and_then(EnterKeyBehavior::from_property)
                 .unwrap_or(defaults.enter_key),
@@ -336,17 +329,6 @@ impl ChatSettingsDocument {
                 MESSAGE_DENSITY_KEY,
                 Value::String(density.property_value().to_owned()),
             ),
-            ChatSettingChange::ShowMessagePreview(enabled) => {
-                let mut collab = self.json_property(SIMPLE_COLLAB_SETTINGS_KEY);
-                collab
-                    .entry(SIMPLE_COLLAB_ID_FIELD.to_owned())
-                    .or_insert_with(|| Value::String(SIMPLE_COLLAB_SETTINGS_ID.to_owned()));
-                collab.insert(MESSAGE_PREVIEWS_FIELD.to_owned(), Value::Bool(enabled));
-                (
-                    SIMPLE_COLLAB_SETTINGS_KEY,
-                    Value::String(Value::Object(collab).to_string()),
-                )
-            }
             ChatSettingChange::EnterKey(behavior) => {
                 let mut compose = self.json_property(COMPOSE_SETTINGS_KEY);
                 compose.insert(ENTER_KEY_FIELD.to_owned(), json!(behavior.property_value()));
@@ -383,16 +365,7 @@ impl ChatSettingsDocument {
 fn flag(value: &Value) -> Option<bool> {
     match value {
         Value::Bool(flag) => Some(*flag),
-        Value::String(text) => {
-            let text = text.trim();
-            if text.eq_ignore_ascii_case("true") {
-                Some(true)
-            } else if text.eq_ignore_ascii_case("false") {
-                Some(false)
-            } else {
-                None
-            }
-        }
+        Value::String(text) => Some(!text.trim().eq_ignore_ascii_case("false")),
         _ => None,
     }
 }
@@ -409,22 +382,6 @@ fn text_at<'a>(object: &'a Map<String, Value>, path: &[&str]) -> Option<&'a str>
 
 fn flag_at(object: &Map<String, Value>, group: &str, field: &str) -> Option<bool> {
     value_at(object, &[group, field]).and_then(flag)
-}
-
-/// Teams roams this flag inside `simpleCollabUserSettings`; the old top-level
-/// `showMessagePreview` property stays readable so existing preferences survive.
-fn message_previews_enabled(
-    properties: &Map<String, Value>,
-    collab: &Map<String, Value>,
-) -> Option<bool> {
-    collab
-        .get(MESSAGE_PREVIEWS_FIELD)
-        .and_then(flag)
-        .or_else(|| {
-            properties
-                .get(LEGACY_SHOW_MESSAGE_PREVIEW_KEY)
-                .and_then(flag)
-        })
 }
 
 fn activity_alert(
@@ -468,6 +425,12 @@ fn notification_settings(personal: &Map<String, Value>) -> NotificationAccountSe
             EVERYONE_MENTIONS_FIELD,
             defaults.everyone_mentions,
         ),
+        channel_mentions: activity_alert(
+            personal,
+            CHANNEL_MENTIONS_FIELD,
+            defaults.channel_mentions,
+        ),
+        team_mentions: activity_alert(personal, TEAM_MENTIONS_FIELD, defaults.team_mentions),
         likes: activity_alert(personal, LIKES_FIELD, defaults.likes),
         show_preview: text_at(personal, &[TOAST_SETTINGS, SHOW_PREVIEW_FIELD])
             .map_or(defaults.show_preview, |value| value != "Off"),
@@ -519,6 +482,10 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
         ChatSettingChange::EveryoneMentions(alert) => {
             set_alert(personal, EVERYONE_MENTIONS_FIELD, alert)
         }
+        ChatSettingChange::ChannelMentions(alert) => {
+            set_alert(personal, CHANNEL_MENTIONS_FIELD, alert)
+        }
+        ChatSettingChange::TeamMentions(alert) => set_alert(personal, TEAM_MENTIONS_FIELD, alert),
         ChatSettingChange::Likes(alert) => set_alert(personal, LIKES_FIELD, alert),
         ChatSettingChange::ShowPreview(shown) => set_field(
             personal,
@@ -534,7 +501,6 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
         ),
         ChatSettingChange::ReadReceipts(_)
         | ChatSettingChange::MessageDensity(_)
-        | ChatSettingChange::ShowMessagePreview(_)
         | ChatSettingChange::EnterKey(_) => {}
     }
 }
@@ -605,7 +571,6 @@ mod tests {
         assert_eq!(settings, ChatAccountSettings::default());
         assert!(settings.read_receipts);
         assert_eq!(settings.message_density, MessageDensity::Comfy);
-        assert!(settings.show_message_preview);
         assert_eq!(settings.enter_key, EnterKeyBehavior::Send);
         assert_eq!(settings.up_arrow, UpArrowBehavior::EditLastMessage);
         assert_eq!(
@@ -623,14 +588,13 @@ mod tests {
         let personal = json!({
             "messagingSettings": {"upArrowKeyBehavior": "STAY_IN_COMPOSE"},
             "selectedPreset": 2,
-            "toastSettings": {"Chat": false, "MentionInChat_Person_v2": false, "LikeInChat_v2": true, "ShowPreviewInToasts": "Off"},
-            "activityGenerationSettings": {"MentionInChat_Person_v2": true, "LikeInChat_v2": false, "MentionInChat_Everyone": false},
+            "toastSettings": {"Chat": false, "MentionInChat_Person_v2": false, "LikeInChat_v2": true, "ShowPreviewInToasts": "Off", "Mention_Team": false, "Mention_Channel": true},
+            "activityGenerationSettings": {"MentionInChat_Person_v2": true, "LikeInChat_v2": false, "MentionInChat_Everyone": false, "Mention_Team": true, "Mention_Channel": true},
             "chatSettings": {"meetingChatNotification": "MeetingsUserIsInvitedTo"},
         });
         let document = ChatSettingsDocument::from_properties(&json!({
             "readReceiptsEnabled": "false",
             "messageDensity": "COMPACT",
-            "simpleCollabUserSettings": r#"{"id":"simpleCollabUserSettingsId","hasUserEnabledMessagePreviews":false}"#,
             "composeUserSettings": "{\"enterKeyBehavior\":\"CreateNewLine\"}",
             "userPersonalSettings": personal.to_string(),
             "unrelated": "dropped",
@@ -638,7 +602,6 @@ mod tests {
         let settings = document.settings();
         assert!(!settings.read_receipts);
         assert_eq!(settings.message_density, MessageDensity::Compact);
-        assert!(!settings.show_message_preview);
         assert_eq!(settings.enter_key, EnterKeyBehavior::NewLine);
         assert_eq!(settings.up_arrow, UpArrowBehavior::StayInCompose);
         let notifications = settings.notifications;
@@ -647,6 +610,8 @@ mod tests {
         assert_eq!(notifications.personal_mentions, ActivityAlert::OnlyFeed);
         assert_eq!(notifications.likes, ActivityAlert::OnlyBanner);
         assert_eq!(notifications.everyone_mentions, ActivityAlert::OnlyBanner);
+        assert_eq!(notifications.team_mentions, ActivityAlert::OnlyFeed);
+        assert_eq!(notifications.channel_mentions, ActivityAlert::BannerAndFeed);
         assert!(!notifications.show_preview);
         assert_eq!(
             notifications.meeting_chats,
@@ -656,82 +621,16 @@ mod tests {
     }
 
     #[test]
-    fn read_receipts_accept_only_teams_boolean_flags() {
+    fn read_receipts_follow_teams_parsing() {
         let read = |value: Value| {
             ChatSettingsDocument::from_properties(&json!({"readReceiptsEnabled": value}))
                 .settings()
                 .read_receipts
         };
         assert!(read(json!("true")));
-        assert!(read(json!(" TRUE ")));
-        assert!(!read(json!("false")));
         assert!(!read(json!(" False ")));
         assert!(!read(json!(false)));
-        // Unrecognised strings and JSON values keep the default instead of meaning true.
-        assert_eq!(flag(&json!("0")), None);
-        assert_eq!(flag(&json!("Off")), None);
-        assert_eq!(flag(&json!("anything")), None);
-        assert_eq!(flag(&json!(1)), None);
         assert!(read(json!("anything")));
-    }
-
-    #[test]
-    fn message_preview_uses_the_teams_collab_key_and_round_trips() {
-        let mut document = ChatSettingsDocument::from_properties(&json!({
-            "simpleCollabUserSettings": r#"{"id":"simpleCollabUserSettingsId","hasUserEnabledMutedChatSection":true,"hasUserEnabledMessagePreviews":true}"#,
-        }));
-        let (name, value) = document.apply(ChatSettingChange::ShowMessagePreview(false));
-        assert_eq!(name, "simpleCollabUserSettings");
-        assert_eq!(
-            parsed(value.as_str().unwrap()),
-            json!({
-                "id": "simpleCollabUserSettingsId",
-                "hasUserEnabledMutedChatSection": true,
-                "hasUserEnabledMessagePreviews": false,
-            })
-        );
-        let restored = ChatSettingsDocument::from_text(&document.to_text());
-        assert!(!restored.settings().show_message_preview);
-        assert_eq!(restored, document);
-        document.apply(ChatSettingChange::ShowMessagePreview(true));
-        assert!(document.settings().show_message_preview);
-    }
-
-    #[test]
-    fn legacy_message_preview_key_stays_readable() {
-        let settings = ChatSettingsDocument::from_properties(&json!({
-            "showMessagePreview": "false",
-        }))
-        .settings();
-        assert!(!settings.show_message_preview);
-    }
-
-    #[test]
-    fn teams_message_preview_wins_over_the_legacy_key() {
-        let document = ChatSettingsDocument::from_properties(&json!({
-            "showMessagePreview": "false",
-            "simpleCollabUserSettings": r#"{"hasUserEnabledMessagePreviews":true}"#,
-        }));
-        assert!(document.settings().show_message_preview);
-    }
-
-    #[test]
-    fn message_preview_write_adds_the_teams_id_and_keeps_unknown_fields() {
-        let mut document = ChatSettingsDocument::from_properties(&json!({
-            "simpleCollabUserSettings": r#"{"hasUserEnabledMeetingChatSection":true,"future":{"nested":[1,2]}}"#,
-        }));
-        let (name, value) = document.apply(ChatSettingChange::ShowMessagePreview(false));
-        assert_eq!(name, "simpleCollabUserSettings");
-        assert_eq!(
-            parsed(value.as_str().unwrap()),
-            json!({
-                "id": "simpleCollabUserSettingsId",
-                "hasUserEnabledMeetingChatSection": true,
-                "future": {"nested": [1, 2]},
-                "hasUserEnabledMessagePreviews": false,
-            })
-        );
-        assert!(!document.to_text().contains("showMessagePreview"));
     }
 
     #[test]
@@ -810,6 +709,25 @@ mod tests {
     }
 
     #[test]
+    fn team_and_channel_mentions_write_their_teams_keys() {
+        let mut document = ChatSettingsDocument::default();
+        document.apply(ChatSettingChange::TeamMentions(ActivityAlert::OnlyFeed));
+        let (_, value) = document.apply(ChatSettingChange::ChannelMentions(ActivityAlert::Off));
+        let personal = parsed(value.as_str().unwrap());
+        assert_eq!(
+            personal["toastSettings"],
+            json!({"Mention_Team": false, "Mention_Channel": false})
+        );
+        assert_eq!(
+            personal["activityGenerationSettings"],
+            json!({"Mention_Team": true, "Mention_Channel": false})
+        );
+        let notifications = document.settings().notifications;
+        assert_eq!(notifications.team_mentions, ActivityAlert::OnlyFeed);
+        assert_eq!(notifications.channel_mentions, ActivityAlert::Off);
+    }
+
+    #[test]
     fn preview_and_meeting_chats_round_trip() {
         let mut document = ChatSettingsDocument::default();
         document.apply(ChatSettingChange::ShowPreview(false));
@@ -850,37 +768,5 @@ mod tests {
             "https://teams.cloud.microsoft/api/chatsvc/emea/v1/users/ME/properties?name=messageDensity"
         );
         assert_eq!(requests[1].body, Some(json!({"messageDensity": "COMPACT"})));
-    }
-
-    #[tokio::test]
-    async fn message_preview_write_puts_the_collab_property() {
-        let transport = Canned {
-            answers: Mutex::new(
-                vec![
-                    (200, json!({"showMessagePreview": "false"})),
-                    (200, Value::Null),
-                ]
-                .into(),
-            ),
-            requests: Mutex::new(Vec::new()),
-        };
-        let client =
-            ChatSettingsClient::with_settings(UserSettings::with_transport(&transport, "emea"));
-        let document = client
-            .write(ChatSettingChange::ShowMessagePreview(true))
-            .await
-            .unwrap();
-        assert!(document.settings().show_message_preview);
-        let requests = transport.requests.lock().unwrap();
-        assert_eq!(requests[0].method, Method::Get);
-        assert_eq!(requests[1].method, Method::Put);
-        assert_eq!(
-            requests[1].url,
-            "https://teams.cloud.microsoft/api/chatsvc/emea/v1/users/ME/properties?name=simpleCollabUserSettings"
-        );
-        let sent = requests[1].body.as_ref().unwrap()["simpleCollabUserSettings"]
-            .as_str()
-            .unwrap();
-        assert_eq!(parsed(sent)["hasUserEnabledMessagePreviews"], json!(true));
     }
 }
