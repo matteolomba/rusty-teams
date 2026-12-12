@@ -314,8 +314,8 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
         let folder = linux_install::install_folder();
         let installation = linux_install::installation();
         let detail = match installation {
-            Installation::Running => tr_with("install.installed_detail", "folder", folder),
-            Installation::OtherCopy => tr_with("install.other_copy_detail", "folder", folder),
+            Installation::Running => tr_arg("install.installed_detail", "folder", folder),
+            Installation::OtherCopy => tr_arg("install.other_copy_detail", "folder", folder),
             Installation::NotInstalled => tr("install.not_installed_detail"),
         };
         let mut buttons = h_flex().gap(px(8.)).flex_none();
@@ -355,7 +355,7 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
     }
 }
 
-fn tr_with(key: &str, name: &str, value: impl Into<String>) -> String {
+fn tr_arg(key: &str, name: &str, value: impl Into<String>) -> String {
     let mut args = std::collections::HashMap::new();
     args.insert(name.to_owned(), value.into());
     tr_args(key, &args)
@@ -397,15 +397,15 @@ fn update_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
     let version = app_base::version::running_release_tag().to_owned();
     #[cfg(target_os = "linux")]
     let detail = if crate::linux_install::updatable_release().is_some() {
-        tr_with("install.updates_detail", "version", version)
+        tr_arg("install.updates_detail", "version", version)
     } else {
-        tr_with("install.updates_detail_not_installed", "version", version)
+        tr_arg("install.updates_detail_not_installed", "version", version)
     };
     #[cfg(windows)]
     let detail = if release_checks {
-        tr_with("install.updates_detail", "version", version)
+        tr_arg("install.updates_detail", "version", version)
     } else {
-        tr_with("install.updates_detail_dev", "version", version)
+        tr_arg("install.updates_detail_dev", "version", version)
     };
     let button_label = if mode == UpdateMode::ReleasePage {
         tr("install.open_releases")
@@ -476,7 +476,7 @@ fn check_now(app: &Entity<AppState>, cx: &mut App) {
             }
             Ok(None) => cx.update(|cx| notice(tr("install.up_to_date"), cx)),
             Err(error) => {
-                cx.update(|cx| notice(tr_with("install.update_failed", "detail", error), cx))
+                cx.update(|cx| notice(tr_arg("install.update_failed", "detail", error), cx))
             }
         })
         .detach();
@@ -493,7 +493,7 @@ fn open_release_page(cx: &mut App) {
             let url = release_page_for(update.as_ref().map(|update| update.tag.as_str()));
             cx.update(|cx| cx.open_url(&url));
         }
-        Err(error) => cx.update(|cx| notice(tr_with("install.update_failed", "detail", error), cx)),
+        Err(error) => cx.update(|cx| notice(tr_arg("install.update_failed", "detail", error), cx)),
     })
     .detach();
 }
