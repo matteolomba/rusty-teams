@@ -7,8 +7,7 @@ use super::*;
 
 pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
     match offer_same_peer(
-        &s.current.peer,
-        &s.current.gathered,
+        &s.current,
         s.local_video.share_mid(),
         &s.layout_plan,
         s.layout,

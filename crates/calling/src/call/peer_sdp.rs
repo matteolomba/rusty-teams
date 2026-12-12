@@ -1502,9 +1502,10 @@ mod re_offer_tests {
             call.receive(&camera("inactive")).await;
             let (_, next) = call.hold_offer(false, held_mid.as_deref()).await;
             assert_eq!(directions_labelled(&next.sdp, "main-video"), ["inactive"]);
+        }
     }
 
-    #[test]
+    #[tokio::test]
     async fn a_refused_share_reuses_the_callers_new_sharing_line() {
         for active in [true, false] {
             let mut call = IncomingDirectCall::answered().await;
@@ -1530,9 +1531,6 @@ mod re_offer_tests {
     }
 
     #[tokio::test]
-    }
-
-    #[test]
     async fn a_share_resent_after_glare_uses_the_callers_new_line() {
         let mut call = IncomingDirectCall::answered().await;
         call.share().await;
