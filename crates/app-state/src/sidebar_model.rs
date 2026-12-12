@@ -7,7 +7,7 @@ use store::{
     ChannelNotificationLevel, ChannelRecord, ChatRecord, MessageImportance, Sidebar, SidebarTeam,
     is_bot_id,
 };
-use teams_core::{ChatSection, is_event_preview};
+use teams_core::{ChatSection, chat_picture_key, is_event_preview};
 
 use crate::app_state::chat_title;
 use crate::data::{
@@ -16,17 +16,27 @@ use crate::data::{
 };
 use crate::format;
 use crate::typing::{TypingState, preview_label};
+use app_base::ui_locale::tr;
 
-pub const FAVORITES_FALLBACK_NAME: &str = "Favorites";
-pub const OTHERS_NAME: &str = "Other chats";
 pub const OTHERS_ID: &str = "others";
-pub const MUTED_NAME: &str = "Muted";
 pub const MUTED_ID: &str = "muted_chats";
 pub const SECTION_PAGE_SIZE: usize = 5;
-pub const EMPTY_FOLDER_HINT: &str = "ui.chat.sidebar.empty_folder";
-pub const DELETED_PREVIEW: &str = "ui.chat.message.deleted_preview";
-pub const DELETED_CHAT_PREVIEW: &str = "ui.chat.sidebar.deleted_preview";
-const OWN_PREFIX: &str = "ui.chat.sidebar.own_prefix";
+
+pub fn favorites_fallback_name() -> String {
+    tr("sidebar.favorites")
+}
+
+pub fn empty_folder_hint() -> String {
+    tr("sidebar.empty_folder")
+}
+
+pub fn deleted_preview() -> String {
+    tr("sidebar.message_deleted")
+}
+
+pub fn deleted_chat_preview() -> String {
+    tr("sidebar.chat_message_deleted")
+}
 const GROUP_KIND: &str = "group";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,7 +138,7 @@ pub fn preview_for(chat: &ChatRecord, me: Option<&Person>) -> Preview {
         _ => false,
     };
     let prefix = if from_me {
-        Some(app_base::ui_locale::tr(OWN_PREFIX))
+        Some(tr("common.you"))
     } else if is_one_on_one(chat) {
         None
     } else {
@@ -152,6 +162,9 @@ pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
     if let Some(bot) = one_on_one_bot(chat, me) {
         return AvatarSpec::Bot(face(bot));
     }
+    if let Some(picture) = group_picture(chat) {
+        return AvatarSpec::Single(picture);
+    }
     if is_one_on_one(chat) || faces.len() < 2 {
         return AvatarSpec::Single(match faces.into_iter().next() {
             Some(first) => face(first),
@@ -170,6 +183,18 @@ pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
             name: chat_title(chat),
         }),
     }
+}
+
+/// A group chat with its own picture shows it, as Teams does; the chat's initials stand in until it loads.
+pub fn group_picture(chat: &ChatRecord) -> Option<Face> {
+    let url = chat
+        .picture_url
+        .as_deref()
+        .filter(|_| chat.kind == GROUP_KIND)?;
+    Some(Face {
+        user_id: Some(chat_picture_key(url)),
+        name: chat_title(chat),
+    })
 }
 
 pub fn chat_item(chat: &ChatRecord, input: &SectionInput<'_>, folder_id: Option<&str>) -> ChatItem {
@@ -393,7 +418,7 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
                 FolderKind::Favorites => (
                     SectionKind::Favorites,
                     if folder.name.trim().is_empty() {
-                        FAVORITES_FALLBACK_NAME.to_owned()
+                        favorites_fallback_name()
                     } else {
                         folder.name.clone()
                     },
@@ -436,7 +461,7 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
     };
     let mut others = Some(section(
         folder_id(FolderKind::Recent, OTHERS_ID),
-        OTHERS_NAME.to_owned(),
+        tr("sidebar.other_chats"),
         SectionKind::Others,
         rest,
         input,
@@ -444,7 +469,7 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
     let mut muted = (!muted.is_empty()).then(|| {
         section(
             folder_id(FolderKind::Muted, MUTED_ID),
-            MUTED_NAME.to_owned(),
+            tr("sidebar.pill.muted"),
             SectionKind::Muted,
             muted,
             input,
@@ -1311,7 +1336,7 @@ mod tests {
             ..Default::default()
         };
         let sections = build_sections(&input(&[], &directory, &HashSet::new()));
-        assert_eq!(sections[0].name, FAVORITES_FALLBACK_NAME);
+        assert_eq!(sections[0].name, favorites_fallback_name());
     }
 
     #[test]
@@ -1376,6 +1401,26 @@ mod tests {
         assert_eq!(
             avatar_for(&meeting_chat("meeting-1"), None),
             AvatarSpec::Meeting
+        );
+    }
+
+    #[test]
+    fn a_group_with_its_own_picture_shows_it_instead_of_its_members() {
+        let picture =
+            "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-a/views/avatar_fullsize";
+        let mut group = chat("g", "group", false);
+        group.picture_url = Some(picture.into());
+        assert_eq!(
+            avatar_for(&group, Some(&me())),
+            AvatarSpec::Single(Face {
+                user_id: Some(chat_picture_key(picture)),
+                name: "G".into(),
+            })
+        );
+        let mut direct = chat("d", "oneOnOne", false);
+        direct.picture_url = Some(picture.into());
+        assert!(
+            matches!(avatar_for(&direct, Some(&me())), AvatarSpec::Single(face) if face.name == "Ada Example")
         );
     }
 
@@ -1602,7 +1647,7 @@ mod tests {
         let sections = build_sections(&input(&chats, &directory, &collapsed));
         assert_eq!(section_ids(&sections), vec!["muted-id", "fav", "recent-id"]);
         assert!(sections[0].collapsed);
-        assert_eq!(sections[0].name, MUTED_NAME);
+        assert_eq!(sections[0].name, tr("sidebar.pill.muted"));
         assert_eq!(item_ids(&sections[2]), vec!["a", "sync"]);
     }
 

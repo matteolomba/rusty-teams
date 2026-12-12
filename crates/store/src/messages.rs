@@ -59,6 +59,14 @@ impl Store {
         Ok(transaction.commit()?)
     }
 
+    pub fn clear_message_subject(&self, conversation_id: &str, message_id: &str) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE messages SET subject = NULL WHERE conversation_id = ?1 AND message_id = ?2",
+            params![conversation_id, message_id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_message_links(
         &self,
         conversation_id: &str,
@@ -72,6 +80,32 @@ impl Store {
             params![conversation_id, message_id, links_json],
         )?;
         Ok(changed > 0)
+    }
+
+    /// Whether `user_id` wrote in the conversation, over the whole cached history.
+    pub fn has_message_from(&self, conversation_id: &str, user_id: &str) -> Result<bool> {
+        let connection = self.read()?;
+        Ok(connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages
+             WHERE conversation_id = ?1 AND sender_id = ?2 AND call_event_json IS NULL)",
+            params![conversation_id, user_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The call events of the conversation that name `user_id`, over the whole cached history.
+    pub fn call_events_naming(&self, conversation_id: &str, user_id: &str) -> Result<Vec<String>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
+            "SELECT call_event_json FROM messages
+             WHERE conversation_id = ?1 AND call_event_json IS NOT NULL
+               AND instr(call_event_json, ?2) > 0",
+        )?;
+        let quoted = format!("\"{user_id}\"");
+        let events = statement
+            .query_map(params![conversation_id, quoted], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(events)
     }
 
     pub fn count_messages_after(

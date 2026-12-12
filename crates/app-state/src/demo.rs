@@ -20,17 +20,20 @@ use teams_core::{
 use crate::app_state::{AppState, Selection};
 use crate::card_actions::{CardAnswer, CardTask};
 use crate::data::{AvatarState, FolderInfo, FolderKind, Person, PresenceKind};
-use crate::demo_gifs;
 use crate::message_actions::ForwardSource;
+use crate::{demo_clip, demo_gifs};
 
 static SEARCHABLE_GIFS: OnceLock<Vec<Gif>> = OnceLock::new();
 
 pub const DEMO_USER_ID: &str = "demo-me";
-const DEMO_USER_NAME: &str = "Dana Demo";
+pub(crate) const DEMO_USER_NAME: &str = "Dana Demo";
 const DEMO_USER_EMAIL: &str = "dana.demo@example.com";
 const DEMO_TIME_ZONE: &str = "W. Europe Standard Time";
 const PHOTO_SIZE: usize = 48;
 const DEMO_PHOTO_SIDE: usize = 240;
+/// The picture the Release planning group set for itself (served from the image below, never fetched).
+const RELEASE_PICTURE_URL: &str =
+    "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-demo-release/views/avatar_fullsize";
 const STAGING_IMAGE_KEY: &str = "demo://staging-dashboard";
 const PENDING_IMAGE_KEY: &str = "demo://pending-screenshot";
 const STAGING_SIZE: (usize, usize) = (960, 540);
@@ -700,9 +703,31 @@ pub fn read_message_ids(records: &[MessageRecord]) -> std::collections::HashSet<
 pub fn start_session(state: &Entity<AppState>, cx: &mut App) {
     state.update(cx, |state, cx| {
         seed_directory(state);
+        seed_orgs(state);
         state.demo_live_meetings();
         state.select(first_selection(), cx);
     });
+}
+
+/// Three orgs for the account menu: the home org, a guest org with a new chat message and
+/// one that asks to sign in again.
+fn seed_orgs(state: &mut AppState) {
+    let org = |id: &str, name: &str, guest: bool| app_base::orgs::Org {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        guest,
+    };
+    state.orgs.replace_list(vec![
+        org("demo-org-home", "Contoso", false),
+        org("demo-org-fabrikam", "Fabrikam", true),
+        org("demo-org-northwind", "Northwind Traders", true),
+    ]);
+    state
+        .org_unread
+        .entry("demo-org-fabrikam".to_owned())
+        .or_default()
+        .insert("demo-fabrikam-chat".to_owned());
+    state.org_sign_in.insert("demo-org-northwind".to_owned());
 }
 
 pub fn first_selection() -> Selection {
@@ -846,8 +871,7 @@ pub fn activity_snapshot() -> ActivitySnapshot {
     }
 }
 
-pub fn seed(store: &Store) {
-    seed_people_calendars(store);
+fn seed_chats(store: &Store) {
     let chats: Vec<ChatRecord> = demo_chats()
         .into_iter()
         .map(|demo| ChatRecord {
@@ -866,6 +890,8 @@ pub fn seed(store: &Store) {
             last_message_sender_id: demo.preview.map(|(id, _, _)| id.to_owned()),
             last_message_sender_name: demo.preview.map(|(_, name, _)| name.to_owned()),
             last_message_deleted: demo.deleted,
+            picture_url: (demo.id == RELEASE_CHAT).then(|| RELEASE_PICTURE_URL.to_owned()),
+            picture_known: true,
             ..Default::default()
         })
         .collect();
@@ -873,6 +899,23 @@ pub fn seed(store: &Store) {
     for chat_id in MUTED_CHATS {
         let _ = store.set_chat_muted(chat_id, true);
     }
+}
+
+/// Personal demo: chats and messages only — no Teams/channel fixtures (ADR 0031).
+pub fn seed_personal(store: &Store) {
+    seed_chats(store);
+    let _ = store.set_meta("me_user_id", DEMO_USER_ID);
+    let _ = store.set_meta("me_display_name", DEMO_USER_NAME);
+    let _ = store.upsert_messages(&release_messages());
+    let _ = store.upsert_messages(&unread_messages());
+    let _ = store.upsert_messages(&priority_messages());
+    let _ = store.upsert_messages(&notes_messages());
+    let _ = store.set_meta("demo_personal", "1");
+}
+
+pub fn seed(store: &Store) {
+    seed_chats(store);
+    seed_people_calendars(store);
     let teams: Vec<TeamRecord> = DEMO_TEAMS
         .iter()
         .map(|(id, name, _)| TeamRecord {
@@ -963,6 +1006,7 @@ fn seed_agent_access(store: &Store) {
         id: "demo-proposal".to_owned(),
         conversation_id: RELEASE_CHAT.to_owned(),
         reply_to_message_id: Some("m1".to_owned()),
+        subject: None,
         text: AGENT_DEMO_PROPOSAL.to_owned(),
         mentions: vec![store::AgentProposalMention {
             user_id: MARA_ID.to_owned(),
@@ -978,6 +1022,21 @@ fn seed_agent_access(store: &Store) {
         agent: Some("claude".to_owned()),
         session_id: None,
         created_at: Utc::now() - Duration::minutes(1),
+        state: "pending".to_owned(),
+        resolved_at: None,
+    });
+    let _ = store.insert_agent_proposal(&store::AgentProposalRecord {
+        id: "demo-post-proposal".to_owned(),
+        conversation_id: "demo-channel-1-3".to_owned(),
+        reply_to_message_id: None,
+        subject: Some("Release 43 checklist".to_owned()),
+        text: "- Changelog reviewed\n- Staging smoke test green\n- Rollback plan in the runbook"
+            .to_owned(),
+        mentions: Vec::new(),
+        images: Vec::new(),
+        agent: Some("claude".to_owned()),
+        session_id: None,
+        created_at: Utc::now() - Duration::minutes(2),
         state: "pending".to_owned(),
         resolved_at: None,
     });
@@ -1083,6 +1142,10 @@ pub fn seed_directory(state: &mut AppState) {
     directory.set_avatar(MARA_ID, photo(&MARA));
     directory.set_avatar(PRIYA_ID, photo(&PRIYA));
     directory.set_avatar(TOBIAS_ID, photo(&TOBIAS));
+    directory.set_avatar(
+        &teams_core::chat_picture_key(RELEASE_PICTURE_URL),
+        crate::data::avatar_state_from("image/png", release_picture_png(), false),
+    );
     for (user_id, kind) in [
         (MARA_ID, PresenceKind::Available),
         (JONAS_ID, PresenceKind::Busy),
@@ -1102,7 +1165,10 @@ pub fn seed_directory(state: &mut AppState) {
         if std::fs::write(&path, png).is_ok() {
             state.directory.set_image(STAGING_IMAGE_KEY, &path);
             state.directory.set_image(LINK_IMAGE_KEY, &path);
-            state.directory.set_image(DEMO_CLIP_THUMBNAIL_KEY, &path);
+        }
+        if let Some((clip, poster)) = demo_clip::write(&directory_path) {
+            state.directory.set_image(DEMO_CLIP_URL, &clip);
+            state.directory.set_image(DEMO_CLIP_THUMBNAIL_KEY, &poster);
         }
         let _ = SEARCHABLE_GIFS.set(demo_gifs::generate(&directory_path));
         state.directory.set_image(
@@ -1194,6 +1260,19 @@ pub fn forwarded_message(
         .map(|item| item.text.as_str())
         .unwrap_or_default();
     send_in_chat(chat, preview, &format!("{comment_html}{quotes}"), now)
+}
+
+/// A 38 line config with one very long line, to try a code block that scrolls both ways.
+fn tall_code() -> String {
+    let mut lines = vec!["# release freeze settings".to_owned()];
+    for n in 1..=18 {
+        lines.push(format!("[branch.release_{n}]\nfrozen = true"));
+    }
+    lines.insert(
+        10,
+        format!("allowed_authors = [{}]", "\"dev@example.com\", ".repeat(14)),
+    );
+    lines.join("\n")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1343,7 +1422,7 @@ fn forwarded_clip_attachments(message_id: &str, sender_id: &str) -> String {
     let content = serde_json::json!({
         "originalMessageId": message_id,
         "originalMessageContent": format!(
-            r#"<p><video src="{DEMO_CLIP_URL}" itemscope="" itemtype="http://schema.skype.com/AMSVideo" width="720" height="1280" data-duration="PT12S" alt="Media"></video></p>"#
+            r#"<p><video src="{DEMO_CLIP_URL}" itemscope="" itemtype="http://schema.skype.com/AMSVideo" width="720" height="1280" data-duration="PT3S" alt="Media"></video></p>"#
         ),
         "originalMessageSender": {"user": {"id": sender_id, "displayName": null}},
     });
@@ -1868,6 +1947,19 @@ fn release_messages() -> Vec<MessageRecord> {
         ),
         message(
             chat,
+            "m4b",
+            None,
+            jonas,
+            at(0, 10, 20),
+            &format!(
+                "<p>And the config it reads, in case the long line matters:</p><pre><code class=\"language-toml\">{}</code></pre>",
+                tall_code()
+            ),
+            "[]",
+            false,
+        ),
+        message(
+            chat,
             "m5",
             None,
             mara,
@@ -2292,6 +2384,19 @@ fn channel_messages() -> Vec<MessageRecord> {
     records.extend(rollout_replies);
     records.extend(code_post(channel, tobias));
     records.extend(shared_channel_messages(channel, mara, tobias));
+    records.push(with_subject(
+        message(
+            "demo-channel-1-3",
+            "r1",
+            None,
+            (DEMO_USER_ID, DEMO_USER_NAME),
+            at(0, 10, 0),
+            "<p>Staging is ready, please check your features before Thursday.</p>",
+            "[]",
+            false,
+        ),
+        "Release 43 review",
+    ));
     records
 }
 
@@ -2420,8 +2525,71 @@ fn shared_channel_messages(
             ),
             &format!("[{}]", reference("Rollout-Plan.pdf", 2_306_867)),
         ),
+        with_attachments(
+            message(
+                channel,
+                "t9",
+                None,
+                mara,
+                at(21, 9, 0),
+                "<p>The export parser.</p>",
+                "[]",
+                false,
+            ),
+            &format!(
+                "[{},{},{},{}]",
+                reference("parser.rs", 640),
+                reference("Dockerfile.dev", 380),
+                reference("README.md", 1_200),
+                reference("tool.exe", 5_242_880)
+            ),
+        ),
     ]
 }
+
+/// The text the viewer shows for the demo file `README.md`.
+pub const DEMO_MARKDOWN_TEXT: &str = r#"# Export service
+
+A small service that turns **reports** into *files*, see [the docs](https://example.com/docs).
+
+## Rollout checklist
+
+- [x] Parser merged
+- [x] Staging deploy
+- [ ] Customer pilot
+  - first with the pilot team
+  - then everyone
+
+## Limits
+
+| Format | Size limit | Speed |
+|:-------|:----------:|------:|
+| CSV    | 50 MB      | fast  |
+| XLSX   | 10 MB      | slow  |
+
+```rust
+fn main() {
+    println!("export started");
+}
+```
+
+```mermaid
+flowchart LR
+  Request --> Parser --> Queue
+  Queue --> Writer --> Storage
+  Parser -->|invalid| Rejected
+```
+
+![Staging dashboard](images/staging.png)
+"#;
+
+/// The picture `README.md` shows; the demo has no SharePoint to fetch it from.
+pub fn demo_markdown_image() -> Vec<u8> {
+    encode_rgb(STAGING_SIZE.0, STAGING_SIZE.1, staging_pixel)
+}
+
+/// The text the viewer shows for the demo file `parser.rs`.
+pub const DEMO_FILE_TEXT: &str = "use std::collections::HashMap;\n\n/// Counts the words in `text`. This comment is long on purpose, so that the viewer has a line to wrap over several rows.\nfn count_words(text: &str) -> HashMap<&str, usize> {\n    let mut counts = HashMap::new();\n    for word in text.split_whitespace() {\n        *counts.entry(word).or_insert(0) += 1;\n    }\n    counts\n}\n\nfn main() {\n    let counts = count_words(\"to be or not to be\");\n    println!(\"{} distinct words\", counts.len());\n}\n";
 
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = 0xffff_ffffu32;
@@ -2501,6 +2669,38 @@ fn encode_png(palette: &Palette) -> Vec<u8> {
             palette.shirt
         } else {
             palette.background
+        }
+    })
+}
+
+/// A new url for a picture set on a demo group, never fetched: each change gets its own cache key.
+pub(crate) fn new_group_picture_url() -> String {
+    format!(
+        "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-demo-{}/views/avatar_fullsize",
+        Utc::now().timestamp_millis()
+    )
+}
+
+/// A rocket over a dusk sky, the kind of picture a team sets on its group chat.
+fn release_picture_png() -> Vec<u8> {
+    let scale = PHOTO_SIZE as f32 / DEMO_PHOTO_SIDE as f32;
+    encode_rgb(DEMO_PHOTO_SIDE, DEMO_PHOTO_SIDE, |column, row| {
+        let (x, y) = ((column as f32 + 0.5) * scale, (row as f32 + 0.5) * scale);
+        let body = (x - 24.).abs() < 4. && (14.0..34.).contains(&y);
+        let nose = y < 14. && y > 8. && (x - 24.).abs() < (y - 8.) * 4. / 6.;
+        let fins = (30.0..36.).contains(&y) && (x - 24.).abs() < 4. + (y - 30.);
+        let flame = (34.0..40.).contains(&y) && (x - 24.).abs() < (40. - y) / 2.;
+        if body || nose || fins {
+            [0xf5, 0xf5, 0xf4]
+        } else if flame {
+            [0xfb, 0xbf, 0x24]
+        } else {
+            let t = y / PHOTO_SIZE as f32;
+            [
+                (0x1e as f32 + t * (0xc2 - 0x1e) as f32) as u8,
+                (0x1b as f32 + t * (0x41 - 0x1b) as f32) as u8,
+                (0x4b as f32 + t * (0x0c - 0x4b) as f32) as u8,
+            ]
         }
     })
 }

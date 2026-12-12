@@ -20,7 +20,7 @@ use super::shared_tab::{SharedRun, download_label, item_row};
 use super::widgets::icon;
 use crate::channel_files::SharedItem;
 use crate::downloads::DownloadState;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::recap::{
     Load, attendance_failed, attendance_off, clock_label, empty_recap, expiry_is_urgent,
     expiry_label, highlight_segments, matching_turns, no_transcript, occurrence_label,

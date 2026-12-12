@@ -9,6 +9,7 @@ use super::{ConversationView, ReactionAttempt};
 use crate::agent_api::{self, ProposalEntry};
 use crate::i18n::tr;
 use crate::rows::reaction_glyph;
+use crate::views::attachment_tray::Destination;
 use crate::views::composer::ComposerEvent;
 use crate::views::proposal_card::{
     self, CardAction, CardActions, needs_upload, outgoing_for, picture_files,
@@ -94,6 +95,7 @@ impl ConversationView {
             return;
         };
         let state = self.app.read(cx);
+        let destination = Destination::of(Some(&conversation_id), &state.store);
         let refusal = if state.mode.read_only || state.mode.demo {
             Some(tr("ui.chat.proposal.read_only"))
         } else if state.engine.is_none() {
@@ -105,8 +107,11 @@ impl ConversationView {
             agent_api::fail_proposal(&conversation_id, reason, cx);
             return;
         }
-        if needs_upload(&entry) {
-            self.show_notice(&tr("ui.chat.proposal.large_images"), cx);
+        if needs_upload(&entry, destination) {
+            self.show_notice(
+                crate::i18n::tr("ui.chat.proposal.large_images").as_str(),
+                cx,
+            );
             self.edit_proposal(window, cx);
             return;
         }
@@ -127,7 +132,7 @@ impl ConversationView {
         let quote = target
             .filter(|(record, _)| !self.in_feed() || record.reply_to_id.is_some())
             .map(|(_, preview)| preview);
-        let outgoing = outgoing_for(&entry, quote);
+        let outgoing = outgoing_for(&entry, quote, destination);
         match thread_root {
             Some(root_id) => self.send_in_thread(root_id, outgoing, window, cx),
             None => self.send(outgoing, window, cx),
@@ -144,12 +149,15 @@ impl ConversationView {
             self.begin_reply(message_id, window, cx);
         } else if self.in_feed() {
             self.open_new_post(window, cx);
+            if let Some(subject) = entry.proposal.subject.as_deref() {
+                self.restore_subject(Some(subject), window, cx);
+            }
         }
         let composer = match self.reply_composer.clone() {
             Some(reply_composer) if self.in_feed() && reply_to.is_some() => reply_composer,
             _ => self.composer.clone(),
         };
-        let mentions = outgoing_for(&entry, None).mentions;
+        let mentions = proposal_card::mentions(&entry);
         let pictures = picture_files(&entry);
         composer.update(cx, |composer, cx| {
             composer.load_proposal(&entry.proposal.text, &mentions, pictures, window, cx);

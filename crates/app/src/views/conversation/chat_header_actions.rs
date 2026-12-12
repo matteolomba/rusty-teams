@@ -122,7 +122,12 @@ impl ConversationView {
                 .debug_selector(|| CHAT_HEADER_MORE_TAG.into())
                 .dropdown_menu(move |popup, window, cx| {
                     let popup = if overflow {
-                        overflow_items(popup, view.clone(), copilot_label.clone(), details_label)
+                        overflow_items(
+                            popup,
+                            view.clone(),
+                            copilot_label.clone(),
+                            details_label.clone(),
+                        )
                     } else {
                         popup
                     };
@@ -142,7 +147,7 @@ fn overflow_items(
     popup: PopupMenu,
     view: WeakEntity<ConversationView>,
     copilot_label: String,
-    details_label: &'static str,
+    details_label: String,
 ) -> PopupMenu {
     let (find_view, details_view) = (view.clone(), view.clone());
     popup
@@ -164,7 +169,7 @@ fn overflow_items(
                 }),
         )
         .item(
-            PopupMenuItem::new(tr(details_label))
+            PopupMenuItem::new(details_label)
                 .icon(menu_icon(IconName::PanelRight))
                 .on_click(move |_, _, cx| {
                     details_view

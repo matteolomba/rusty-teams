@@ -1,40 +1,77 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use store::Store;
 
 const META_KEY: &str = "ui.locale";
 const PREFERENCE_KEY: &str = "preference";
 
+/// `Auto` follows the operating system when that language is shipped.
+/// `Fixed` is a language code from [`available_locales`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LocalePreference {
     #[default]
     Auto,
-    English,
-    German,
-    Italian,
+    Fixed(&'static str),
 }
 
 impl LocalePreference {
-    pub const ALL: [LocalePreference; 4] = [
-        LocalePreference::Auto,
-        LocalePreference::English,
-        LocalePreference::German,
-        LocalePreference::Italian,
-    ];
-
     pub fn key(self) -> &'static str {
         match self {
             LocalePreference::Auto => "auto",
-            LocalePreference::English => "en",
-            LocalePreference::German => "de",
-            LocalePreference::Italian => "it",
+            LocalePreference::Fixed(code) => code,
         }
     }
 
-    pub fn from_key(key: &str) -> Option<LocalePreference> {
-        Self::ALL
+    /// `auto`, a shipped language code, or [`LocalePreference::Auto`] when the code is unknown.
+    pub fn from_stored(key: &str) -> LocalePreference {
+        let key = key.trim();
+        if key.is_empty() || key == "auto" {
+            return LocalePreference::Auto;
+        }
+        match available_locales()
+            .iter()
+            .copied()
+            .find(|code| *code == key)
+        {
+            Some(code) => LocalePreference::Fixed(code),
+            None => LocalePreference::Auto,
+        }
+    }
+}
+
+/// Language codes compiled from `locales/<code>.yml`. English stays first because it is the fallback.
+pub fn available_locales() -> &'static [&'static str] {
+    static LOCALES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    LOCALES.get_or_init(|| {
+        let mut locales: Vec<&'static str> = rust_i18n::available_locales!()
             .into_iter()
-            .find(|preference| preference.key() == key)
+            .map(|locale| match locale {
+                Cow::Borrowed(locale) => locale,
+                // Compiled catalogs are `'static`. An owned copy is kept for the process.
+                Cow::Owned(locale) => Box::leak(locale.into_boxed_str()),
+            })
+            .collect();
+        locales.sort_by(|left, right| (*left != "en").cmp(&(*right != "en")).then(left.cmp(right)));
+        locales
+    })
+}
+
+/// Name of `code` in that language (`meta.native_name`), or the code when that language has none.
+///
+/// A missing key falls back to the English catalog, which would label every unnamed language "English".
+pub fn native_name(code: &str) -> String {
+    let name = rust_i18n::t!("meta.native_name", locale = code).to_string();
+    let english = rust_i18n::t!("meta.native_name", locale = "en").to_string();
+    display_name(code, &name, &english)
+}
+
+fn display_name(code: &str, name: &str, english: &str) -> String {
+    if name.is_empty() || name == "meta.native_name" || (code != "en" && name == english) {
+        code.to_owned()
+    } else {
+        name.to_owned()
     }
 }
 
@@ -43,25 +80,55 @@ pub fn os_language_tag() -> String {
 }
 
 pub fn effective_locale(pref: LocalePreference) -> &'static str {
-    effective_locale_for(pref, &os_language_tag())
+    effective_locale_for(pref, &os_language_tag(), &available_locales())
 }
 
-pub(crate) fn effective_locale_for(pref: LocalePreference, os_tag: &str) -> &'static str {
+pub(crate) fn effective_locale_for(
+    pref: LocalePreference,
+    os_tag: &str,
+    locales: &[&'static str],
+) -> &'static str {
     match pref {
-        LocalePreference::German => "de",
-        LocalePreference::English => "en",
-        LocalePreference::Italian => "it",
-        LocalePreference::Auto => {
-            let tag = os_tag.to_lowercase();
-            if tag.starts_with("de") {
-                "de"
-            } else if tag.starts_with("it") {
-                "it"
-            } else {
-                "en"
-            }
+        LocalePreference::Fixed(code) => code,
+        LocalePreference::Auto => match_os_locale(os_tag, locales),
+    }
+}
+
+/// Lookup as in RFC 4647: `zh-Hant-TW` tries `zh-Hant-TW`, then `zh-Hant`, then `zh`.
+/// If none of those is shipped, a regional file for the language (`fr` matches `fr-CA`) is used, else English.
+fn match_os_locale(os_tag: &str, locales: &[&'static str]) -> &'static str {
+    let tag = os_tag.trim().replace('_', "-").to_lowercase();
+    let mut candidate = tag.as_str();
+    loop {
+        if let Some(code) = locales
+            .iter()
+            .copied()
+            .find(|code| code.eq_ignore_ascii_case(candidate))
+        {
+            return code;
+        }
+        let Some(index) = candidate.rfind('-') else {
+            break;
+        };
+        candidate = candidate[..index].trim_end_matches("-x");
+        if candidate.is_empty() {
+            break;
         }
     }
+    let language = tag.split('-').next().unwrap_or(tag.as_str());
+    let regional = format!("{language}-");
+    if let Some(code) = locales
+        .iter()
+        .copied()
+        .find(|code| code.to_lowercase().starts_with(&regional))
+    {
+        return code;
+    }
+    locales
+        .iter()
+        .copied()
+        .find(|code| *code == "en")
+        .unwrap_or("en")
 }
 
 pub fn apply_locale(locale: &str) {
@@ -89,9 +156,7 @@ fn serialize(pref: LocalePreference) -> String {
 fn parse(text: &str) -> LocalePreference {
     for line in text.lines() {
         if let Some((PREFERENCE_KEY, value)) = line.split_once('=') {
-            if let Some(pref) = LocalePreference::from_key(value.trim()) {
-                return pref;
-            }
+            return LocalePreference::from_stored(value);
         }
     }
     LocalePreference::default()
@@ -148,41 +213,125 @@ pub(crate) fn locale_test_lock() -> std::sync::MutexGuard<'static, ()> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
     use super::*;
     use tempfile::tempdir;
 
-    /// Leaf keys (`a.b.c`) with the languages they define, read from the locale file.
-    fn leaf_languages() -> Vec<(String, Vec<String>)> {
-        let mut path: Vec<(usize, String)> = Vec::new();
-        let mut leaves: Vec<(String, Vec<String>)> = Vec::new();
-        for line in include_str!("../locales/app.yml").lines() {
-            let trimmed = line.trim_start();
-            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('_') {
+    const SHIPPED: [&str; 2] = ["de", "en"];
+
+    /// One map of dotted keys per `locales/<code>.yml`.
+    fn catalogs() -> BTreeMap<String, BTreeMap<String, String>> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("locales");
+        let mut paths: Vec<_> = std::fs::read_dir(&root)
+            .expect("locales")
+            .map(|entry| entry.expect("locale entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "yml"))
+            .collect();
+        paths.sort();
+        paths
+            .into_iter()
+            .map(|path| {
+                let code = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .expect("locale code")
+                    .to_owned();
+                let text = std::fs::read_to_string(&path).expect("read locale");
+                (code, flatten_catalog(&text))
+            })
+            .collect()
+    }
+
+    fn flatten_catalog(text: &str) -> BTreeMap<String, String> {
+        let lines: Vec<&str> = text.lines().collect();
+        let mut index = 0;
+        let entries = parse_map(&lines, &mut index, 0);
+        let mut flat = BTreeMap::new();
+        flatten_into("", &entries, &mut flat);
+        flat
+    }
+
+    enum Node {
+        Map(Vec<(String, Node)>),
+        Value(String),
+    }
+
+    fn parse_map(lines: &[&str], index: &mut usize, indent: usize) -> Vec<(String, Node)> {
+        let mut entries = Vec::new();
+        while *index < lines.len() {
+            let raw = lines[*index];
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                *index += 1;
                 continue;
             }
-            let indent = line.len() - trimmed.len();
-            let Some((key, value)) = trimmed.split_once(':') else {
-                continue;
+            let current = raw.len() - raw.trim_start().len();
+            if current < indent {
+                break;
+            }
+            assert_eq!(current, indent, "unexpected indent in {raw}");
+            let (key, rest) = trimmed.split_once(':').expect("key");
+            let rest = rest.trim();
+            *index += 1;
+            let node = if rest.is_empty() {
+                Node::Map(parse_map(lines, index, indent + 2))
+            } else {
+                Node::Value(unquote(rest))
             };
-            if key == "en" || key == "de" || key == "it" {
-                if let Some(last) = leaves.last_mut() {
-                    last.1.push(key.to_owned());
-                }
+            entries.push((unquote(key.trim()), node));
+        }
+        entries
+    }
+
+    fn flatten_into(prefix: &str, entries: &[(String, Node)], out: &mut BTreeMap<String, String>) {
+        for (key, node) in entries {
+            if prefix.is_empty() && key.starts_with('_') {
                 continue;
             }
-            path.retain(|(depth, _)| *depth < indent);
-            path.push((indent, key.to_owned()));
-            if value.trim().is_empty() {
-                let full: Vec<&str> = path.iter().map(|(_, key)| key.as_str()).collect();
-                leaves.push((full.join("."), Vec::new()));
+            let full = if prefix.is_empty() {
+                key.clone()
+            } else {
+                format!("{prefix}.{key}")
+            };
+            match node {
+                Node::Value(value) => {
+                    out.insert(full, value.clone());
+                }
+                Node::Map(children) => flatten_into(&full, children, out),
             }
         }
-        leaves.retain(|(_, languages)| !languages.is_empty());
-        leaves
+    }
+
+    fn unquote(raw: &str) -> String {
+        if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
+            return raw[1..raw.len() - 1]
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\");
+        }
+        if raw.len() >= 2 && raw.starts_with('\'') && raw.ends_with('\'') {
+            return raw[1..raw.len() - 1].replace("''", "'");
+        }
+        raw.to_owned()
+    }
+
+    fn placeholders(text: &str) -> Vec<&str> {
+        let mut names = Vec::new();
+        let mut rest = text;
+        while let Some(start) = rest.find("%{") {
+            let after = &rest[start + 2..];
+            let Some(end) = after.find('}') else {
+                break;
+            };
+            names.push(&after[..end]);
+            rest = &after[end + 1..];
+        }
+        names
     }
 
     #[test]
-    fn calendar_strings_exist_in_all_locales() {
+    fn calendar_strings_exist_in_english_and_german() {
         const PREFIXES: [&str; 5] = [
             "calendar.view.",
             "calendar.weekday.",
@@ -190,10 +339,10 @@ mod tests {
             "calendar.month.",
             "settings.calendar.",
         ];
-        let leaves = leaf_languages();
-        let covered: Vec<_> = leaves
-            .iter()
-            .filter(|(key, _)| PREFIXES.iter().any(|prefix| key.starts_with(prefix)))
+        let catalogs = catalogs();
+        let covered: Vec<_> = catalogs["en"]
+            .keys()
+            .filter(|key| PREFIXES.iter().any(|prefix| key.starts_with(prefix)))
             .collect();
         assert!(
             covered.len() > 60,
@@ -202,58 +351,231 @@ mod tests {
         );
         let missing: Vec<_> = covered
             .iter()
-            .filter(|(_, languages)| {
-                ["en", "de", "it"]
-                    .iter()
-                    .any(|locale| !languages.contains(&(*locale).into()))
-            })
-            .map(|(key, _)| key.as_str())
+            .filter(|key| !catalogs["de"].contains_key(key.as_str()))
             .collect();
-        assert!(missing.is_empty(), "missing locale: {missing:?}");
+        assert!(missing.is_empty(), "missing de: {missing:?}");
     }
 
     #[test]
-    fn every_key_resolves_in_all_locales() {
+    fn every_key_resolves_in_english_and_german() {
         let _guard = locale_test_lock();
-        let keys: Vec<String> = leaf_languages()
-            .into_iter()
-            .map(|(key, _)| key.replace('"', ""))
-            .collect();
-        assert!(keys.len() > 500, "only {} keys found", keys.len());
-        for locale in ["en", "de", "it"] {
+        let catalogs = catalogs();
+        assert!(
+            catalogs["en"].len() > 500,
+            "only {} keys found",
+            catalogs["en"].len()
+        );
+        for locale in ["en", "de"] {
             rust_i18n::set_locale(locale);
-            let raw: Vec<_> = keys.iter().filter(|key| tr(key) == **key).collect();
+            let raw: Vec<_> = catalogs[locale]
+                .keys()
+                .filter(|key| tr(key) == key.as_str())
+                .collect();
             assert!(raw.is_empty(), "{locale} shows raw keys: {raw:?}");
         }
         rust_i18n::set_locale("en");
     }
 
+    fn rust_sources(directory: &std::path::Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(directory).expect("source dir") {
+            let entry = entry.expect("source entry");
+            let path = entry.path();
+            if entry.file_type().expect("source file type").is_dir() {
+                if path.file_name().is_some_and(|name| name != "target") {
+                    rust_sources(&path, out);
+                }
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    fn literal_tr_keys(source: &str) -> Vec<String> {
+        let mut keys = Vec::new();
+        for call in ["tr(", "tr_with(", "tr_args("] {
+            for (start, _) in source.match_indices(call) {
+                let preceded_by_identifier = source[..start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|previous| previous.is_alphanumeric() || previous == '_');
+                if preceded_by_identifier {
+                    continue;
+                }
+                let Some(literal) = source[start + call.len()..].trim_start().strip_prefix('"')
+                else {
+                    continue;
+                };
+                let Some(key) = literal.split('"').next() else {
+                    continue;
+                };
+                let is_key = key.contains('.')
+                    && key.chars().all(|c| {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.'
+                    });
+                if is_key {
+                    keys.push(key.to_owned());
+                }
+            }
+        }
+        keys
+    }
+
     #[test]
-    fn ui_locale_effective_prefers_explicit_locales() {
+    fn every_literal_key_in_code_exists_in_english() {
+        const DELIBERATELY_MISSING: [&str; 1] = ["catalog.does_not_exist_yet"];
+        let english = &catalogs()["en"];
+        let crates = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut sources = Vec::new();
+        rust_sources(&crates, &mut sources);
+        let mut missing = Vec::new();
+        for path in sources {
+            let source = std::fs::read_to_string(&path).expect("read source");
+            for key in literal_tr_keys(&source) {
+                if !english.contains_key(&key) && !DELIBERATELY_MISSING.contains(&key.as_str()) {
+                    let relative = path.strip_prefix(&crates).unwrap_or(&path);
+                    missing.push(format!("{key} ({})", relative.display()));
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "keys missing from en.yml: {missing:#?}");
+    }
+
+    #[test]
+    fn locale_files_share_placeholders_and_german_is_complete() {
+        let catalogs = catalogs();
+        let english = &catalogs["en"];
+        for (code, keys) in &catalogs {
+            if code == "en" {
+                continue;
+            }
+            let extra: Vec<_> = keys
+                .keys()
+                .filter(|key| !english.contains_key(*key))
+                .collect();
+            assert!(extra.is_empty(), "{code} has unknown keys: {extra:?}");
+            if code == "de" {
+                let missing: Vec<_> = english
+                    .keys()
+                    .filter(|key| !keys.contains_key(*key))
+                    .collect();
+                assert!(missing.is_empty(), "de is missing keys: {missing:?}");
+            }
+            if code == "de" || code.starts_with("de-") {
+                let sharp_s: Vec<_> = keys
+                    .iter()
+                    .filter(|(_, value)| value.contains('ß'))
+                    .map(|(key, _)| key.as_str())
+                    .collect();
+                assert!(sharp_s.is_empty(), "{code} uses ß: {sharp_s:?}");
+            }
+            let own_name = keys
+                .get("meta.native_name")
+                .map(String::as_str)
+                .unwrap_or("");
+            assert!(!own_name.is_empty(), "{code} needs meta.native_name");
+            if code != "en" {
+                assert_ne!(
+                    own_name,
+                    english
+                        .get("meta.native_name")
+                        .map(String::as_str)
+                        .unwrap_or(""),
+                    "{code} meta.native_name must be that language's own name"
+                );
+            }
+            for (key, value) in keys {
+                let mut actual = placeholders(value);
+                actual.sort_unstable();
+                let mut expected = placeholders(&english[key]);
+                expected.sort_unstable();
+                assert_eq!(actual, expected, "{code} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn shipped_languages_match_locale_files() {
+        let mut files: Vec<_> = catalogs().into_keys().collect();
+        files.sort();
+        let mut shipped: Vec<_> = available_locales()
+            .iter()
+            .copied()
+            .map(str::to_owned)
+            .collect();
+        shipped.sort();
+        assert_eq!(shipped, files);
+        assert_eq!(native_name("en"), "English");
+        assert_eq!(native_name("de"), "Deutsch");
+        assert_eq!(display_name("fr", "English", "English"), "fr");
+        assert_eq!(display_name("fr", "Français", "English"), "Français");
+        assert_eq!(display_name("en", "English", "English"), "English");
+    }
+
+    #[test]
+    fn ui_locale_effective_prefers_explicit_english_and_german() {
         let _guard = locale_test_lock();
         assert_eq!(
-            effective_locale_for(LocalePreference::English, "de-DE"),
+            effective_locale_for(LocalePreference::Fixed("en"), "de-DE", &SHIPPED),
             "en"
         );
         assert_eq!(
-            effective_locale_for(LocalePreference::German, "en-US"),
+            effective_locale_for(LocalePreference::Fixed("de"), "en-US", &SHIPPED),
             "de"
-        );
-        assert_eq!(
-            effective_locale_for(LocalePreference::Italian, "en-US"),
-            "it"
         );
     }
 
     #[test]
     fn ui_locale_effective_auto_follows_os_tag() {
         let _guard = locale_test_lock();
-        assert_eq!(effective_locale_for(LocalePreference::Auto, "de-DE"), "de");
-        assert_eq!(effective_locale_for(LocalePreference::Auto, "de"), "de");
-        assert_eq!(effective_locale_for(LocalePreference::Auto, "it-IT"), "it");
-        assert_eq!(effective_locale_for(LocalePreference::Auto, "it"), "it");
-        assert_eq!(effective_locale_for(LocalePreference::Auto, "en-US"), "en");
-        assert_eq!(effective_locale_for(LocalePreference::Auto, "fr-FR"), "en");
+        assert_eq!(
+            effective_locale_for(LocalePreference::Auto, "de-DE", &SHIPPED),
+            "de"
+        );
+        assert_eq!(
+            effective_locale_for(LocalePreference::Auto, "de", &SHIPPED),
+            "de"
+        );
+        assert_eq!(
+            effective_locale_for(LocalePreference::Auto, "en-US", &SHIPPED),
+            "en"
+        );
+        assert_eq!(
+            effective_locale_for(LocalePreference::Auto, "fr-FR", &SHIPPED),
+            "en"
+        );
+    }
+
+    #[test]
+    fn ui_locale_auto_picks_a_shipped_language() {
+        let locales = ["de", "en", "fr"];
+        assert_eq!(
+            effective_locale_for(LocalePreference::Auto, "fr-CH", &locales),
+            "fr"
+        );
+        assert_eq!(
+            effective_locale_for(LocalePreference::Auto, "fr", &locales),
+            "fr"
+        );
+        assert_eq!(
+            effective_locale_for(LocalePreference::Fixed("fr"), "de-DE", &locales),
+            "fr"
+        );
+        let regional = ["en", "fr-CA"];
+        assert_eq!(
+            effective_locale_for(LocalePreference::Auto, "fr-CH", &regional),
+            "fr-CA"
+        );
+        let chinese = ["en", "zh-Hans", "zh-Hant"];
+        assert_eq!(
+            effective_locale_for(LocalePreference::Auto, "zh-Hant-TW", &chinese),
+            "zh-Hant"
+        );
+        assert_eq!(
+            effective_locale_for(LocalePreference::Auto, "zh-Hans-CN", &chinese),
+            "zh-Hans"
+        );
     }
 
     #[test]
@@ -261,12 +583,10 @@ mod tests {
         let _guard = locale_test_lock();
         let store = Store::open_in_memory().expect("in-memory store");
         assert_eq!(load(&store), LocalePreference::Auto);
-        save(&store, LocalePreference::German);
-        assert_eq!(load(&store), LocalePreference::German);
-        save(&store, LocalePreference::Italian);
-        assert_eq!(load(&store), LocalePreference::Italian);
-        save(&store, LocalePreference::English);
-        assert_eq!(load(&store), LocalePreference::English);
+        save(&store, LocalePreference::Fixed("de"));
+        assert_eq!(load(&store), LocalePreference::Fixed("de"));
+        save(&store, LocalePreference::Fixed("en"));
+        assert_eq!(load(&store), LocalePreference::Fixed("en"));
     }
 
     #[test]
@@ -275,29 +595,27 @@ mod tests {
         let directory = tempdir().expect("tempdir");
         let path = directory.path().join("locale.sqlite3");
         let store = Store::open(&path).expect("store on disk");
-        save(&store, LocalePreference::German);
+        save(&store, LocalePreference::Fixed("de"));
         drop(store);
         let store = Store::open(&path).expect("reopen store");
-        assert_eq!(load(&store), LocalePreference::German);
+        assert_eq!(load(&store), LocalePreference::Fixed("de"));
     }
 
     #[test]
     fn ui_locale_unknown_preference_falls_back_to_auto() {
         let _guard = locale_test_lock();
         let store = Store::open_in_memory().expect("in-memory store");
-        let _ = store.set_meta(META_KEY, "preference=fr");
+        let _ = store.set_meta(META_KEY, "preference=zz");
         assert_eq!(load(&store), LocalePreference::Auto);
     }
 
     #[test]
-    fn ui_locale_tr_resolves_catalog_in_all_locales() {
+    fn ui_locale_tr_resolves_catalog_in_en_and_de() {
         let _guard = locale_test_lock();
         apply_locale("en");
         assert_eq!(tr("common.cancel"), "Cancel");
         apply_locale("de");
         assert_eq!(tr("common.cancel"), "Abbrechen");
-        apply_locale("it");
-        assert_eq!(tr("common.cancel"), "Annulla");
     }
 
     #[test]

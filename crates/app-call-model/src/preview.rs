@@ -12,7 +12,7 @@ use calling::{BackgroundChoice, CallUpdate, CameraEffects, DeviceChoice, VideoHu
 use gpui_kit::*;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use super::background::{BackgroundLibrary, BackgroundPick};
+use super::background::BackgroundLibrary;
 use super::pictures::CallPictures;
 
 const PREVIEW_MAX_WIDTH: u32 = 640;
@@ -75,11 +75,8 @@ impl CameraPreview {
                     hub.publish(VideoKey::LocalCamera, picture);
                 }
             },
-            move |reason| {
-                *failure
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(reason)
-            },
+            move |reason| *failure.lock().expect("preview failure lock") = Some(reason),
+            |_| {},
         );
         match started {
             Ok(capture) => self.capture = Some(capture),
@@ -114,15 +111,13 @@ impl CameraPreview {
                 let blur = self.blur.clone();
                 let latest_request = self.background_request.clone();
                 std::thread::spawn(move || {
-                    let Ok(picture) = BackgroundPicture::load(&path) else {
-                        return;
-                    };
-                    let latest = latest_request
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let picture = BackgroundPicture::load(&path).ok();
+                    let latest = latest_request.lock().expect("background request lock");
                     if *latest == request {
-                        blur.set_picture(Some(Arc::new(picture)));
-                        blur.set_enabled(true);
+                        // A picture that cannot be read leaves no background, not the one chosen before.
+                        let shown = picture.is_some();
+                        blur.set_picture(picture.map(Arc::new));
+                        blur.set_enabled(shown);
                     }
                 });
             }
@@ -191,79 +186,17 @@ pub fn frames_per_second(frames: u64, elapsed: Duration) -> f32 {
     frames as f32 / elapsed.as_secs_f32()
 }
 
-pub fn preview_backgrounds(library: &BackgroundLibrary) -> Vec<(BackgroundPick, String)> {
-    let defaults = library
-        .shown()
-        .iter()
-        .filter(|image| library.cached_image(&image.id).is_some())
-        .map(|image| {
-            (
-                BackgroundPick::Default(image.id.clone()),
-                image.name.clone(),
-            )
-        });
-    let customs = library
-        .customs
-        .iter()
-        .filter(|path| path.exists())
-        .map(|path| {
-            let name = path
-                .file_name()
-                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-            (BackgroundPick::Custom(path.clone()), name)
-        });
-    [
-        (
-            BackgroundPick::None,
-            app_base::ui_locale::tr("calls.chrome.background_none"),
-        ),
-        (
-            BackgroundPick::Blur,
-            app_base::ui_locale::tr("calls.chrome.background_blur"),
-        ),
-    ]
-    .into_iter()
-    .chain(defaults)
-    .chain(customs)
-    .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{
-        BackgroundLibrary, BackgroundPick, CameraPreview, frames_per_second, preview_backgrounds,
-    };
+    use super::{CameraPreview, frames_per_second};
 
     #[test]
     fn frames_per_second_divides_by_elapsed_time() {
         assert_eq!(frames_per_second(30, Duration::from_secs(1)), 30.);
         assert_eq!(frames_per_second(15, Duration::from_millis(500)), 30.);
         assert_eq!(frames_per_second(10, Duration::ZERO), 0.);
-    }
-
-    #[test]
-    fn the_background_choices_start_with_none_and_blur() {
-        let library =
-            BackgroundLibrary::new(std::env::temp_dir().join("teams-preview-test-no-cache"));
-        let picks: Vec<BackgroundPick> = preview_backgrounds(&library)
-            .into_iter()
-            .map(|(pick, _)| pick)
-            .collect();
-        assert_eq!(picks, vec![BackgroundPick::None, BackgroundPick::Blur]);
-    }
-
-    #[test]
-    fn a_panicked_callback_poisoning_the_failure_lock_does_not_hide_the_error() {
-        let (preview, _receiver) = CameraPreview::new();
-        let failure = preview.failure.clone();
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut value = failure.lock().unwrap();
-            *value = Some("camera gone".to_owned());
-            panic!("Poisoning the lock");
-        }));
-        assert_eq!(preview.failure().as_deref(), Some("camera gone"));
     }
 
     #[test]

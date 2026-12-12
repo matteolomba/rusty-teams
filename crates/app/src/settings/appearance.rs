@@ -1,11 +1,11 @@
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::font_picker::{FontPicker, FontTarget};
 use super::rows::{
-    Choice, ROW_INSET, caption, control_row, select_with_width, text_button, titled,
+    Choice, ROW_INSET, caption, control_row, radio, select_with_width, text_button, titled,
 };
 use crate::active_appearance;
 use crate::active_locale;
@@ -23,8 +23,6 @@ const TILE_RADIUS: f32 = 12.;
 const PREVIEW_HEIGHT: f32 = 96.;
 const PREVIEW_RADIUS: f32 = TILE_RADIUS - TILE_PADDING;
 const PREVIEW_ICON_SIZE: f32 = 48.;
-const RADIO_SIZE: f32 = 16.;
-const RADIO_DOT_SIZE: f32 = 8.;
 const THEME_SELECT_WIDTH: f32 = 240.;
 const LANGUAGE_SELECT_WIDTH: f32 = 240.;
 const SWATCH_SIZE: f32 = 24.;
@@ -34,9 +32,7 @@ const SWATCH_GAP: f32 = 8.;
 fn language_label(pref: LocalePreference) -> String {
     match pref {
         LocalePreference::Auto => tr("settings.appearance.language.follow_system"),
-        LocalePreference::English => tr("settings.appearance.language.english"),
-        LocalePreference::German => tr("settings.appearance.language.german"),
-        LocalePreference::Italian => tr("settings.appearance.language.italian"),
+        LocalePreference::Fixed(code) => app_base::ui_locale::native_name(code),
     }
 }
 fn accent_label(preset: AccentPreset) -> String {
@@ -66,7 +62,14 @@ fn app_icon_detail() -> String {
 pub fn render(app: &Entity<AppState>, picker: &Entity<FontPicker>, cx: &App) -> Div {
     let current = active_appearance::current(cx);
     let locale_pref = active_locale::current_preference(cx);
-    let language_choices = LocalePreference::ALL
+    let mut preferences = vec![LocalePreference::Auto];
+    preferences.extend(
+        app_base::ui_locale::available_locales()
+            .iter()
+            .copied()
+            .map(LocalePreference::Fixed),
+    );
+    let language_choices = preferences
         .into_iter()
         .map(|pref| {
             let app = app.clone();
@@ -108,6 +111,10 @@ pub fn render(app: &Entity<AppState>, picker: &Entity<FontPicker>, cx: &App) -> 
         .on_click(move |_, _, cx| {
             let store = app.read(cx).store.clone();
             active_appearance::set_app_icon(icon, &store, cx);
+            #[cfg(target_os = "linux")]
+            if !app.read(cx).mode.demo {
+                active_appearance::show_app_icon_on_desktop(cx);
+            }
         })
     });
     let theme_choices = ThemeChoice::ALL
@@ -268,30 +275,6 @@ fn tile(id: SharedString, label: &'static str, selected: bool, preview: Div) -> 
                 )
                 .child(radio(selected)),
         )
-}
-
-fn radio(selected: bool) -> Div {
-    div()
-        .size(px(RADIO_SIZE))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .border_1()
-        .border_color(if selected {
-            theme::accent()
-        } else {
-            theme::text_muted()
-        })
-        .when(selected, |radio| {
-            radio.child(
-                div()
-                    .size(px(RADIO_DOT_SIZE))
-                    .rounded_full()
-                    .bg(theme::accent()),
-            )
-        })
 }
 
 fn accent_swatch(preset: AccentPreset, selected: bool) -> Stateful<Div> {

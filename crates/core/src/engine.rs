@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chatsvc::{ChatApp, ConversationState, TrouterEndpoint};
@@ -23,6 +23,7 @@ use crate::roster_event::thread_activity_record;
 use crate::scheduled::NOTES_CHAT_ID;
 
 const EVENT_CAPACITY: usize = 64;
+const MAX_EMPTY_OLDER_PAGES: usize = 5;
 pub(crate) const MEETING_CHAT_KIND: &str = "meeting";
 pub(crate) const META_USER_ID: &str = "me_user_id";
 const META_TENANT_ID: &str = "me_tenant_id";
@@ -118,11 +119,19 @@ pub struct SyncEngine<R: Remote = Graph> {
     my_tenant_id: OnceCell<String>,
     pub(crate) chat_list_settings_lock: tokio::sync::Mutex<()>,
     pub(crate) folder_source: Option<Arc<dyn FolderSource>>,
+    /// Counts completed section and pin writes, so a folder read that started before one of
+    /// them answers with older sections and must not overwrite them (issue #290).
+    pub(crate) folder_writes: AtomicU64,
+    /// Makes the counter check and the cache store one step against a completed write.
+    pub(crate) folder_write_lock: tokio::sync::Mutex<()>,
     pub(crate) presences: Mutex<HashMap<String, Presence>>,
     pub(crate) watched_presence: Mutex<HashSet<String>>,
     pub(crate) presence_endpoint: Mutex<Option<TrouterEndpoint>>,
     pub(crate) presence_subscribing: tokio::sync::Mutex<()>,
     pub(crate) avatars_in_flight: Mutex<HashSet<String>>,
+    /// Group pictures this app just set, by chat id: a chat listing fetched before the change landed
+    /// would otherwise put the old picture back.
+    pub(crate) set_pictures: Mutex<HashMap<String, (String, std::time::Instant)>>,
     pub(crate) images_in_flight: Mutex<HashSet<String>>,
     pub(crate) image_files: Option<ImageFileCache>,
     pub(crate) directory_cache: Mutex<DirectoryCache>,
@@ -157,12 +166,15 @@ impl<R: Remote> SyncEngine<R> {
             my_user_id: OnceCell::new(),
             my_tenant_id: OnceCell::new(),
             folder_source: None,
+            folder_writes: AtomicU64::new(0),
+            folder_write_lock: tokio::sync::Mutex::new(()),
             chat_list_settings_lock: tokio::sync::Mutex::new(()),
             presences: Mutex::new(HashMap::new()),
             watched_presence: Mutex::new(HashSet::new()),
             presence_endpoint: Mutex::new(None),
             presence_subscribing: tokio::sync::Mutex::new(()),
             avatars_in_flight: Mutex::new(HashSet::new()),
+            set_pictures: Mutex::new(HashMap::new()),
             images_in_flight: Mutex::new(HashSet::new()),
             image_files: None,
             directory_cache: Mutex::new(DirectoryCache::new()),
@@ -268,16 +280,25 @@ impl<R: Remote> SyncEngine<R> {
         if self.store.sync_state(conversation_id)?.is_none() {
             self.fetch_newer(conversation_id).await?;
         }
-        let state = self.store.sync_state(conversation_id)?.unwrap_or_default();
-        if !state.has_more {
-            return Ok(Vec::new());
+        // A page can hold only events we do not show; walk on so one call yields something.
+        for _ in 0..MAX_EMPTY_OLDER_PAGES {
+            let state = self.store.sync_state(conversation_id)?.unwrap_or_default();
+            if !state.has_more {
+                break;
+            }
+            let records = match conversation {
+                Conversation::Chat => self.load_older_chat(conversation_id, state).await?,
+                Conversation::Channel { .. } => {
+                    self.load_older_channel(conversation_id, state).await?
+                }
+            };
+            if !records.is_empty() {
+                self.announce(conversation_id, true);
+                return Ok(records);
+            }
         }
-        let records = match conversation {
-            Conversation::Chat => self.load_older_chat(conversation_id, state).await?,
-            Conversation::Channel { .. } => self.load_older_channel(conversation_id, state).await?,
-        };
-        self.announce(conversation_id, !records.is_empty());
-        Ok(records)
+        self.announce(conversation_id, false);
+        Ok(Vec::new())
     }
 
     /// Refetches newer messages for every cached chat and channel. A realtime message-loss signal
@@ -368,50 +389,19 @@ impl<R: Remote> SyncEngine<R> {
         Ok(user.id)
     }
 
-    pub(crate) async fn my_tenant_id(&self, chat_id: &str) -> Result<String> {
-        if chat_id == NOTES_CHAT_ID {
-            return self.my_tenant_id_from_any_chat().await;
-        }
-        self.my_tenant_id_from(chat_id).await
-    }
-
-    async fn my_tenant_id_from(&self, chat_id: &str) -> Result<String> {
+    pub(crate) async fn my_tenant_id(&self) -> Result<String> {
         let tenant = self
             .my_tenant_id
             .get_or_try_init(|| async {
                 if let Some(cached) = self.store.meta(META_TENANT_ID)? {
                     return Ok::<_, Error>(cached);
                 }
-                let my_user_id = self.my_user_id().await?;
-                let members = self.remote.chat_members(chat_id).await?;
-                let tenant = members
-                    .iter()
-                    .find(|member| member.user_id.as_deref() == Some(my_user_id.as_str()))
-                    .and_then(|member| member.tenant_id.clone())
-                    .ok_or(Error::Unsupported("a chat without my tenant id"))?;
+                let tenant = self.remote.my_tenant_id().await?;
                 self.store.set_meta(META_TENANT_ID, &tenant)?;
                 Ok(tenant)
             })
             .await?;
         Ok(tenant.clone())
-    }
-
-    pub(crate) async fn my_tenant_id_from_any_chat(&self) -> Result<String> {
-        if let Some(tenant) = self.my_tenant_id.get() {
-            return Ok(tenant.clone());
-        }
-        if let Some(cached) = self.store.meta(META_TENANT_ID)? {
-            return Ok(cached);
-        }
-        let any_chat_id = self
-            .store
-            .sidebar()?
-            .chats
-            .into_iter()
-            .map(|chat| chat.id)
-            .find(|chat_id| chat_id != NOTES_CHAT_ID)
-            .ok_or(Error::Unsupported("a tenant id without a known chat"))?;
-        self.my_tenant_id_from(&any_chat_id).await
     }
 
     pub async fn meeting_join_url(&self, chat_id: &str) -> Result<Option<String>> {
@@ -550,7 +540,10 @@ impl<R: Remote> SyncEngine<R> {
             )
             .await?;
         let page_oldest = oldest_created(&page);
-        let has_more = page.next_link.is_some() && page_oldest.is_some();
+        // A page that does not reach further back would be asked for again and again.
+        let moved_back = page_oldest
+            .is_some_and(|oldest| state.oldest_loaded.is_none_or(|known| oldest < known));
+        let has_more = page.next_link.is_some() && moved_back;
         let mut records: Vec<_> = page
             .items
             .iter()
@@ -570,15 +563,21 @@ impl<R: Remote> SyncEngine<R> {
                 }),
         );
         self.ingest(conversation_id, records.clone())?;
-        self.store.set_sync_state(
-            conversation_id,
-            &SyncState {
-                oldest_loaded: page_oldest.or(state.oldest_loaded),
-                has_more,
-                older_cursor: page.next_link.clone().filter(|_| has_more),
-                ..state
-            },
-        )?;
+        // A sync that ran meanwhile may have written newer fields; it wins if it moved the boundary.
+        let latest = self.store.sync_state(conversation_id)?.unwrap_or_default();
+        if latest.oldest_loaded == state.oldest_loaded {
+            self.store.set_sync_state(
+                conversation_id,
+                &SyncState {
+                    oldest_loaded: [page_oldest, state.oldest_loaded]
+                        .into_iter()
+                        .flatten()
+                        .min(),
+                    has_more,
+                    ..latest
+                },
+            )?;
+        }
         Ok(sorted(records))
     }
 

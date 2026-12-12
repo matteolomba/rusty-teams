@@ -1,7 +1,9 @@
+pub mod account;
 mod activity;
 mod attachment_images;
 mod avatars;
 mod calendar_accounts;
+mod calendar_cache;
 mod chats;
 mod drafts;
 mod error;
@@ -33,6 +35,7 @@ pub use calendar_accounts::{
     PersonCalendar, load_calendar_accounts, merge_caldav_metadata, merge_google_tokens,
     save_calendar_accounts,
 };
+pub use calendar_cache::CachedCalendarEvent;
 pub use error::{Error, Result};
 pub use image_files::ImageFileCache;
 pub use migrations::latest_version;

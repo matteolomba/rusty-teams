@@ -22,7 +22,7 @@ fn with_runs(cx: &mut App, change: impl FnOnce(&mut AgentRuns, &mut Context<Agen
     cx.global::<AgentRunsHandle>().0.clone().update(cx, change);
 }
 
-fn chip_button(id: String, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
+fn chip_button(id: String, label: String, primary: bool) -> Stateful<Div> {
     div()
         .id(ElementId::Name(id.into()))
         .h(px(BUTTON_HEIGHT))
@@ -42,7 +42,7 @@ fn chip_button(id: String, label: impl Into<SharedString>, primary: bool) -> Sta
                 theme::surface_raised()
             })
         })
-        .child(label.into())
+        .child(label)
 }
 
 fn dismiss_button(run_id: u64) -> Stateful<Div> {
@@ -136,7 +136,7 @@ fn chip_row(run: &AgentRun, fill: Hsla) -> Stateful<Div> {
                 row.child(
                     chip_button(
                         format!("agent-open-{run_id}"),
-                        tr("ui.settings.agents.open_session"),
+                        tr("agents.run.open_session"),
                         true,
                     )
                     .on_click(move |_, _, cx| {
@@ -148,18 +148,14 @@ fn chip_row(run: &AgentRun, fill: Hsla) -> Stateful<Div> {
             .child(dismiss_button(run_id)),
         RunState::Failed { .. } => {
             row.child(icon(IconName::X, STATUS_ICON, theme::red_soft()))
-                .child(label(tr("ui.settings.agents.failed"), theme::red_tint()))
+                .child(label(tr("agents.run.failed"), theme::red_tint()))
                 .child(step_text(run.current_step.clone()))
                 .child(
-                    chip_button(
-                        format!("agent-log-{run_id}"),
-                        tr("ui.settings.agents.log"),
-                        false,
-                    )
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        with_runs(cx, |runs, cx| runs.toggle_expanded(run_id, cx));
-                    }),
+                    chip_button(format!("agent-log-{run_id}"), tr("agents.run.log"), false)
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            with_runs(cx, |runs, cx| runs.toggle_expanded(run_id, cx));
+                        }),
                 )
                 .child(
                     chip_button(format!("agent-retry-{run_id}"), tr("common.retry"), false)
@@ -172,7 +168,7 @@ fn chip_row(run: &AgentRun, fill: Hsla) -> Stateful<Div> {
                     row.child(
                         chip_button(
                             format!("agent-open-{run_id}"),
-                            tr("ui.settings.agents.open_session"),
+                            tr("agents.run.open_session"),
                             false,
                         )
                         .on_click(move |_, _, cx| {
@@ -186,13 +182,13 @@ fn chip_row(run: &AgentRun, fill: Hsla) -> Stateful<Div> {
         RunState::Stopped => row
             .child(icon(IconName::Square, STATUS_ICON, theme::text_faint()))
             .child(label(action_label, theme::text_soft()))
-            .child(step_text(tr("ui.settings.agents.stopped")))
+            .child(step_text(tr("agents.run.stopped")))
             .child(elapsed_text(run))
             .when(!session_id.is_empty(), |row| {
                 row.child(
                     chip_button(
                         format!("agent-open-{run_id}"),
-                        tr("ui.settings.agents.open_session"),
+                        tr("agents.run.open_session"),
                         false,
                     )
                     .on_click(move |_, _, cx| {
@@ -252,7 +248,7 @@ fn detail_panel(run: &AgentRun, fill: Hsla) -> Div {
     if matches!(run.state, RunState::Failed { .. }) {
         let lines = run.log_lines();
         if lines.is_empty() {
-            return panel.child(tr("ui.settings.agents.no_output"));
+            return panel.child(tr("agents.run.no_output"));
         }
         return panel.children(lines.iter().map(|line| {
             div()
@@ -265,7 +261,7 @@ fn detail_panel(run: &AgentRun, fill: Hsla) -> Div {
     let steps = run.visible_steps();
     if steps.is_empty() {
         return panel
-            .child(tr("ui.settings.agents.no_steps"))
+            .child(tr("agents.run.no_steps"))
             .when(run.is_running(), |panel| panel.child(stop_row(run.id)));
     }
     let last = steps.len() - 1;

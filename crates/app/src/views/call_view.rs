@@ -1,14 +1,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use calling::{DeviceEntry, MicSettings, NoiseSuppression, Reaction, ShareKind, VideoKey};
+use calling::{DeviceEntry, MicSettings, Reaction, ShareKind, VideoKey};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     popover::Popover,
-    switch::Switch,
     tooltip::Tooltip,
     v_flex,
 };
@@ -17,7 +16,8 @@ use gpui_kit::*;
 
 use super::avatar::person_avatar;
 use super::call_control_fold::{
-    Foldable, FoldedControls, fixed_controls_width, folded_for_width, in_more_menu,
+    Foldable, FoldedControls, TITLE_RESERVE, fixed_controls_width, folded_for_width, in_more_menu,
+    leave_width,
 };
 use super::call_extras::{
     CameraMenu, consent_overlay, consult_banner, hold_panel, recording_chip, return_button,
@@ -25,6 +25,7 @@ use super::call_extras::{
 };
 use super::call_health::{health_banner, health_indicator};
 use super::call_layouts::stage_region;
+use super::call_mic_meter::{MicLevelMeter, mic_level_item};
 use super::call_organizer::{
     camera_menu_button, captions_hint_chip, captions_overlay, lobby_banner, more_button, pin_chip,
     spotlight_chip, with_tile_menu,
@@ -40,7 +41,9 @@ use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::REACTION_SHOWN;
 use crate::call::TileSize;
-use crate::call::measured_stage;
+use crate::call::side_panel::{
+    dragged_side_panel_width, side_panel_resizable, side_panel_width, side_panels_inline,
+};
 use crate::call::{ActiveCall, CallKind, CallModel, Tile, TileState};
 use crate::emoticons::emoji_presentation;
 use crate::i18n::tr;
@@ -76,9 +79,15 @@ const WINDOW_THUMBNAIL: (f32, f32) = (96., 54.);
 const THUMBNAIL_RADIUS: f32 = 6.;
 const THUMBNAIL_ICON: f32 = 22.;
 pub const LOBBY_TEXT: &str = "Waiting in the lobby...";
-pub(super) const CHAT_PANEL_WIDTH: f32 = 320.;
-pub(super) const OVERLAY_BELOW: f32 = 720.;
+pub const SIDE_PANEL_HANDLE_TAG: &str = "shell/islands/main/call-side-panel-handle";
 const HEADER_END_PADDING: f32 = 8.;
+const HEADER_START_PADDING: f32 = 20.;
+const HEADER_GAP: f32 = 12.;
+/// Width per character of the "Return to main meeting" label, rounded up
+/// from the widest shipped translation (French, about 7.3 px at 14 px).
+const RETURN_MAIN_CHAR_WIDTH: f32 = 8.;
+/// The button's padding and border around its label.
+const RETURN_MAIN_PADDING: f32 = 24.;
 const LEAVE_RADIUS: f32 = 6.;
 const CHAT_HEADER_HEIGHT: f32 = 48.;
 const REACTION_RISE: f32 = 24.;
@@ -88,8 +97,6 @@ const SHARE_SOUND_LABEL: &str = "Include computer sound";
 const SHARE_MOTION_LABEL: &str = "Optimize for motion";
 const SHARE_STANDOUT_LABEL: &str = "Show me over my content";
 const SHARE_STANDOUT_NEEDS_CAMERA: &str = "Turn your camera on first";
-const NOISE_SUPPRESSION_LABEL: &str = "Noise suppression";
-const MUSIC_MODE_LABEL: &str = "Music mode";
 const PUSH_TO_TALK_HINT: &str = "Unmuted - release Ctrl+Space to mute";
 const PUSH_TO_TALK_TOP: f32 = 12.;
 
@@ -499,7 +506,8 @@ fn share_stage_element(
     if call.share_stage.popped && call.model.screen_sharer.is_some() {
         return Some(popped_placeholder(app));
     }
-    render_stage(app, state, StageMode::Docked).or_else(|| whiteboard_stage(app, &call.model))
+    render_stage(app, state, StageMode::Docked, Corners::default())
+        .or_else(|| whiteboard_stage(app, &call.model))
 }
 
 pub(super) fn camera_button(app: &Entity<AppState>, model: &CallModel) -> Stateful<Div> {
@@ -547,22 +555,23 @@ fn camera_on(state: &AppState) -> bool {
 }
 
 /// The "Show me over my content" row. It needs the camera, so it carries a
-/// hint and stays disabled while the camera is off.
+/// hint and stays inactive while the camera is off.
 ///
-/// The menu is built once, so `camera_on` only sets whether the row starts
-/// disabled. The row reads the camera live, and a click does nothing while
-/// the camera is off.
-fn standout_switch_item(app: &Entity<AppState>, camera_on_at_open: bool) -> PopupMenuItem {
+/// The menu is built once, so the row reads the camera live: while it is
+/// off, the menu dims the row and gives it no hover highlight, and a click
+/// or Enter does nothing and leaves the menu open. Once the camera comes
+/// on, the row toggles again without reopening the menu.
+fn standout_switch_item(app: &Entity<AppState>) -> PopupMenuItem {
     let render_app = app.clone();
+    let inactive_app = app.clone();
+    let toggled_app = app.clone();
     let app = app.clone();
     PopupMenuItem::element(move |_, cx| {
         let state = render_app.read(cx);
-        let standout = state.call_share_standout;
         let camera_on = camera_on(state);
         v_flex()
             .id("call-share-standout-row")
             .w_full()
-            .when(!camera_on, |row| row.opacity(DISABLED_OPACITY))
             .child(
                 h_flex()
                     .w_full()
@@ -570,7 +579,7 @@ fn standout_switch_item(app: &Entity<AppState>, camera_on_at_open: bool) -> Popu
                     .items_center()
                     .justify_between()
                     .child(SHARE_STANDOUT_LABEL)
-                    .child(menu_switch("call-share-standout", standout && camera_on)),
+                    .child(menu_switch("call-share-standout", standout_on(state))),
             )
             .when(!camera_on, |row| {
                 row.child(
@@ -581,10 +590,14 @@ fn standout_switch_item(app: &Entity<AppState>, camera_on_at_open: bool) -> Popu
                 )
             })
     })
-    .disabled(!camera_on_at_open)
+    .aria_label(SHARE_STANDOUT_LABEL)
+    .toggled_when(move |cx| standout_on(toggled_app.read(cx)))
+    .inactive_when(move |cx| !camera_on(inactive_app.read(cx)))
     .keep_open(true)
     .on_click(move |_, _, cx| {
         app.update(cx, |state, cx| {
+            // The menu already ignores a click while the row is inactive;
+            // this keeps the camera rule even if that check is bypassed.
             if camera_on(state) {
                 state.set_call_share_standout(!state.call_share_standout, cx)
             }
@@ -592,9 +605,14 @@ fn standout_switch_item(app: &Entity<AppState>, camera_on_at_open: bool) -> Popu
     })
 }
 
+/// Whether the standout switch shows on: it needs the camera.
+fn standout_on(state: &AppState) -> bool {
+    state.call_share_standout && camera_on(state)
+}
+
 /// The switch rows at the top of the share menu. They toggle in place and
 /// keep the menu open; only picking what to share closes it.
-fn share_switch_items(app: &Entity<AppState>, camera_on: bool) -> [PopupMenuItem; 3] {
+fn share_switch_items(app: &Entity<AppState>) -> [PopupMenuItem; 3] {
     [
         switch_item(
             "call-share-sound",
@@ -610,31 +628,69 @@ fn share_switch_items(app: &Entity<AppState>, camera_on: bool) -> [PopupMenuItem
             |state| state.call_share_motion,
             |state, cx| state.set_call_share_motion(!state.call_share_motion, cx),
         ),
-        standout_switch_item(app, camera_on),
+        standout_switch_item(app),
     ]
 }
 
-fn music_mode_item(app: &Entity<AppState>, mic: MicSettings) -> PopupMenuItem {
-    let app = app.clone();
-    PopupMenuItem::element(move |_, _| {
-        h_flex()
-            .id("call-music-mode-row")
-            .w_full()
-            .gap(px(16.))
-            .items_center()
-            .justify_between()
-            .child(MUSIC_MODE_LABEL)
-            .child(Switch::new("call-music-mode").checked(mic.music_mode))
-    })
-    .on_click(move |_, _, cx| {
-        app.update(cx, |state, cx| {
+/// The Music mode row of the microphone menu. It toggles in place and
+/// keeps the menu open, like the share menu's switches.
+fn music_mode_item(app: &Entity<AppState>) -> PopupMenuItem {
+    switch_item(
+        "call-music-mode",
+        tr("calls.chrome.music_mode"),
+        app,
+        |state| state.call_mic.music_mode,
+        |state, cx| {
             let settings = MicSettings {
-                music_mode: !mic.music_mode,
+                music_mode: !state.call_mic.music_mode,
                 ..state.call_mic
             };
             state.set_call_mic(settings, cx)
-        })
-    })
+        },
+    )
+}
+
+/// Teams Settings > Devices: gain and noise suppression are separate switches. Teams lists
+/// noise suppression options under the switch; Rusty has only "Background noise only", so the
+/// switch alone stands for it.
+///
+/// Music mode turns both off. The menu is built once and Music mode toggles
+/// in place, so the rows read it live: while it is on, they show off, the
+/// menu dims them, and a click or Enter does nothing and leaves the menu
+/// open.
+fn mic_processing_items(app: &Entity<AppState>) -> [PopupMenuItem; 2] {
+    let gain_app = app.clone();
+    let noise_app = app.clone();
+    [
+        switch_item(
+            "call-auto-gain",
+            tr("settings.devices.auto_gain"),
+            app,
+            |state| state.call_mic.auto_gain && !state.call_mic.music_mode,
+            |state, cx| {
+                let settings = MicSettings {
+                    auto_gain: !state.call_mic.auto_gain,
+                    ..state.call_mic
+                };
+                state.set_call_mic(settings, cx)
+            },
+        )
+        .inactive_when(move |cx| gain_app.read(cx).call_mic.music_mode),
+        switch_item(
+            "call-noise-suppression",
+            tr("settings.devices.noise_suppression"),
+            app,
+            |state| state.call_mic.noise_suppression && !state.call_mic.music_mode,
+            |state, cx| {
+                let settings = MicSettings {
+                    noise_suppression: !state.call_mic.noise_suppression,
+                    ..state.call_mic
+                };
+                state.set_call_mic(settings, cx)
+            },
+        )
+        .inactive_when(move |cx| noise_app.read(cx).call_mic.music_mode),
+    ]
 }
 
 fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
@@ -642,7 +698,7 @@ fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
         div()
             .id("call-push-to-talk")
             .absolute()
-            .top(px(HEADER_HEIGHT + PUSH_TO_TALK_TOP))
+            .top(px(PUSH_TO_TALK_TOP))
             .left_0()
             .right_0()
             .flex()
@@ -664,7 +720,7 @@ fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
 
 fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> PopupMenu {
     let mut popup = popup.min_w(px(SHARE_MENU_WIDTH));
-    for item in share_switch_items(app, model.camera_on) {
+    for item in share_switch_items(app) {
         popup = popup.item(item);
     }
     popup = popup
@@ -1075,7 +1131,7 @@ fn devices_menu(
     popup: PopupMenu,
     app: &Entity<AppState>,
     model: &CallModel,
-    mic: MicSettings,
+    meter: Entity<MicLevelMeter>,
 ) -> PopupMenu {
     if model.audio_off {
         return popup.item(PopupMenuItem::new(AUDIO_OFF_HINT).disabled(true));
@@ -1105,29 +1161,14 @@ fn devices_menu(
         for item in inputs {
             popup = popup.item(item);
         }
+        popup = popup.item(mic_level_item(meter));
+    }
+    popup = popup.separator();
+    for item in mic_processing_items(app) {
+        popup = popup.item(item);
     }
     popup = popup
-        .separator()
-        .item(PopupMenuItem::label(NOISE_SUPPRESSION_LABEL));
-    for level in NoiseSuppression::ALL {
-        let level_app = app.clone();
-        popup = popup.item(
-            PopupMenuItem::new(level.label())
-                .checked(level == mic.noise_suppression)
-                .disabled(mic.music_mode)
-                .on_click(move |_, _, cx| {
-                    level_app.update(cx, |state, cx| {
-                        let settings = MicSettings {
-                            noise_suppression: level,
-                            ..state.call_mic
-                        };
-                        state.set_call_mic(settings, cx)
-                    })
-                }),
-        );
-    }
-    popup = popup
-        .item(music_mode_item(app, mic))
+        .item(music_mode_item(app))
         .separator()
         .item(PopupMenuItem::label("Speaker"));
     for item in outputs {
@@ -1136,17 +1177,16 @@ fn devices_menu(
     popup
 }
 
-fn mic_menu_button(
-    app: &Entity<AppState>,
-    model: &CallModel,
-    mic: MicSettings,
-) -> impl IntoElement {
+fn mic_menu_button(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
     let app = app.clone();
     let model = model.clone();
-    split_chevron("call-mic-menu", "call-mic-menu-face")
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            devices_menu(popup, &app, &model, mic)
-        })
+    split_chevron("call-mic-menu", "call-mic-menu-face").dropdown_menu_with_anchor(
+        Anchor::TopRight,
+        move |popup, _, cx| {
+            let meter = cx.new(|cx| MicLevelMeter::new(app.clone(), cx));
+            devices_menu(popup, &app, &model, meter)
+        },
+    )
 }
 
 pub(super) fn person_tile(
@@ -1314,7 +1354,41 @@ fn own_tile_body(
     .into_any_element()
 }
 
-fn folded_controls(state: &AppState, call: &ActiveCall, fullscreen: bool) -> FoldedControls {
+/// Room kept for "Return to main meeting" in a breakout room, from the
+/// length of its label in the current language.
+pub(crate) fn return_main_reserve() -> f32 {
+    tr("calls.chrome.return_main").chars().count() as f32 * RETURN_MAIN_CHAR_WIDTH
+        + RETURN_MAIN_PADDING
+}
+
+fn has_return_main(model: &CallModel) -> bool {
+    model
+        .breakout
+        .as_ref()
+        .is_some_and(|room| room.main.is_some())
+}
+
+/// The width the fold has to keep free beyond the fixed controls so that
+/// "Return to main meeting" fits beside Leave. The controls sit in the
+/// middle of the toolbar, so the side with Leave and the return button is
+/// as wide as the side with the title: both get that room. The title side
+/// is already part of [`TITLE_RESERVE`] and Leave of the fixed controls.
+fn return_main_room(leave_menu: bool) -> f32 {
+    let side = leave_width(leave_menu) + GROUP_GAP + return_main_reserve();
+    let padding = HEADER_START_PADDING + HEADER_END_PADDING + 2. * HEADER_GAP;
+    (2. * side + padding - TITLE_RESERVE - leave_width(leave_menu)).max(0.)
+}
+
+/// Which controls move into "...": decided from the width of the toolbar,
+/// which spans the whole call whatever the side panels take. In a breakout
+/// room too narrow for "Return to main meeting" even with everything
+/// folded, the return button moves into "..." as well.
+fn folded_controls(
+    state: &AppState,
+    call: &ActiveCall,
+    fullscreen: bool,
+    toolbar_width: f32,
+) -> FoldedControls {
     let model = &call.model;
     let has_more = model.kind != CallKind::Test;
     if !has_more {
@@ -1330,14 +1404,27 @@ fn folded_controls(state: &AppState, call: &ActiveCall, fullscreen: bool) -> Fol
     if call.chat_thread().is_some() {
         present.push(Foldable::Chat);
     }
+    let leave_menu = has_leave_menu(model);
     let fixed = fixed_controls_width(
         model.can_use_camera(),
         has_more,
-        has_leave_menu(model),
+        leave_menu,
         shows_pop_out(call),
     );
+    let return_room = if has_return_main(model) {
+        return_main_room(leave_menu)
+    } else {
+        0.
+    };
+    let return_folded =
+        has_return_main(model) && toolbar_width - TITLE_RESERVE - fixed - return_room < 0.;
+    let kept = if return_folded { 0. } else { return_room };
+    let mut items = in_more_menu(folded_for_width(toolbar_width, fixed + kept, &present));
+    if return_folded {
+        items.push(Foldable::ReturnMain);
+    }
     FoldedControls {
-        items: in_more_menu(folded_for_width(measured_stage(call).0, fixed, &present)),
+        items,
         fullscreen,
         people_open: call.people_open,
         chat_open: call.chat_open,
@@ -1350,24 +1437,26 @@ pub fn render_call_view(
     state: &AppState,
     chat: Option<AnyElement>,
     fullscreen: bool,
-    island_width: f32,
+    call_width: f32,
 ) -> Option<AnyElement> {
     let call = state.call.as_ref()?;
     let model = &call.model;
     let now = Instant::now();
     let (status, status_color) = status_line(model, now);
+    let folded = folded_controls(state, call, fullscreen, call_width);
     let header = h_flex()
         .w_full()
         .h(px(HEADER_HEIGHT))
         .flex_none()
-        .pl(px(20.))
+        .pl(px(HEADER_START_PADDING))
         .pr(px(HEADER_END_PADDING))
-        .gap(px(12.))
+        .gap(px(HEADER_GAP))
         .items_center();
     let title_group = h_flex()
         .flex_1()
         .flex_basis(px(0.))
         .min_w_0()
+        .overflow_hidden()
         .gap(px(12.))
         .items_center()
         .child(icon(IconName::Phone, 18., theme::accent_text()))
@@ -1397,14 +1486,17 @@ pub fn render_call_view(
         .justify_end()
         .gap(px(GROUP_GAP))
         .items_center()
-        .children(return_button(app, model))
+        .children(
+            (!folded.folds(Foldable::ReturnMain))
+                .then(|| return_button(app, model))
+                .flatten(),
+        )
         .child(leave_group(app, model));
 
     let hold = hold_panel(app, model);
     let share_stage = share_stage_element(app, state, call);
     let region = stage_region(app, state, call, now, hold, share_stage);
 
-    let folded = folded_controls(state, call, fullscreen);
     let panels_and_reactions = h_flex()
         .gap(px(TOOL_GAP))
         .items_center()
@@ -1436,7 +1528,7 @@ pub fn render_call_view(
                 .debug_selector(|| "shell/islands/main/call-header/controls/mic".into())
                 .items_center()
                 .child(toolbar_mic(app, model))
-                .child(mic_menu_button(app, model, state.call_mic)),
+                .child(mic_menu_button(app, model)),
         )
         .child(
             h_flex()
@@ -1457,46 +1549,51 @@ pub fn render_call_view(
         .child(stage_and_more);
     let header = header.child(title_group).child(controls).child(end_group);
 
-    let top = v_flex()
+    // In a window the banners belong to the stage: they sit at its top,
+    // below the toolbar and beside the side panels. In full screen they
+    // show and hide with the toolbar, and hovering either keeps both.
+    let banners = v_flex()
+        .debug_selector(|| "shell/islands/main/call-banners".into())
         .w_full()
         .flex_none()
-        .child(header)
         .children(lobby_banner(app, model, call.lobby_list_open))
         .children(lock_banner(app, model))
         .children(health_banner(app, model))
         .children(sharing_banner(app, model, state.call_share_sound))
         .children(consult_banner(app, state));
+    let (stage_banners, chrome_banners) = if fullscreen {
+        (None, Some(banners))
+    } else {
+        (Some(banners), None)
+    };
 
-    let chrome_visible = call
-        .fullscreen
-        .is_none_or(|fullscreen| fullscreen.chrome_visible(now));
+    // The toolbar is an island of its own across the whole call, as in
+    // Teams: the side panels never take width from it.
+    let toolbar = header
+        .debug_selector(|| "shell/islands/main/call-header".into())
+        .bg(theme::surface())
+        .when(!fullscreen, |toolbar| toolbar.rounded(px(10.)));
+    // In full screen, moving over the stage brings the hidden toolbar back,
+    // as before the toolbar moved above the side panels.
     let move_app = app.clone();
-    let base = v_flex()
+    let stage_column = v_flex()
         .relative()
         .flex_1()
         .min_w_0()
         .h_full()
         .overflow_hidden()
-        .bg(theme::surface());
-    let column = if fullscreen {
-        base.on_mouse_move(move |_, _, cx| {
-            move_app.update(cx, |state, cx| state.touch_call_chrome(cx))
+        .bg(theme::surface())
+        .when(!fullscreen, |column| column.rounded(px(10.)))
+        .when(fullscreen, |column| {
+            column.on_mouse_move(move |_, _, cx| {
+                move_app.update(cx, |state, cx| state.touch_call_chrome(cx))
+            })
         })
-        .when(chrome_visible, |column| {
-            column.child(fullscreen_chrome("call-chrome-top", app, top))
-        })
+        .children(stage_banners)
         .child(region)
-    } else {
-        base.rounded(px(10.))
-            .child(top.debug_selector(|| "shell/islands/main/call-header".into()))
-            .child(region)
-    }
-    .children(captions_overlay(model, now))
-    .children(captions_hint_chip(model))
-    .children(push_to_talk_chip(call))
-    .children(state.transfer_picker.clone())
-    .children(options_dialog(app, call))
-    .children(consent_overlay(app, model));
+        .children(captions_overlay(model, now))
+        .children(captions_hint_chip(model))
+        .children(push_to_talk_chip(call));
     let panels: Vec<AnyElement> = chat
         .map(|chat| chat_panel(app, chat))
         .into_iter()
@@ -1508,38 +1605,157 @@ pub fn render_call_view(
         )
         .chain(people_panel(app, state, call))
         .collect();
-    Some(
-        h_flex()
-            .relative()
-            .when(!fullscreen, |row| {
-                row.debug_selector(|| "shell/islands/main".into())
-            })
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .gap(px(ISLAND_GAP))
-            .child(column)
-            .children(side_panels(panels, island_width))
-            .into_any_element(),
-    )
+    // The row below the toolbar is as wide as the call.
+    let row_width = call_width;
+    let count = panels.len();
+    let panel_width = side_panel_width(
+        state.call_view.side_panel_width as f32,
+        row_width,
+        count,
+        ISLAND_GAP,
+    );
+    let inline = side_panels_inline(row_width, count, ISLAND_GAP);
+    let handle = (inline && side_panel_resizable(row_width, count, ISLAND_GAP))
+        .then(|| side_panel_handle(count, panel_width));
+    let drag_app = app.clone();
+    let up_app = app.clone();
+    let up_out_app = app.clone();
+    // In full screen the toolbar hides when idle. The side panels sit
+    // below it, so hiding it would move their messages and composer:
+    // with a panel open it stays.
+    let chrome_visible = !panels.is_empty()
+        || call
+            .fullscreen
+            .is_none_or(|fullscreen| fullscreen.chrome_visible(now));
+    let row = h_flex()
+        .id("call-stage-row")
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .gap(px(ISLAND_GAP))
+        .child(stage_column)
+        .children(side_panels(panels, panel_width, inline, row_width))
+        .children(handle)
+        .on_drag_move(move |event: &DragMoveEvent<SidePanelResize>, _, cx| {
+            let count = event.drag(cx).panels;
+            let row = event.bounds;
+            let width = side_panel_width(
+                dragged_side_panel_width(
+                    f32::from(row.right()),
+                    f32::from(event.event.position.x),
+                    count,
+                    ISLAND_GAP,
+                ),
+                f32::from(row.size.width),
+                count,
+                ISLAND_GAP,
+            );
+            drag_app.update(cx, |state, cx| state.set_call_side_panel_width(width, cx));
+        })
+        // The drag ends wherever the button comes up: over the row, its
+        // padding or the title bar. Both listeners run in the capture
+        // phase, before any child can stop the event.
+        .capture_any_mouse_up(move |event, _, cx| {
+            if event.button == MouseButton::Left {
+                up_app.update(cx, |state, _| state.save_call_side_panel_width());
+            }
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+            up_out_app.update(cx, |state, _| state.save_call_side_panel_width());
+        });
+    let call_view = v_flex()
+        .relative()
+        .when(!fullscreen, |call_view| {
+            call_view.debug_selector(|| "shell/islands/main".into())
+        })
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .when(!fullscreen, |call_view| call_view.gap(px(ISLAND_GAP)))
+        .map(|call_view| {
+            if !fullscreen {
+                call_view.child(toolbar)
+            } else if chrome_visible {
+                let chrome = v_flex().w_full().child(toolbar).children(chrome_banners);
+                call_view.child(fullscreen_chrome("call-chrome-top", app, chrome))
+            } else {
+                call_view
+            }
+        })
+        .child(row)
+        // Dialogs cover the whole call, the toolbar included.
+        .children(state.transfer_picker.clone())
+        .children(options_dialog(app, call))
+        .children(consent_overlay(app, model));
+    Some(call_view.into_any_element())
 }
 
-fn side_panels(panels: Vec<AnyElement>, island_width: f32) -> Vec<AnyElement> {
-    if panels.is_empty() {
+/// What the side panel edge handle drags: how many panels share the width.
+struct SidePanelResize {
+    panels: usize,
+}
+
+/// The handle in the gap left of the leftmost side panel. Dragging it
+/// changes the width all open side panels share.
+fn side_panel_handle(count: usize, panel_width: f32) -> AnyElement {
+    let right = panel_width * count as f32 + ISLAND_GAP * (count as f32 - 1.);
+    div()
+        .id("call-side-panel-handle")
+        .debug_selector(|| SIDE_PANEL_HANDLE_TAG.into())
+        .group("call-side-panel-handle")
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(px(right))
+        .w(px(ISLAND_GAP))
+        .flex()
+        .justify_center()
+        .cursor(CursorStyle::ResizeLeftRight)
+        .child(
+            div()
+                .w(px(2.))
+                .h_full()
+                .rounded_full()
+                .group_hover("call-side-panel-handle", |line| line.bg(theme::accent())),
+        )
+        .on_drag(SidePanelResize { panels: count }, |_, _, _, cx| {
+            cx.new(|_| EmptyView)
+        })
+        .into_any_element()
+}
+
+fn side_panels(
+    panels: Vec<AnyElement>,
+    panel_width: f32,
+    inline: bool,
+    row_width: f32,
+) -> Vec<AnyElement> {
+    let panels: Vec<AnyElement> = panels
+        .into_iter()
+        .map(|panel| {
+            div()
+                .w(px(panel_width))
+                .h_full()
+                .flex_shrink(1.)
+                .min_w_0()
+                .child(panel)
+                .into_any_element()
+        })
+        .collect();
+    if panels.is_empty() || inline {
         return panels;
     }
-    let panels_width = (CHAT_PANEL_WIDTH + ISLAND_GAP) * panels.len() as f32;
-    if island_width - panels_width >= OVERLAY_BELOW {
-        return panels;
-    }
+    let count = panels.len() as f32;
+    let panels_width = panel_width * count + ISLAND_GAP * (count - 1.);
     vec![
         h_flex()
             .absolute()
-            .top(px(HEADER_HEIGHT))
+            .top_0()
             .right_0()
             .bottom_0()
             .gap(px(ISLAND_GAP))
-            .w(px(panels_width.min(island_width)))
+            .w(px(panels_width.min(row_width)))
             .children(panels)
             .into_any_element(),
     ]
@@ -1579,8 +1795,7 @@ pub fn side_panel(
 ) -> Stateful<Div> {
     v_flex()
         .id(panel_id)
-        .w(px(CHAT_PANEL_WIDTH))
-        .h_full()
+        .size_full()
         .flex_shrink(1.)
         .min_w_0()
         .rounded(px(10.))
@@ -1627,7 +1842,9 @@ mod tests {
     use gpui_kit::{AppContext as _, TestAppContext};
     use store::Store;
 
-    use super::{TileSize, name_plate_metrics, share_switch_items};
+    use super::{
+        TileSize, mic_processing_items, music_mode_item, name_plate_metrics, share_switch_items,
+    };
     use crate::app_state::{AppState, Mode};
 
     /// The share menu's switches toggle in place: the menu stays open so the
@@ -1636,9 +1853,53 @@ mod tests {
     fn share_switches_keep_the_menu_open(cx: &mut TestAppContext) {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
-        for camera_on in [true, false] {
-            let items = cx.update(|_| share_switch_items(&app, camera_on));
-            assert!(items.iter().all(PopupMenuItem::keeps_open));
+        let items = cx.update(|_| share_switch_items(&app));
+        assert!(items.iter().all(PopupMenuItem::keeps_open));
+    }
+
+    /// Without a camera, the standout row is inactive; the other share
+    /// switches never are.
+    #[gpui_kit::test]
+    fn share_standout_is_inactive_without_a_camera(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let [sound, motion, standout] = cx.update(|_| share_switch_items(&app));
+        assert!(!cx.update(|cx| sound.is_inactive(cx)));
+        assert!(!cx.update(|cx| motion.is_inactive(cx)));
+        assert!(cx.update(|cx| standout.is_inactive(cx)));
+    }
+
+    /// Music mode in the microphone menu toggles in place like the share
+    /// menu's switches.
+    #[gpui_kit::test]
+    fn music_mode_switch_keeps_the_menu_open(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let item = cx.update(|_| music_mode_item(&app));
+        assert!(item.keeps_open());
+    }
+
+    /// The gain and noise suppression switches toggle in place and are
+    /// inactive exactly while Music mode is on, read live from the state.
+    #[gpui_kit::test]
+    fn mic_processing_switches_are_inactive_while_music_mode_is_on(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let items = cx.update(|_| mic_processing_items(&app));
+        assert!(items.iter().all(PopupMenuItem::keeps_open));
+        for music_mode in [true, false] {
+            cx.update(|cx| {
+                app.update(cx, |state, cx| {
+                    let settings = calling::MicSettings {
+                        music_mode,
+                        ..state.call_mic
+                    };
+                    state.set_call_mic(settings, cx)
+                })
+            });
+            for item in &items {
+                assert_eq!(cx.update(|cx| item.is_inactive(cx)), music_mode);
+            }
         }
     }
 

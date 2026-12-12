@@ -174,7 +174,7 @@ impl Composer {
         )
     }
     pub(super) fn render_edit_strip(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let edit = self.editing.as_ref()?;
+        let edit = self.editing.as_ref().filter(|_| !self.post_layout())?;
         Some(
             h_flex()
                 .w_full()
@@ -528,38 +528,38 @@ impl Render for Composer {
             .pb(px(bottom))
             .key_context(COMPOSER_KEY_CONTEXT)
             .on_action(cx.listener(|this, _: &ToggleBold, window, cx| {
-                if this.link_editor.is_none() && !this.cell_has_focus(window, cx) {
-                    this.toggle_mark(MarkKind::Bold, cx);
+                if this.link_editor.is_none() {
+                    this.toggle_mark(MarkKind::Bold, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleItalic, window, cx| {
-                if this.link_editor.is_none() && !this.cell_has_focus(window, cx) {
-                    this.toggle_mark(MarkKind::Italic, cx);
+                if this.link_editor.is_none() {
+                    this.toggle_mark(MarkKind::Italic, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleUnderline, window, cx| {
-                if this.link_editor.is_none() && !this.cell_has_focus(window, cx) {
-                    this.toggle_mark(MarkKind::Underline, cx);
+                if this.link_editor.is_none() {
+                    this.toggle_mark(MarkKind::Underline, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleStrike, window, cx| {
-                if this.link_editor.is_none() && !this.cell_has_focus(window, cx) {
-                    this.toggle_mark(MarkKind::Strike, cx);
+                if this.link_editor.is_none() {
+                    this.toggle_mark(MarkKind::Strike, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleSuperscript, window, cx| {
-                if this.link_editor.is_none() && !this.cell_has_focus(window, cx) {
-                    this.toggle_mark(MarkKind::Superscript, cx);
+                if this.link_editor.is_none() {
+                    this.toggle_mark(MarkKind::Superscript, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleSubscript, window, cx| {
-                if this.link_editor.is_none() && !this.cell_has_focus(window, cx) {
-                    this.toggle_mark(MarkKind::Subscript, cx);
+                if this.link_editor.is_none() {
+                    this.toggle_mark(MarkKind::Subscript, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleCode, window, cx| {
-                if this.link_editor.is_none() && !this.cell_has_focus(window, cx) {
-                    this.toggle_mark(MarkKind::Code, cx);
+                if this.link_editor.is_none() {
+                    this.toggle_mark(MarkKind::Code, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &EditLink, window, cx| {

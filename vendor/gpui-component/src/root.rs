@@ -32,6 +32,10 @@ pub(crate) struct WindowState {
     touch_selection_overlay: Entity<WindowTouchSelectionOverlay>,
     sheet_size: Option<DefiniteLength>,
     pending_focus_restore: Option<WeakFocusHandle>,
+    /// Redraws the title bar when the desktop moves its window buttons.
+    _button_layout: gpui::Subscription,
+    /// A content-sized window already grew by its client-side frame.
+    grown_for_frame: std::cell::Cell<bool>,
 }
 
 #[derive(Clone)]
@@ -82,6 +86,8 @@ impl WindowState {
             touch_selection_overlay: cx.new(|cx| WindowTouchSelectionOverlay::new(window, cx)),
             sheet_size: None,
             pending_focus_restore: None,
+            _button_layout: window.observe_button_layout_changed(|window, _| window.refresh()),
+            grown_for_frame: std::cell::Cell::new(false),
         }
     }
 
@@ -438,24 +444,52 @@ impl gpui_base::RootPlugin for WindowState {
         TextSelection::activate_scope(self.active_text_selection_scope(), window, cx);
     }
 
-    fn style(&self, surface: &mut gpui::Stateful<gpui::Div>, _window: &mut Window, cx: &mut App) {
+    fn style(&self, surface: &mut gpui::Stateful<gpui::Div>, window: &mut Window, cx: &mut App) {
         use gpui::Refineable as _;
+        let radii = crate::window_border::window_corner_radii(window, cx);
         surface.style().refine(
             &gpui::StyleRefinement::default()
                 .font_family(cx.theme().font_family.clone())
                 .bg(cx.theme().tokens.background)
-                .text_color(cx.theme().foreground),
+                .text_color(cx.theme().foreground)
+                .rounded_tl(radii.top_left)
+                .rounded_tr(radii.top_right)
+                .rounded_bl(radii.bottom_left)
+                .rounded_br(radii.bottom_right),
         );
     }
 
     fn decorate(
         &self,
         surface: gpui::AnyElement,
-        _root: &gpui_base::Root,
-        _window: &mut Window,
+        root: &gpui_base::Root,
+        window: &mut Window,
         _cx: &mut App,
     ) -> impl IntoElement {
-        window_border().child(surface)
+        // A window opened at its content's size grows by the client-side frame once, so the
+        // frame and its shadow sit around the content instead of cutting into it.
+        if root.is_content_sized()
+            && matches!(
+                window.window_decorations(),
+                gpui::Decorations::Client { .. }
+            )
+            && !self.grown_for_frame.replace(true)
+        {
+            // After the first frame is shown: growing before it lets the compositor clip the new
+            // window geometry to the first, smaller buffer and configure the window to that.
+            window.on_next_frame(move |window, _| {
+                window.on_next_frame(move |window, _| {
+                    // Shadow and border, as the frame draws them now.
+                    let insets = crate::window_border::window_content_insets(window);
+                    let current = window.window_bounds().get_bounds().size;
+                    window.resize(gpui::size(
+                        current.width + insets.left + insets.right,
+                        current.height + insets.top + insets.bottom,
+                    ));
+                });
+            });
+        }
+        window_border().child(surface).into_any_element()
     }
 }
 

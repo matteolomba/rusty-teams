@@ -23,6 +23,7 @@ use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::widgets::{icon, symbol};
+use crate::window_corners::WindowCorners as _;
 
 const CARD_WIDTH: f32 = 520.;
 const CARD_RADIUS: f32 = 10.;
@@ -37,7 +38,6 @@ const FIELD_MIN_ROWS: usize = 3;
 const FIELD_MAX_ROWS: usize = 6;
 const PROMPT_SIZE: f32 = 12.;
 const DISABLED_OPACITY: f32 = 0.5;
-const DEFAULT_PLACEHOLDER: &str = "ui.settings.agents.prompt_placeholder";
 
 pub enum StartDialogEvent {
     Close,
@@ -84,7 +84,7 @@ impl StartDialog {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(FIELD_MIN_ROWS, FIELD_MAX_ROWS)
-                .placeholder(tr(DEFAULT_PLACEHOLDER))
+                .placeholder(tr("agents.start.extra_placeholder"))
         });
         input.update(cx, |input, cx| input.focus(window, cx));
         cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
@@ -185,7 +185,7 @@ impl StartDialog {
         let placeholder = if session.is_some() {
             tr("agents.start.message_placeholder")
         } else {
-            tr(DEFAULT_PLACEHOLDER)
+            tr("agents.start.extra_placeholder")
         };
         self.input.update(cx, |input, cx| {
             input.set_placeholder(placeholder, window, cx)
@@ -230,9 +230,7 @@ impl StartDialog {
                         (None, None) => None,
                     };
                     if chosen.is_some() && wanted.is_some() && chosen != wanted {
-                        cx.update(|cx| {
-                            raise_notice(tr("ui.settings.agents.wsl_distro_mismatch"), cx)
-                        });
+                        cx.update(|cx| raise_notice(tr("agents.start.other_distro"), cx));
                         return;
                     }
                     agents::linux_path(&text)
@@ -428,7 +426,7 @@ impl StartDialog {
             MenuPart::Header(tr("agents.start.recent")),
             row(
                 &self.default_working_dir,
-                Some(&tr("ui.settings.agents.action_default_dir")),
+                Some(&tr("agents.start.action_default")),
             ),
         ];
         parts.extend(
@@ -473,11 +471,10 @@ impl StartDialog {
             )
         });
         let working_dir_control = match &self.selected_session {
-            Some(session) => locked_select(
-                session.working_dir.clone(),
-                tr("ui.settings.agents.from_session"),
-            )
-            .into_any_element(),
+            Some(session) => {
+                locked_select(session.working_dir.clone(), tr("agents.start.from_session"))
+                    .into_any_element()
+            }
             None => select(
                 "agent-dialog-working-dir",
                 self.working_dir.clone(),
@@ -653,6 +650,7 @@ impl Render for StartDialog {
             .child(
                 div()
                     .id("agent-dialog-backdrop")
+                    .window_corners(window, cx)
                     .absolute()
                     .top_0()
                     .left_0()

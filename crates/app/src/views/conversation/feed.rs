@@ -21,7 +21,6 @@ use crate::views::post_card::{PostAction, post_in_channel_card};
 use app_base::ui_locale::tr_with;
 
 const FEED_CARD_TOP: f32 = 12.;
-const REPLY_PLACEHOLDER: &str = "ui.chat.feed.reply_placeholder";
 
 pub(super) struct FeedStash {
     pub(super) scroller: Entity<MessageScrollerState>,
@@ -188,7 +187,7 @@ impl ConversationView {
         };
         composer.update(cx, |composer, cx| {
             composer.set_conversation(&conversation_id, window, cx);
-            composer.set_placeholder(&tr(REPLY_PLACEHOLDER), window, cx);
+            composer.set_placeholder(&tr("composer.reply_in_thread"), window, cx);
             composer.set_text("", window, cx);
             composer.set_reply(None, cx);
         });
@@ -334,7 +333,8 @@ impl ConversationView {
                     .into_any_element(),
             );
         }
-        let editing = self.composer.read(cx).is_editing();
+        let composer = self.composer.read(cx);
+        let editing = composer.is_editing() && !composer.is_editing_post();
         let cancel = editing.then(|| {
             h_flex()
                 .w_full()

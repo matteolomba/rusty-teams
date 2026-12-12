@@ -61,9 +61,16 @@ pub fn return_button(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEle
     model.breakout.as_ref().filter(|room| room.main.is_some())?;
     let app = app.clone();
     Some(
-        Button::new("call-return-main")
-            .label(tr("calls.chrome.return_main"))
-            .on_click(move |_, _, cx| app.update(cx, |state, cx| state.return_to_main_meeting(cx)))
+        div()
+            .flex_none()
+            .debug_selector(|| "shell/islands/main/call-header/return-main".into())
+            .child(
+                Button::new("call-return-main")
+                    .label(tr("calls.chrome.return_main"))
+                    .on_click(move |_, _, cx| {
+                        app.update(cx, |state, cx| state.return_to_main_meeting(cx))
+                    }),
+            )
             .into_any_element(),
     )
 }
@@ -178,7 +185,7 @@ pub fn consult_banner(app: &Entity<AppState>, state: &AppState) -> Option<AnyEle
         .map_or_else(|| tr("ui.calls.someone"), str::to_owned);
     let (transfer_app, resume_app) = (app.clone(), app.clone());
     let transfer = pill("call-consult-transfer", tr("calls.chrome.transfer"), true)
-        .debug_selector(|| "shell/islands/main/call-header/call-consult/transfer".into());
+        .debug_selector(|| "shell/islands/main/call-banners/call-consult/transfer".into());
     let transfer = if ready {
         transfer.on_click(move |_, _, cx| {
             transfer_app.update(cx, |state, cx| state.transfer_consulted(cx))
@@ -195,12 +202,12 @@ pub fn consult_banner(app: &Entity<AppState>, state: &AppState) -> Option<AnyEle
             false,
         )
     }
-    .debug_selector(|| "shell/islands/main/call-header/call-consult/resume".into())
+    .debug_selector(|| "shell/islands/main/call-banners/call-consult/resume".into())
     .on_click(move |_, _, cx| resume_app.update(cx, |state, cx| state.resume_held_call(cx)));
     Some(
         h_flex()
             .id("call-consult-banner")
-            .debug_selector(|| "shell/islands/main/call-header/call-consult".into())
+            .debug_selector(|| "shell/islands/main/call-banners/call-consult".into())
             .w_full()
             .h(px(BANNER_HEIGHT))
             .flex_none()
@@ -345,6 +352,25 @@ pub struct CameraMenu {
 }
 
 impl CameraMenu {
+    /// The chosen background's name, in the words the menu uses.
+    pub fn label(&self) -> String {
+        match &self.pick {
+            BackgroundPick::None => tr("calls.chrome.background_none"),
+            BackgroundPick::Blur => tr("calls.chrome.background_blur"),
+            BackgroundPick::Default(id) => self
+                .images
+                .iter()
+                .find(|(known, _, _)| known == id)
+                .map_or_else(
+                    || tr("calls.chrome.background"),
+                    |(_, name, _)| name.clone(),
+                ),
+            BackgroundPick::Custom(path) => path
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+        }
+    }
+
     pub fn of(state: &AppState) -> Self {
         let library = &state.call_backgrounds;
         CameraMenu {
@@ -360,7 +386,13 @@ impl CameraMenu {
                     )
                 })
                 .collect(),
-            customs: library.customs.clone(),
+            // A picture deleted since it was added would be an empty tile.
+            customs: library
+                .customs
+                .iter()
+                .filter(|path| path.exists())
+                .cloned()
+                .collect(),
             quality: state.call_video_quality,
         }
     }

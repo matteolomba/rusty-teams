@@ -23,6 +23,7 @@ const OVERFLOW_WIDTH: f32 = 44.;
 const EXTERNAL_ARROW: &str = "\u{2197}";
 const TITLE_CHAR_WIDTH: f32 = 8.;
 pub const HEADER_TITLE_MAX_WIDTH: f32 = 240.;
+
 pub const CHAT_SHARED_TAB_TAG: &str = "shell/islands/main/chat-shared-tab";
 
 pub fn posts_label() -> String {
@@ -86,7 +87,9 @@ pub fn header_title_width(title: &str) -> f32 {
 }
 
 pub fn visible_tab_count(tabs: &[ChannelTabRecord], available_width: f32) -> usize {
-    let fixed = label_width(&posts_label(), false) + TAB_GAP + label_width(&shared_label(), false);
+    let fixed = label_width(&tr("conversation.tab.posts"), false)
+        + TAB_GAP
+        + label_width(&tr("conversation.tab.shared"), false);
     let widths: Vec<f32> = tabs
         .iter()
         .map(|tab| TAB_GAP + label_width(&tab.name, true))
@@ -185,7 +188,7 @@ pub fn render_tab_bar(
     let select = actions.select.clone();
     let posts = tab_label(
         "channel-tab-posts".into(),
-        &posts_label(),
+        &tr("conversation.tab.posts"),
         pane == ChannelPane::Posts,
         false,
         {
@@ -195,7 +198,7 @@ pub fn render_tab_bar(
     );
     let shared = tab_label(
         "channel-tab-shared".into(),
-        &shared_label(),
+        &tr("conversation.tab.shared"),
         pane == ChannelPane::Shared,
         false,
         move |_, cx| select(ChannelPane::Shared, cx),
@@ -230,7 +233,7 @@ pub fn render_tab_bar(
 pub fn render_chat_bar(pane: ChannelPane, with_recap: bool, select: SelectPane) -> AnyElement {
     let chat = tab_label(
         "chat-tab-chat".into(),
-        &chat_label(),
+        &tr("conversation.tab.chat"),
         pane == ChannelPane::Posts,
         false,
         {
@@ -240,7 +243,7 @@ pub fn render_chat_bar(pane: ChannelPane, with_recap: bool, select: SelectPane) 
     );
     let shared = tab_label(
         "chat-tab-shared".into(),
-        &shared_label(),
+        &tr("conversation.tab.shared"),
         pane == ChannelPane::Shared,
         false,
         {
@@ -252,7 +255,7 @@ pub fn render_chat_bar(pane: ChannelPane, with_recap: bool, select: SelectPane) 
     let recap = with_recap.then(|| {
         tab_label(
             "chat-tab-recap".into(),
-            &recap_label(),
+            &tr("conversation.tab.recap"),
             pane == ChannelPane::Recap,
             false,
             move |_, cx| select(ChannelPane::Recap, cx),

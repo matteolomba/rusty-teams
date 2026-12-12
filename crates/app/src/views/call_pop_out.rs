@@ -7,6 +7,7 @@ use crate::app_state::AppState;
 use crate::call::ZoomStep;
 use crate::i18n::tr;
 use crate::theme;
+use crate::window_corners::WindowCorners as _;
 
 pub fn pop_out_title() -> String {
     tr("ui.calls.share.pop_out_title")
@@ -106,9 +107,15 @@ impl Render for SharePopOutView {
             .track_focus(&self.focus)
             .size_full()
             .bg(theme::background())
+            .window_corners(window, cx)
             .on_action(zoom_listener::<ZoomShareIn>(&self.app, ZoomStep::In))
             .on_action(zoom_listener::<ZoomShareOut>(&self.app, ZoomStep::Out))
             .on_action(zoom_listener::<ZoomShareReset>(&self.app, ZoomStep::Reset))
-            .children(render_stage(&self.app, state, StageMode::PopOut))
+            .children(render_stage(
+                &self.app,
+                state,
+                StageMode::PopOut,
+                gpui_kit::component::window_corner_radii(window, cx),
+            ))
     }
 }

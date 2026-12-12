@@ -12,6 +12,14 @@ pub enum FontSize {
     Pixels(u16),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Span {
     Text(String),
@@ -52,7 +60,9 @@ pub enum Span {
         items: Vec<Vec<Span>>,
     },
     Table {
-        header: bool,
+        header_rows: usize,
+        /// Per column, read from the first row; empty when every column is left-aligned.
+        aligns: Vec<Align>,
         rows: Vec<Vec<Vec<Span>>>,
     },
     Image {
@@ -73,8 +83,24 @@ pub enum Span {
     },
 }
 
-const BLOCK_ELEMENTS: [&str; 12] = [
-    "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "ul", "ol", "hr",
+const BLOCK_ELEMENTS: [&str; 17] = [
+    "p",
+    "div",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "tr",
+    "ul",
+    "ol",
+    "hr",
+    "blockquote",
+    "pre",
+    "codeblock",
+    "table",
+    "figure",
 ];
 const SKIPPED_ELEMENTS: [&str; 4] = ["script", "style", "attachment", "head"];
 const LANGUAGE_PREFIX: &str = "language-";
@@ -88,24 +114,143 @@ const INDENTED_ELEMENTS: [&str; 8] = ["p", "div", "h1", "h2", "h3", "h4", "h5", 
 const INDENT_STEP_PIXELS: f32 = 40.;
 const MAX_INDENT_LEVEL: u8 = 8;
 use crate::code_languages::PLAIN_LANGUAGE;
-/// Server HTML may be arbitrarily nested; flatten beyond this depth instead of recursing until the
-/// stack is exhausted (a message with thousands of wrappers used to kill the app).
-const MAX_SPAN_DEPTH: u32 = 64;
 
 pub fn html_to_spans(html: &str) -> Vec<Span> {
     let fragment = Html::parse_fragment(html);
-    let mut spans = convert_children(fragment.root_element(), 0);
-    tidy(&mut spans);
+    let mut spans = convert_children(fragment.root_element());
+    tidy(&mut spans, true);
     spans
 }
 
-fn convert_children(element: ElementRef<'_>, depth: u32) -> Vec<Span> {
+pub(crate) fn pasted_html_to_spans(html: &str) -> Vec<Span> {
+    let mut fragment = Html::parse_fragment(html);
+    space_paragraphs(&mut fragment);
+    let mut spans = convert_children(fragment.root_element());
+    tidy(&mut spans, false);
+    spans
+}
+
+/// A bottom margin from this size reads as an empty line: Word's 8pt spacing does.
+const PARAGRAPH_SPACING_PIXELS: f32 = 8.;
+
+fn space_paragraphs(fragment: &mut Html) {
+    let Some(br) = Html::parse_fragment("<br>")
+        .root_element()
+        .first_child()
+        .map(|node| node.value().clone())
+    else {
+        return;
+    };
+    let spaced: Vec<_> = fragment
+        .root_element()
+        .descendants()
+        .filter_map(ElementRef::wrap)
+        .filter(|element| spaced_paragraph(*element))
+        .map(|element| element.id())
+        .collect();
+    for id in spaced {
+        if let Some(mut paragraph) = fragment.tree.get_mut(id) {
+            paragraph.insert_after(br.clone());
+        }
+    }
+}
+
+fn spaced_paragraph(element: ElementRef<'_>) -> bool {
+    let value = element.value();
+    if value.name() != "p" || is_blank(element) {
+        return false;
+    }
+    let spacing = value
+        .attr("style")
+        .and_then(bottom_margin)
+        .is_some_and(|pixels| pixels >= PARAGRAPH_SPACING_PIXELS);
+    if !spacing {
+        return false;
+    }
+    let next = element.next_siblings().find(|node| match node.value() {
+        Node::Text(text) => !text.trim().is_empty(),
+        Node::Element(next) => !SKIPPED_ELEMENTS.contains(&next.name()),
+        _ => false,
+    });
+    match next.map(|node| (node, ElementRef::wrap(node))) {
+        None => false,
+        Some((_, None)) => true,
+        Some((_, Some(next))) => match next.value().name() {
+            "br" => false,
+            "p" | "div" => !is_blank(next),
+            _ => true,
+        },
+    }
+}
+
+fn is_blank(element: ElementRef<'_>) -> bool {
+    raw_text(element).trim().is_empty()
+        && !element
+            .descendants()
+            .filter_map(ElementRef::wrap)
+            .any(|child| child.value().name() == "img")
+}
+
+fn bottom_margin(style: &str) -> Option<f32> {
+    style
+        .split(';')
+        .filter_map(|declaration| declaration.split_once(':'))
+        .fold(None, |bottom, (name, value)| {
+            let name = name.trim().to_ascii_lowercase();
+            if !matches!(
+                name.as_str(),
+                "margin" | "margin-bottom" | "margin-block" | "margin-block-end"
+            ) {
+                return bottom;
+            }
+            let value = value.trim();
+            let value = value
+                .len()
+                .checked_sub("!important".len())
+                .and_then(|cut| {
+                    value
+                        .get(cut..)
+                        .filter(|tail| tail.eq_ignore_ascii_case("!important"))
+                        .map(|_| value[..cut].trim_end())
+                })
+                .unwrap_or(value);
+            let values: Vec<&str> = value.split_whitespace().collect();
+            let set = match (name.as_str(), &values[..]) {
+                ("margin", [all] | [all, _]) => Some(*all),
+                ("margin", [_, _, bottom, ..]) => Some(*bottom),
+                ("margin-bottom" | "margin-block-end", [bottom]) => Some(*bottom),
+                ("margin-block", [bottom] | [_, bottom]) => Some(*bottom),
+                _ => None,
+            };
+            match set {
+                Some(token) => css_pixels(token),
+                None => bottom,
+            }
+        })
+}
+
+fn css_pixels(length: &str) -> Option<f32> {
+    const UNITS: [(&str, f32); 4] = [("px", 1.), ("pt", 96. / 72.), ("rem", 16.), ("em", 16.)];
+    let length = length.to_ascii_lowercase();
+    if length == "0" {
+        return Some(0.);
+    }
+    UNITS.iter().find_map(|(unit, scale)| {
+        let number = length.strip_suffix(unit)?.trim().parse::<f32>().ok()?;
+        Some(number * scale)
+    })
+}
+
+fn convert_children(element: ElementRef<'_>) -> Vec<Span> {
     let mut spans = Vec::new();
     let mut break_pending = false;
+    // A block right after a `<br>` starts on the line the `<br>` opened, as in a browser.
+    let mut after_br = false;
     for child in element.children() {
         match child.value() {
             Node::Text(text) => {
                 let text: &str = text;
+                after_br &= text.trim().is_empty();
                 if break_pending && text.trim().is_empty() {
                     continue;
                 }
@@ -126,11 +271,12 @@ fn convert_children(element: ElementRef<'_>, depth: u32) -> Vec<Span> {
                     continue;
                 }
                 let is_block = BLOCK_ELEMENTS.contains(&child_element.value().name());
-                if (is_block || break_pending) && !spans.is_empty() {
+                if ((is_block && !after_br) || break_pending) && !spans.is_empty() {
                     spans.push(Span::LineBreak);
                 }
-                convert_element(child_element, &mut spans, depth + 1);
+                convert_element(child_element, &mut spans);
                 break_pending = is_block;
+                after_br = child_element.value().name() == "br";
             }
             _ => {}
         }
@@ -138,22 +284,53 @@ fn convert_children(element: ElementRef<'_>, depth: u32) -> Vec<Span> {
     spans
 }
 
-fn convert_element(element: ElementRef<'_>, spans: &mut Vec<Span>, depth: u32) {
+/// How deep elements nest before the rest becomes plain text. Conversion and everything that
+/// walks the spans afterwards recurse per level, so a message or file of a few thousand nested
+/// tags would overflow a thread's stack and abort the app. Real messages nest a few levels.
+const MAX_NESTING: usize = 64;
+
+thread_local! {
+    static NESTING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one level of nesting for as long as it lives.
+struct NestingLevel;
+
+impl NestingLevel {
+    /// `None` once `MAX_NESTING` is reached.
+    fn enter() -> Option<Self> {
+        NESTING.with(|depth| {
+            (depth.get() < MAX_NESTING).then(|| {
+                depth.set(depth.get() + 1);
+                NestingLevel
+            })
+        })
+    }
+}
+
+impl Drop for NestingLevel {
+    fn drop(&mut self) {
+        NESTING.with(|depth| depth.set(depth.get() - 1));
+    }
+}
+
+fn convert_element(element: ElementRef<'_>, spans: &mut Vec<Span>) {
     let name = element.value().name();
     if SKIPPED_ELEMENTS.contains(&name) {
         return;
     }
-    if depth > MAX_SPAN_DEPTH {
+    let Some(_level) = NestingLevel::enter() else {
+        // `text()` walks the tree without recursion.
         push_text(spans, &raw_text(element));
         return;
-    }
+    };
     match block_indent(element) {
         Some(level) => {
             let mut children = Vec::new();
-            convert_unindented(element, &mut children, depth);
+            convert_unindented(element, &mut children);
             spans.push(Span::Indent { level, children });
         }
-        None => convert_unindented(element, spans, depth),
+        None => convert_unindented(element, spans),
     }
 }
 
@@ -168,28 +345,37 @@ fn block_indent(element: ElementRef<'_>) -> Option<u8> {
     (level >= 1.).then(|| level.min(f32::from(MAX_INDENT_LEVEL)) as u8)
 }
 
-fn convert_unindented(element: ElementRef<'_>, spans: &mut Vec<Span>, depth: u32) {
+fn convert_unindented(element: ElementRef<'_>, spans: &mut Vec<Span>) {
     let name = element.value().name();
     match name {
-        "b" | "strong" => spans.push(Span::Bold(convert_children(element, depth))),
+        "b" | "strong"
+            if element
+                .value()
+                .attr("style")
+                .and_then(|style| style_value(style, "font-weight"))
+                .is_some_and(|weight| matches!(weight.trim(), "normal" | "400")) =>
+        {
+            spans.extend(convert_children(element))
+        }
+        "b" | "strong" => spans.push(Span::Bold(convert_children(element))),
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => spans.push(Span::Heading {
             level: name[1..].parse::<u8>().unwrap_or(1).min(MAX_HEADING_LEVEL),
-            children: convert_children(element, depth),
+            children: convert_children(element),
         }),
-        "i" | "em" => spans.push(Span::Italic(convert_children(element, depth))),
-        "s" | "strike" | "del" => spans.push(Span::Strike(convert_children(element, depth))),
-        "sup" => spans.push(Span::Superscript(convert_children(element, depth))),
-        "sub" => spans.push(Span::Subscript(convert_children(element, depth))),
-        "u" | "ins" => spans.push(Span::Underline(convert_children(element, depth))),
+        "i" | "em" => spans.push(Span::Italic(convert_children(element))),
+        "s" | "strike" | "del" => spans.push(Span::Strike(convert_children(element))),
+        "sup" => spans.push(Span::Superscript(convert_children(element))),
+        "sub" => spans.push(Span::Subscript(convert_children(element))),
+        "u" | "ins" => spans.push(Span::Underline(convert_children(element))),
         "span" if element.value().attr("itemprop") == Some("time") => {
-            push_quote_time(element, spans, depth)
+            push_quote_time(element, spans)
         }
-        "span" | "font" | "mark" => push_colored(element, spans, depth),
-        "ul" | "ol" => spans.push(list(element, depth)),
-        "table" => spans.push(table(element, depth)),
+        "span" | "font" | "mark" => push_colored(element, spans),
+        "ul" | "ol" => spans.push(list(element)),
+        "table" => spans.push(table(element)),
         "code" => spans.push(Span::Code(raw_text(element))),
         "pre" | "codeblock" => spans.push(code_block(element)),
-        "a" => push_link(element, spans, depth),
+        "a" => push_link(element, spans),
         "at" => spans.push(Span::Mention {
             name: raw_text(element).trim().to_owned(),
             id: element.value().attr("id").map(str::to_owned),
@@ -199,18 +385,28 @@ fn convert_unindented(element: ElementRef<'_>, spans: &mut Vec<Span>, depth: u32
         "li" => spans.push(Span::List {
             ordered: false,
             start: 1,
-            items: vec![convert_children(element, depth)],
+            items: vec![convert_children(element)],
         }),
         "blockquote" if is_reply(element) => spans.push(Span::Quote {
             message_id: element.value().attr("itemid").map(str::to_owned),
-            children: convert_children(element, depth),
+            children: convert_children(element),
         }),
-        "blockquote" => spans.push(Span::BlockQuote(convert_children(element, depth))),
+        "blockquote" => spans.push(Span::BlockQuote(convert_children(element))),
         "emoji" => push_emoji(element, spans),
         "customemoji" => push_custom_emoji(element, spans),
         "img" => push_image(element, spans),
-        "video" => push_video(element, spans, depth),
-        _ => spans.extend(convert_children(element, depth)),
+        "input" if element.value().attr("type") == Some("checkbox") => {
+            let checked = element.value().attr("checked").is_some();
+            push_text(spans, if checked { "\u{2611} " } else { "\u{2610} " });
+        }
+        "video" => push_video(element, spans),
+        _ => {
+            let mut children = convert_children(element);
+            if BLOCK_ELEMENTS.contains(&name) && matches!(children.last(), Some(Span::LineBreak)) {
+                children.pop();
+            }
+            spans.extend(children)
+        }
     }
 }
 
@@ -221,26 +417,14 @@ fn is_reply(element: ElementRef<'_>) -> bool {
         .is_some_and(|itemtype| itemtype.contains(REPLY_ITEMTYPE))
 }
 
-fn list(element: ElementRef<'_>, depth: u32) -> Span {
-    if depth > MAX_SPAN_DEPTH {
-        // Keep only this element's own text: descending further could exhaust the stack again.
-        let text: String = element
-            .children()
-            .filter_map(|child| child.value().as_text().map(|text| text.to_string()))
-            .collect();
-        return Span::List {
-            ordered: false,
-            start: 1,
-            items: vec![vec![Span::Text(text)]],
-        };
-    }
+fn list(element: ElementRef<'_>) -> Span {
     let mut items: Vec<Vec<Span>> = Vec::new();
     for child in element.children().filter_map(ElementRef::wrap) {
         match child.value().name() {
-            "li" => items.push(convert_children(child, depth)),
+            "li" => items.push(convert_children(child)),
             "ul" | "ol" => match items.last_mut() {
-                Some(previous) => previous.push(list(child, depth + 1)),
-                None => items.push(vec![list(child, depth + 1)]),
+                Some(previous) => previous.push(list(child)),
+                None => items.push(vec![list(child)]),
             },
             _ => {}
         }
@@ -256,32 +440,65 @@ fn list(element: ElementRef<'_>, depth: u32) -> Span {
     }
 }
 
-fn table(element: ElementRef<'_>, depth: u32) -> Span {
+fn table(element: ElementRef<'_>) -> Span {
     let rows: Vec<ElementRef<'_>> = element
         .descendants()
         .filter_map(ElementRef::wrap)
         .filter(|row| row.value().name() == "tr" && belongs_to(*row, element))
         .collect();
-    let header = rows.first().is_some_and(|row| {
-        let in_head = row
-            .parent()
-            .and_then(ElementRef::wrap)
-            .is_some_and(|parent| parent.value().name() == "thead");
-        let mut cells = cells_of(*row).peekable();
-        in_head || (cells.peek().is_some() && cells.all(|cell| cell.value().name() == "th"))
-    });
+    let rows: Vec<(bool, Vec<Vec<Span>>)> = rows
+        .into_iter()
+        .map(|row| {
+            (
+                is_header_row(row),
+                cells_of(row).map(convert_children).collect(),
+            )
+        })
+        .filter(|(_, cells): &(bool, Vec<Vec<Span>>)| !cells.is_empty())
+        .collect();
+    let aligns = first_row_aligns(element);
     Span::Table {
-        header,
-        rows: rows
-            .into_iter()
-            .map(|row| {
-                cells_of(row)
-                    .map(|cell| convert_children(cell, depth))
-                    .collect()
-            })
-            .filter(|cells: &Vec<Vec<Span>>| !cells.is_empty())
-            .collect(),
+        header_rows: rows.iter().take_while(|(header, _)| *header).count(),
+        aligns: if aligns.iter().all(|align| *align == Align::Left) {
+            Vec::new()
+        } else {
+            aligns
+        },
+        rows: rows.into_iter().map(|(_, cells)| cells).collect(),
     }
+}
+
+fn first_row_aligns(table: ElementRef<'_>) -> Vec<Align> {
+    let first = table
+        .descendants()
+        .filter_map(ElementRef::wrap)
+        .find(|row| row.value().name() == "tr" && belongs_to(*row, table));
+    first.map_or_else(Vec::new, |row| cells_of(row).map(cell_align).collect())
+}
+
+fn cell_align(cell: ElementRef<'_>) -> Align {
+    let value = cell.value();
+    let named = value
+        .attr("style")
+        .and_then(|style| style_value(style, "text-align"))
+        .or_else(|| value.attr("align"));
+    match named
+        .map(|name| name.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("center") => Align::Center,
+        Some("right") => Align::Right,
+        _ => Align::Left,
+    }
+}
+
+fn is_header_row(row: ElementRef<'_>) -> bool {
+    let in_head = row
+        .parent()
+        .and_then(ElementRef::wrap)
+        .is_some_and(|parent| parent.value().name() == "thead");
+    let mut cells = cells_of(row).peekable();
+    in_head || (cells.peek().is_some() && cells.all(|cell| cell.value().name() == "th"))
 }
 
 fn belongs_to(row: ElementRef<'_>, table: ElementRef<'_>) -> bool {
@@ -297,7 +514,7 @@ fn cells_of<'a>(row: ElementRef<'a>) -> impl Iterator<Item = ElementRef<'a>> {
         .filter(|cell| matches!(cell.value().name(), "td" | "th"))
 }
 
-fn push_colored(element: ElementRef<'_>, spans: &mut Vec<Span>, depth: u32) {
+fn push_colored(element: ElementRef<'_>, spans: &mut Vec<Span>) {
     let value = element.value();
     let style = value.attr("style").unwrap_or_default();
     let color = style_value(style, "color")
@@ -308,7 +525,20 @@ fn push_colored(element: ElementRef<'_>, spans: &mut Vec<Span>, depth: u32) {
         .and_then(parse_color)
         .or((value.name() == "mark").then_some(MARK_BACKGROUND));
     let size = style_value(style, "font-size").and_then(parse_font_size);
-    let mut children = convert_children(element, depth);
+    let mut children = convert_children(element);
+    let decoration = style_value(style, "text-decoration").unwrap_or_default();
+    if decoration.contains("line-through") {
+        children = vec![Span::Strike(children)];
+    }
+    if decoration.contains("underline") {
+        children = vec![Span::Underline(children)];
+    }
+    if style_value(style, "font-style").is_some_and(|value| value == "italic") {
+        children = vec![Span::Italic(children)];
+    }
+    if style_value(style, "font-weight").is_some_and(is_bold_weight) {
+        children = vec![Span::Bold(children)];
+    }
     if color.is_some() || background.is_some() {
         children = vec![Span::Colored {
             color,
@@ -320,6 +550,11 @@ fn push_colored(element: ElementRef<'_>, spans: &mut Vec<Span>, depth: u32) {
         Some(size) => spans.push(Span::Sized(size, children)),
         None => spans.extend(children),
     }
+}
+
+/// Bold as CKEditor reads `font-weight`: `bold` or 600 and up.
+fn is_bold_weight(value: &str) -> bool {
+    value == "bold" || value.parse::<u16>().is_ok_and(|weight| weight >= 600)
 }
 
 fn parse_font_size(value: &str) -> Option<FontSize> {
@@ -443,8 +678,8 @@ fn language_of(element: ElementRef<'_>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn push_link(element: ElementRef<'_>, spans: &mut Vec<Span>, depth: u32) {
-    let children = convert_children(element, depth);
+fn push_link(element: ElementRef<'_>, spans: &mut Vec<Span>) {
+    let children = convert_children(element);
     match element.value().attr("href") {
         Some(url) if !url.is_empty() => spans.push(Span::Link {
             url: url.to_owned(),
@@ -496,12 +731,12 @@ fn push_image(element: ElementRef<'_>, spans: &mut Vec<Span>) {
 }
 
 /// A Teams video clip draws as its thumbnail; other videos keep only their fallback content.
-fn push_video(element: ElementRef<'_>, spans: &mut Vec<Span>, depth: u32) {
+fn push_video(element: ElementRef<'_>, spans: &mut Vec<Span>) {
     match element.value().attr("src").and_then(video_thumbnail_url) {
         Some(thumbnail) => spans.push(Span::Image {
             hosted_content_url: thumbnail,
         }),
-        None => spans.extend(convert_children(element, depth)),
+        None => spans.extend(convert_children(element)),
     }
 }
 
@@ -510,9 +745,9 @@ fn raw_text(element: ElementRef<'_>) -> String {
 }
 
 /// The service sends the reply time as an empty span that only carries the quoted message id.
-fn push_quote_time(element: ElementRef<'_>, spans: &mut Vec<Span>, depth: u32) {
+fn push_quote_time(element: ElementRef<'_>, spans: &mut Vec<Span>) {
     if !raw_text(element).trim().is_empty() {
-        push_colored(element, spans, depth);
+        push_colored(element, spans);
         return;
     }
     if let Some(time) = element.value().attr("itemid").and_then(quote_time) {
@@ -531,11 +766,12 @@ fn push_text(spans: &mut Vec<Span>, text: &str) {
     }
 }
 
-fn tidy(spans: &mut Vec<Span>) {
-    tidy_children(spans, true);
+/// `limit` keeps at most `MAX_CONSECUTIVE_BREAKS` line breaks in a row.
+fn tidy(spans: &mut Vec<Span>, limit: bool) {
+    tidy_children(spans, true, limit);
 }
 
-fn tidy_children(spans: &mut Vec<Span>, block: bool) {
+fn tidy_children(spans: &mut Vec<Span>, block: bool, limit: bool) {
     for span in spans.iter_mut() {
         match span {
             Span::Bold(children)
@@ -546,13 +782,15 @@ fn tidy_children(spans: &mut Vec<Span>, block: bool) {
             | Span::Sized(_, children)
             | Span::Underline(children)
             | Span::Colored { children, .. }
-            | Span::Link { children, .. } => tidy_children(children, false),
+            | Span::Link { children, .. } => tidy_children(children, false, limit),
             Span::Heading { children, .. }
             | Span::Quote { children, .. }
             | Span::BlockQuote(children)
-            | Span::Indent { children, .. } => tidy(children),
-            Span::List { items, .. } => items.iter_mut().for_each(tidy),
-            Span::Table { rows, .. } => rows.iter_mut().flatten().for_each(tidy),
+            | Span::Indent { children, .. } => tidy(children, limit),
+            Span::List { items, .. } => items.iter_mut().for_each(|item| tidy(item, limit)),
+            Span::Table { rows, .. } => {
+                rows.iter_mut().flatten().for_each(|cell| tidy(cell, limit))
+            }
             _ => {}
         }
     }
@@ -561,7 +799,9 @@ fn tidy_children(spans: &mut Vec<Span>, block: bool) {
         trim_inline_edge(spans, true);
         trim_inline_edge(spans, false);
     }
-    limit_breaks(spans);
+    if limit {
+        limit_breaks(spans);
+    }
     trim_breaks(spans);
 }
 
@@ -697,54 +937,6 @@ fn trim_breaks(spans: &mut Vec<Span>) {
 mod tests {
     use super::*;
 
-    fn flattened(spans: &[Span], text: &mut String) {
-        for span in spans {
-            match span {
-                Span::Text(part) => text.push_str(part),
-                Span::Bold(children)
-                | Span::Italic(children)
-                | Span::Strike(children)
-                | Span::Superscript(children)
-                | Span::Subscript(children)
-                | Span::Underline(children) => flattened(children, text),
-                Span::List { items, .. } => {
-                    for item in items {
-                        flattened(item, text);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    #[test]
-    fn deeply_nested_html_keeps_its_text_without_exhausting_the_stack() {
-        const WRAPPERS: usize = 20_000;
-        let html = format!(
-            "{}deep text{}",
-            "<b>".repeat(WRAPPERS),
-            "</b>".repeat(WRAPPERS)
-        );
-        let spans = html_to_spans(&html);
-        let mut text = String::new();
-        flattened(&spans, &mut text);
-        assert!(text.contains("deep text"));
-    }
-
-    #[test]
-    fn deeply_nested_lists_keep_their_text_without_exhausting_the_stack() {
-        const WRAPPERS: usize = 20_000;
-        let html = format!(
-            "{}<li>list text</li>{}",
-            "<ul><li>".repeat(WRAPPERS),
-            "</li></ul>".repeat(WRAPPERS)
-        );
-        let spans = html_to_spans(&html);
-        let mut text = String::new();
-        flattened(&spans, &mut text);
-        assert!(text.contains("list text"));
-    }
-
     #[test]
     fn an_empty_reply_time_shows_the_time_of_the_quoted_message() {
         let quoted = r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="1751975663649"><strong itemprop="mri">Ann</strong><span itemprop="time" itemid="1751975663649"></span><p itemprop="preview">old</p></blockquote>"#;
@@ -779,5 +971,40 @@ mod tests {
                 Span::Text("text".into())
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod nesting_tests {
+    use super::{MAX_NESTING, Span, html_to_spans};
+
+    fn depth(spans: &[Span]) -> usize {
+        spans
+            .iter()
+            .map(|span| match span {
+                Span::Bold(children)
+                | Span::Italic(children)
+                | Span::BlockQuote(children)
+                | Span::Indent { children, .. } => 1 + depth(children),
+                _ => 1,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn deeply_nested_html_keeps_its_text_without_overflowing_the_stack() {
+        for tag in ["div", "blockquote", "b"] {
+            let html = format!("<{tag}>").repeat(5_000) + "deep text";
+            // A small stack, like a background thread's: before the cap, 1,000 levels aborted.
+            let spans = std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn(move || html_to_spans(&html))
+                .unwrap()
+                .join()
+                .expect("conversion does not overflow the stack");
+            assert!(depth(&spans) <= MAX_NESTING + 1, "{tag}: {}", depth(&spans));
+            assert!(format!("{spans:?}").contains("deep text"), "{tag}");
+        }
     }
 }

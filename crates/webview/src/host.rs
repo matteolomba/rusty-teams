@@ -48,8 +48,13 @@ const WINDOW_HEIGHT: i32 = 800;
 #[derive(Debug, Clone)]
 pub struct HostConfig {
     pub user_data_folder: PathBuf,
+    /// OS single sign-on for the sign-in webview. Off once a consumer token was refused, so the
+    /// account picker shows instead of the Windows account signing in again.
+    pub os_sso: bool,
     pub window_title: String,
     pub log: fn(&str),
+    /// Work or personal surface(s) this host opens and parks (ADR 0031).
+    pub apps: &'static [App],
 }
 
 struct View {
@@ -133,11 +138,18 @@ fn run(
     if let Err(error) = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.ok() {
         return fail(format!("COM: {error}"));
     }
-    let windows = match create_windows(&config.window_title) {
+    let Some(primary) = config.apps.first().copied() else {
+        return fail("window: no apps configured".to_owned());
+    };
+    let windows = match create_windows(&config.window_title, config.apps) {
         Ok(windows) => windows,
         Err(error) => return fail(format!("window: {error}")),
     };
-    let _ = window_sender.send(windows[&App::Teams].0 as isize);
+    // Copy the HWND: `windows` moves into `Shared` before `SetTimer` uses it.
+    let Some(primary_window) = windows.get(&primary).copied() else {
+        return fail(format!("window: missing {primary:?}"));
+    };
+    let _ = window_sender.send(primary_window.0 as isize);
     let shared = Rc::new(Shared {
         config,
         windows,
@@ -158,16 +170,7 @@ fn run(
     });
     SHARED.with(|slot| *slot.borrow_mut() = Some(shared.clone()));
     load(&shared);
-    // SAFETY: the HWND was created on this thread and stays valid throughout this message loop;
-    // the timer ID belongs to this window.
-    unsafe {
-        SetTimer(
-            Some(shared.windows[&App::Teams]),
-            SLEEP_TIMER,
-            SLEEP_CHECK_MS,
-            None,
-        )
-    };
+    unsafe { SetTimer(Some(primary_window), SLEEP_TIMER, SLEEP_CHECK_MS, None) };
     let mut message = MSG::default();
     // SAFETY: `message` is a live default-initialized MSG out-param and the filter accepts all
     // windows, so GetMessageW can write it.
@@ -181,8 +184,7 @@ fn run(
     }
 }
 
-fn create_windows(title: &str) -> windows::core::Result<HashMap<App, HWND>> {
-    // SAFETY: no pointers are passed in; a module handle is valid for the process lifetime.
+fn create_windows(title: &str, apps: &[App]) -> windows::core::Result<HashMap<App, HWND>> {
     let instance = HINSTANCE(unsafe { GetModuleHandleW(None) }?.0);
     let class = WNDCLASSW {
         lpfnWndProc: Some(window_procedure),
@@ -200,9 +202,7 @@ fn create_windows(title: &str) -> windows::core::Result<HashMap<App, HWND>> {
     }
     let title = HSTRING::from(title);
     let mut windows = HashMap::new();
-    for app in App::ALL {
-        // SAFETY: WINDOW_CLASS was registered above, `instance` is the process module handle, and
-        // `title` is a live HSTRING for the duration of the call.
+    for app in apps {
         let window = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
@@ -219,7 +219,7 @@ fn create_windows(title: &str) -> windows::core::Result<HashMap<App, HWND>> {
                 None,
             )
         }?;
-        windows.insert(app, window);
+        windows.insert(*app, window);
     }
     Ok(windows)
 }
@@ -258,9 +258,9 @@ fn create_views(
     shared: &Rc<Shared>,
     first_url: impl Fn(App) -> &'static str,
 ) -> std::result::Result<(), String> {
-    let environment = create_environment(&shared.config.user_data_folder)?;
+    let environment = create_environment(&shared.config.user_data_folder, shared.config.os_sso)?;
     *shared.environment.borrow_mut() = Some(environment.clone());
-    for app in App::ALL {
+    for app in shared.config.apps.iter().copied() {
         let view = create_view(shared, &environment, app, first_url(app))
             .map_err(|error| format!("{app} webview: {error}"))?;
         shared.views.borrow_mut().insert(app, view);
@@ -268,22 +268,23 @@ fn create_views(
     Ok(())
 }
 
-pub(crate) fn environment_options() -> ICoreWebView2EnvironmentOptions {
+pub(crate) fn environment_options(os_sso: bool) -> ICoreWebView2EnvironmentOptions {
     let options = CoreWebView2EnvironmentOptions::default();
     let sso = std::env::var(ENV_OS_SSO).ok();
     // SAFETY: `options` is a live owned COM wrapper; the option values are passed by value and
     // remain valid for the call.
     unsafe {
         options.set_additional_browser_arguments(BROWSER_ARGUMENTS.to_owned());
-        options.set_allow_single_sign_on_using_os_primary_account(env_flag(sso.as_deref()));
+        options.set_allow_single_sign_on_using_os_primary_account(os_sso);
     }
     options.into()
 }
 
 fn create_environment(
     user_data_folder: &std::path::Path,
+    os_sso: bool,
 ) -> std::result::Result<ICoreWebView2Environment, String> {
-    let options = environment_options();
+    let options = environment_options(os_sso);
     let folder = HSTRING::from(user_data_folder.as_os_str());
     let (sender, receiver) = mpsc::channel();
     CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
@@ -794,23 +795,19 @@ fn restart(shared: &Rc<Shared>) {
     shared.restarting.set(false);
 }
 
-/// Both apps parked and unused for a while: the web views close so the browser processes exit.
+/// All apps parked and unused for a while: the web views close so the browser processes exit.
 fn maybe_sleep(shared: &Rc<Shared>) {
-    let urls: Vec<String> = App::ALL
-        .iter()
-        .map(|&app| current_url(shared, app))
-        .collect();
+    let apps = shared.config.apps;
+    let urls: Vec<String> = apps.iter().map(|&app| current_url(shared, app)).collect();
     let activity = Activity {
         restarting: shared.restarting.get(),
-        all_parked: App::ALL
+        all_parked: apps
             .iter()
             .zip(&urls)
             .all(|(app, url)| app.is_park_url(url)),
         login_pending: urls.iter().any(|url| is_login_url(url)),
-        held: App::ALL
-            .iter()
-            .any(|&app| shared.park_gate.borrow().held(app)),
-        in_flight: App::ALL
+        held: apps.iter().any(|&app| shared.park_gate.borrow().held(app)),
+        in_flight: apps
             .iter()
             .any(|&app| shared.park_gate.borrow().in_flight(app) > 0),
         dialogs_open: !shared.dialogs.borrow().is_empty(),
@@ -845,7 +842,7 @@ fn maybe_sleep(shared: &Rc<Shared>) {
 
 /// Brings the web views back at the park page, or `full` at the running app when it was asked to reload.
 fn wake_views(shared: &Rc<Shared>, full: Option<App>) {
-    if !shared.sleep.borrow_mut().wake() {
+    if !shared.sleep.borrow_mut().wake(shared.config.apps) {
         return;
     }
     (shared.config.log)(&match full {

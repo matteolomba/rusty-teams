@@ -24,6 +24,8 @@ pub(crate) const LINUX_CHROME_NAMES: &[&str] = &[
     "brave-browser-stable",
     "brave-browser-beta",
     "brave-browser-nightly",
+    "brave-origin",
+    "brave-origin-stable",
     "helium",
     "vivaldi",
     "vivaldi-stable",
@@ -178,6 +180,18 @@ impl Config {
             config.with_port(port)
         } else {
             config
+        })
+    }
+
+    /// Same as [`detect`], then overrides the Chromium or Firefox profile folder name.
+    pub fn detect_with_profile_names(
+        chrome_profile: &str,
+        firefox_profile: &str,
+    ) -> Result<Config, BrowserError> {
+        let config = Config::detect()?;
+        Ok(match config.engine {
+            Engine::Firefox => config.with_profile_name(firefox_profile),
+            Engine::Chromium => config.with_profile_name(chrome_profile),
         })
     }
 

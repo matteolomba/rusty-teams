@@ -48,12 +48,12 @@ pub(super) fn agent_toast_content(
         (center.clone(), center.clone(), center.clone());
     let follow_up_label = match agent.kind {
         AgentToastKind::Run { failed: true, .. } => Some(tr("common.retry")),
-        AgentToastKind::Run { .. } => Some(tr("ui.settings.agents.open_session")),
+        AgentToastKind::Run { .. } => Some(tr("agents.run.open_session")),
         AgentToastKind::Proposal { .. } => None,
     };
     let open_label = match agent.kind {
-        AgentToastKind::Run { .. } => tr("ui.settings.agents.open_chat"),
-        AgentToastKind::Proposal { .. } => tr("ui.settings.agents.review"),
+        AgentToastKind::Run { .. } => tr("agents.toast.open_chat"),
+        AgentToastKind::Proposal { .. } => tr("agents.toast.review"),
     };
     let tint = if agent.failed() {
         theme::red_soft()

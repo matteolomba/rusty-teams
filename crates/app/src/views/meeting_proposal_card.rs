@@ -112,7 +112,7 @@ fn card(proposal: &MeetingProposal, now: DateTime<Utc>) -> Div {
                 ))
                 .child(card_button(
                     "meeting-proposal-discard",
-                    tr("ui.calls.proposal.discard"),
+                    tr("proposal.discard"),
                     theme::surface_raised(),
                     theme::text(),
                     discard,

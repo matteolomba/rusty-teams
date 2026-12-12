@@ -225,6 +225,7 @@ impl AppState {
             event.response = response;
         }
         self.calls_list.invalidate();
+        self.save_calendar_cache();
     }
 
     fn remove_calendar_event(&mut self, event_id: &str) -> Option<CalendarEvent> {
@@ -248,6 +249,7 @@ impl AppState {
             }
         }
         self.calls_list.invalidate();
+        self.save_calendar_cache();
         removed
     }
 
@@ -262,6 +264,7 @@ impl AppState {
             self.calendar_week
                 .events
                 .sort_by_key(|item| (item.start, item.end));
+            self.save_calendar_cache();
         }
         if !self
             .calendar_events

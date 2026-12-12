@@ -12,11 +12,12 @@ use super::calendar_view::CalendarView;
 use super::call_pop_out::zoom_listener;
 use super::calls_page::CallsPage;
 use super::chat_pop_out;
+use super::cold_start_email::ColdStartEmailPrompt;
 use super::connection_banner::render_connection_banner;
 use super::conversation::{ConversationView, hosted_conversation};
 use super::dialog_overlay::render_task_dialog;
 use super::forward_dialog::{ForwardDialog, ForwardDialogEvent};
-use super::image_viewer::{ImageViewer, ImageViewerEvent};
+use super::lightbox::Lightbox;
 use super::manage_team_page::ManageTeamPage;
 use super::notice_toast::NoticeToasts;
 use super::profile_card::{ProfileCard, ProfileCardEvent};
@@ -54,16 +55,10 @@ use crate::theme;
 use crate::updater::{self, UpdateStatus};
 use crate::user_activity::{self, UserInput};
 use app_base::ui_locale::tr_with;
+use crate::window_corners::WindowCorners as _;
 use app_ui_kit::layout::{ISLAND_GAP, SIDEBAR_WIDTH};
 use app_ui_kit::render::hooks::RenderHooks;
 use gpui_kit::prelude::FluentBuilder as _;
-
-/// Whether the main window may close now: not when it went into the tray natively (Windows) or a
-/// quit confirmation took over. On Linux and macOS a close into the tray is a real close.
-fn main_window_may_close(notifications: &Entity<NotificationCenter>, cx: &mut App) -> bool {
-    let hidden = notifications.update(cx, |notifications, cx| notifications.intercept_close(cx));
-    !hidden && !quit_instead_of_close(cx)
-}
 
 /// Closing the main window quits the app unless it goes to the tray. During a call
 /// that quit asks first: the window stays and the quit question takes over.
@@ -77,6 +72,7 @@ fn quit_instead_of_close(cx: &mut App) -> bool {
 
 pub fn bind_keys(cx: &mut App) {
     super::composer::bind_keys(cx);
+    super::text_viewer::bind_keys(cx);
     super::shortcuts::bind_scopes(
         cx,
         &[
@@ -116,7 +112,17 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
         jump_to_quoted,
         inline_image,
         open_link,
+        copy_link,
     });
+}
+
+fn copy_link(url: &str, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
+    if let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() {
+        handle.0.clone().update(cx, |state, cx| {
+            state.raise_notice("Link copied".to_owned(), None, cx)
+        });
+    }
 }
 
 fn open_link(url: &str, cx: &mut App) {
@@ -195,7 +201,7 @@ pub struct AppShell {
     notifications: Entity<NotificationCenter>,
     _call_windows: Entity<CallWindows>,
     forward_dialog: Option<Entity<ForwardDialog>>,
-    image_viewer: Option<Entity<ImageViewer>>,
+    lightbox: Option<Lightbox>,
     status_dialog: Option<Entity<StatusMessageDialog>>,
     calendar_event_peek: Option<Entity<EventPeek>>,
     shortcuts_dialog: Option<Entity<ShortcutsDialog>>,
@@ -206,6 +212,8 @@ pub struct AppShell {
     open_target: Option<OpenTarget>,
     update: UpdateStatus,
     splash: Splash,
+    /// Cold-start email prompt (ADR 0031); `Some` only while [`Mode::needs_email_prompt`] holds.
+    email_prompt: Option<Entity<ColdStartEmailPrompt>>,
     toasts: NoticeToasts,
     user_input: Arc<UserInput>,
     _subscription: Subscription,
@@ -227,7 +235,7 @@ fn shell_event(event: &AppEvent) -> bool {
             | AppEvent::Directory
             | AppEvent::TaskDialog
             | AppEvent::Forward
-            | AppEvent::ImageViewer
+            | AppEvent::MediaViewer { .. }
             | AppEvent::StatusMessage
             | AppEvent::CalendarEventPeek
             | AppEvent::Settings(_)
@@ -396,8 +404,12 @@ impl AppShell {
                 if matches!(event, AppEvent::Forward) {
                     this.open_forward_dialog(window, cx);
                 }
-                if matches!(event, AppEvent::ImageViewer) {
-                    this.open_image_viewer(window, cx);
+                if let AppEvent::MediaViewer {
+                    window: target,
+                    video,
+                } = event
+                {
+                    this.open_lightbox(*target, *video, window, cx);
                 }
                 if matches!(event, AppEvent::StatusMessage) {
                     this.open_status_dialog(window, cx);
@@ -460,8 +472,19 @@ impl AppShell {
                     .update(cx, |state, cx| state.release_push_to_talk(cx));
             }
         });
-        let closing = notifications.clone();
-        window.on_window_should_close(cx, move |_, cx| main_window_may_close(&closing, cx));
+        let shell_for_close = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            shell_for_close
+                .update(cx, |shell, cx| shell.may_close(window, cx))
+                .unwrap_or(true)
+        });
+        // Cold start (ADR 0031): no account context and no existing Work browser profile yet,
+        // so ask for an email before any browser/backend starts.
+        let email_prompt = state
+            .read(cx)
+            .mode
+            .needs_email_prompt
+            .then(|| cx.new(|cx| ColdStartEmailPrompt::new(state.clone(), window, cx)));
         let mut shell = AppShell {
             state,
             rail,
@@ -478,7 +501,7 @@ impl AppShell {
             notifications,
             _call_windows: call_windows,
             forward_dialog: None,
-            image_viewer: None,
+            lightbox: None,
             status_dialog: None,
             calendar_event_peek: None,
             shortcuts_dialog: None,
@@ -489,6 +512,7 @@ impl AppShell {
             open_target,
             update: UpdateStatus::UpToDate,
             splash: Splash::default(),
+            email_prompt,
             toasts: NoticeToasts::default(),
             user_input,
             _subscription: subscription,
@@ -668,7 +692,7 @@ impl AppShell {
             cx.notify();
             return;
         }
-        self.close_image_viewer(window, cx);
+        self.close_lightbox(window, cx);
         let candidates = candidates_from(self.state.read(cx));
         let app = self.state.clone();
         let switcher = cx.new(|cx| Switcher::new(app, candidates, initial_query, window, cx));
@@ -735,7 +759,7 @@ impl AppShell {
         {
             return;
         }
-        self.close_image_viewer(window, cx);
+        self.close_lightbox(window, cx);
         self.switcher = None;
         let app = self.state.clone();
         let dialog = cx.new(|cx| StatusMessageDialog::new(app, window, cx));
@@ -824,7 +848,7 @@ impl AppShell {
             dialog.update(cx, |dialog, cx| dialog.show(section, window, cx));
             return;
         }
-        self.close_image_viewer(window, cx);
+        self.close_lightbox(window, cx);
         self.switcher = None;
         let (app, center) = (self.state.clone(), self.notifications.clone());
         let dialog = cx.new(|cx| SettingsDialog::new(app, center, section, window, cx));
@@ -848,7 +872,7 @@ impl AppShell {
             cx.notify();
             return;
         }
-        self.close_image_viewer(window, cx);
+        self.close_lightbox(window, cx);
         self.switcher = None;
         let dialog = cx.new(|cx| ShortcutsDialog::new(window, cx));
         cx.subscribe_in(
@@ -872,7 +896,7 @@ impl AppShell {
         else {
             return;
         };
-        self.close_image_viewer(window, cx);
+        self.close_lightbox(window, cx);
         if let Some(card) = &self.profile_card {
             card.update(cx, |card, cx| {
                 card.move_to(request.user_id, request.anchor, cx)
@@ -895,28 +919,38 @@ impl AppShell {
         cx.notify();
     }
 
-    fn open_image_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_lightbox(
+        &mut self,
+        target: WindowId,
+        video: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let here = window.window_handle().window_id();
+        if target != here {
+            if video && self.lightbox.as_ref().is_some_and(Lightbox::is_video) {
+                self.close_lightbox(window, cx);
+            }
+            return;
+        }
         let Some(request) = self
             .state
-            .update(cx, |state, _| state.take_image_viewer_request(here))
+            .update(cx, |state, _| state.take_media_viewer_request(here))
         else {
             return;
         };
         self.switcher = None;
-        let app = self.state.clone();
-        let viewer = cx.new(|cx| ImageViewer::new(app, request, window, cx));
-        cx.subscribe_in(
-            &viewer,
+        if let Some(previous) = &self.lightbox {
+            previous.disarm_fullscreen(cx);
+        }
+        self.lightbox = Some(Lightbox::open(
+            self.state.clone(),
+            request,
+            true,
             window,
-            |this, _, _: &ImageViewerEvent, window, cx| {
-                this.image_viewer = None;
-                window.focus(&this.focus_handle, cx);
-                cx.notify();
-            },
-        )
-        .detach();
-        self.image_viewer = Some(viewer);
+            cx,
+            Self::close_lightbox,
+        ));
         cx.notify();
     }
 
@@ -932,17 +966,30 @@ impl AppShell {
         });
     }
 
-    fn close_image_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.image_viewer.take().is_some() {
+    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let hidden = self
+            .notifications
+            .update(cx, |notifications, cx| notifications.intercept_close(cx));
+        if hidden {
+            if self.lightbox.as_ref().is_some_and(Lightbox::is_video) {
+                self.close_lightbox(window, cx);
+            }
+            return false;
+        }
+        !quit_instead_of_close(cx)
+    }
+
+    fn close_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lightbox.take().is_some() {
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
     }
 
     fn restore_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match &self.image_viewer {
-            Some(viewer) => {
-                let handle = viewer.read(cx).focus_handle();
+        match &self.lightbox {
+            Some(lightbox) => {
+                let handle = lightbox.focus_handle(cx);
                 window.focus(&handle, cx)
             }
             None => window.focus(&self.focus_handle, cx),
@@ -991,7 +1038,12 @@ impl AppShell {
 }
 
 impl AppShell {
-    fn render_splash(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_splash(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.state.read(cx).mode.needs_email_prompt {
+            // The cold-start email prompt (ADR 0031) owns the screen instead; there is no
+            // backend/browser running yet for the splash's connection/browser-sign-in facts.
+            return None;
+        }
         let phase = if self.splash.is_up() {
             let opening = self.conversation.read(cx).opening_title();
             let state = self.state.read(cx);
@@ -1048,7 +1100,8 @@ impl AppShell {
                     }))
                     .into_any_element()
             });
-        self.splash.render(&phase, way_home, cx)
+        let corners = gpui_kit::component::window_corner_radii(window, cx);
+        self.splash.render(&phase, way_home, corners, cx)
     }
 
     fn islands(
@@ -1155,7 +1208,7 @@ impl Render for AppShell {
         let calendar_tab = self.sidebar.read(cx).tab() == SidebarTab::Calendar;
         let chats_tab = self.sidebar.read(cx).tab() == SidebarTab::Chats;
         let calls_tab = self.sidebar.read(cx).tab() == SidebarTab::Calls;
-        let splash = self.render_splash(cx);
+        let splash = self.render_splash(window, cx);
         let calendar_open = calendar_tab;
         let calls_open = calls_tab;
         let show_sidebar = !calendar_open && !calls_open;
@@ -1176,6 +1229,7 @@ impl Render for AppShell {
                                 let signing_in = matches!(
                                     state.connection,
                                     crate::backend::ConnectionState::LoginRequired
+                                        | crate::backend::ConnectionState::UnsupportedAccount
                                 ) || matches!(
                                     state.browser_sign_in,
                                     crate::browser_sign_in::BrowserSignInState::AwaitingSignIn
@@ -1195,6 +1249,7 @@ impl Render for AppShell {
             });
         let title_bar = render_title_bar(
             crate::active_appearance::current(cx).app_icon,
+            store::account::current(),
             mode_label(state.mode),
             [
                 update_button(
@@ -1208,7 +1263,7 @@ impl Render for AppShell {
             .flatten(),
             cx.listener(|this, _, window, cx| this.toggle_switcher("", window, cx)),
             cx.listener(|this, _, window, cx| {
-                if main_window_may_close(&this.notifications, cx) {
+                if this.may_close(window, cx) {
                     window.remove_window();
                 }
             }),
@@ -1222,7 +1277,7 @@ impl Render for AppShell {
         #[cfg(target_os = "macos")]
         let shell = shell.on_action(cx.listener(
             |this, _: &crate::app_menu::CloseWindow, window, cx| {
-                if main_window_may_close(&this.notifications, cx) {
+                if this.may_close(window, cx) {
                     window.remove_window();
                 }
             },
@@ -1232,7 +1287,7 @@ impl Render for AppShell {
                 this.toggle_switcher("", window, cx);
             }))
             .on_action(cx.listener(|this, _: &NewChat, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.state.update(cx, |state, cx| state.start_new_chat(cx));
             }))
             .on_action(cx.listener(|this, _: &ToggleCallMute, _, cx| {
@@ -1262,33 +1317,33 @@ impl Render for AppShell {
                 this.toggle_shortcuts_dialog(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenActivity, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_activity(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenSaved, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar.update(cx, |sidebar, cx| {
                     sidebar.open_quick_view(QuickView::Saved, cx)
                 });
             }))
             .on_action(cx.listener(|this, _: &OpenCalendar, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_calendar(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenAgents, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_agents(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenChatsTab, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_chats(cx));
             }))
             .on_action(cx.listener(|this, _: &FindInChat, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.state
                     .update(cx, |state, cx| state.close_quick_view(cx));
                 this.conversation
@@ -1301,7 +1356,7 @@ impl Render for AppShell {
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenChatFilter, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.toggle_filter_box(window, cx));
             }))
@@ -1330,23 +1385,23 @@ impl Render for AppShell {
                     .update(cx, |sidebar, cx| sidebar.clear_filters(window, cx));
             }))
             .on_action(cx.listener(|this, _: &OpenChannelsTab, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_channels(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenCallsTab, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_calls(cx));
             }))
             .on_action(cx.listener(|this, _: &PreviousConversation, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar.update(cx, |sidebar, cx| {
                     sidebar.select_adjacent(Step::Previous, cx)
                 });
             }))
             .on_action(cx.listener(|this, _: &NextConversation, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.select_adjacent(Step::Next, cx));
             }))
@@ -1401,7 +1456,7 @@ impl Render for AppShell {
                 ZoomStep::Reset,
             ))
             .on_action(cx.listener(|this, _: &JumpToLastReadOrNewest, _, cx| {
-                if this.image_viewer.is_some() {
+                if this.lightbox.is_some() {
                     cx.propagate();
                     return;
                 }
@@ -1410,7 +1465,7 @@ impl Render for AppShell {
                 });
             }))
             .on_action(cx.listener(|this, _: &ReplyToHovered, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.conversation.update(cx, |conversation, cx| {
                     conversation.reply_to_hovered(window, cx)
                 });
@@ -1418,6 +1473,7 @@ impl Render for AppShell {
             .relative()
             .size_full()
             .bg(theme::background())
+            .window_corners(window, cx)
             .text_color(theme::text())
             .text_size(theme::text_body())
             .child(crate::frame_log::probe("first"))
@@ -1443,9 +1499,10 @@ impl Render for AppShell {
                     )),
             )
             .children(splash)
-            .children(self.image_viewer.clone())
+            .children(self.email_prompt.clone())
+            .children(self.lightbox.clone())
             .children(self.switcher.clone())
-            .children(render_task_dialog(self.state.read(cx), cx))
+            .children(render_task_dialog(self.state.read(cx), window, cx))
             .children(self.forward_dialog.clone())
             .children(self.status_dialog.clone())
             .children(self.calendar_event_peek.clone())

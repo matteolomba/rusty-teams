@@ -1,5 +1,13 @@
-//! System-wide idle time on Linux: Wayland `ext-idle-notify-v1`, else the X11 screensaver
-//! extension. `None` where neither is offered, as before.
+//! System-wide idle time on a Wayland session via `ext-idle-notify-v1`.
+//!
+//! Wayland idle follows <https://github.com/danieldaeschle/rusty-teams/pull/96>
+//! by Lukas Grundtner. This product line ships only that Wayland slice because
+//! it does not run X11 sessions. Without `WAYLAND_DISPLAY`, or when the
+//! compositor does not offer the protocol, this returns `None` and presence
+//! stays based on input inside the app window.
+//!
+//! GNOME's Mutter does not offer `ext-idle-notify-v1`; there the idle time comes from
+//! its `org.gnome.Mutter.IdleMonitor` D-Bus service instead.
 
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -25,25 +33,102 @@ struct WaylandIdle {
 }
 
 pub fn system_idle() -> Option<Duration> {
-    resolve_idle(
-        std::env::var_os("WAYLAND_DISPLAY").is_some(),
-        wayland_idle,
-        x11_idle,
-    )
-}
-
-/// Wayland wins when usable; a missing or failed Wayland watcher falls back to X11.
-fn resolve_idle(
-    wayland_display: bool,
-    wayland: impl FnOnce() -> Option<Duration>,
-    x11: impl FnOnce() -> Option<Duration>,
-) -> Option<Duration> {
-    if wayland_display {
-        if let Some(idle) = wayland() {
-            return Some(idle);
-        }
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        wayland_idle().or_else(mutter_idle)
+    } else {
+        None
     }
     x11()
+}
+
+/// As often as presence reads the idle time (`user_activity`), so no answer goes unread.
+const MUTTER_SAMPLE: Duration = Duration::from_secs(15);
+/// A busy gnome-shell must not stall the loop: a later answer counts as a failure.
+const MUTTER_TIMEOUT: Duration = Duration::from_secs(5);
+/// Calls in a row that may fail (a minute) before Mutter counts as gone: before its first answer
+/// asking stops, so a gnome-shell still busy at login does not turn the idle time off; after it
+/// the last answer is dropped. Until then the last answer stands.
+const MUTTER_TRIES: u32 = 4;
+
+#[derive(Default)]
+struct MutterIdle {
+    /// The idle time Mutter last reported.
+    sample: Option<Duration>,
+    answered: bool,
+    /// Failed calls in a row.
+    failures: u32,
+}
+
+fn mutter_idle() -> Option<Duration> {
+    static STATE: OnceLock<Arc<Mutex<MutterIdle>>> = OnceLock::new();
+    let state = STATE.get_or_init(|| {
+        let state = Arc::new(Mutex::new(MutterIdle::default()));
+        crate::runtime::handle().spawn(watch_mutter(state.clone()));
+        state
+    });
+    // The sample as Mutter gave it, not counted on between calls: Away may come up to one
+    // sample late, but a user who came back in another app is never shown Away for a moment.
+    // Mutter resets it on resume from suspend.
+    state.lock().ok()?.sample
+}
+
+async fn watch_mutter(state: Arc<Mutex<MutterIdle>>) {
+    let Ok(connection) = zbus::Connection::session().await else {
+        return;
+    };
+    let mut interval = tokio::time::interval(MUTTER_SAMPLE);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        let call = connection.call_method(
+            Some("org.gnome.Mutter.IdleMonitor"),
+            "/org/gnome/Mutter/IdleMonitor/Core",
+            Some("org.gnome.Mutter.IdleMonitor"),
+            "GetIdletime",
+            &(),
+        );
+        let idle = tokio::time::timeout(MUTTER_TIMEOUT, call)
+            .await
+            .ok()
+            .and_then(|reply| reply.ok())
+            .and_then(|reply| reply.body().deserialize::<u64>().ok())
+            .map(Duration::from_millis);
+        let Ok(mut state) = state.lock() else {
+            return;
+        };
+        state.answered |= idle.is_some();
+        state.failures = if idle.is_some() {
+            0
+        } else {
+            state.failures + 1
+        };
+        match next_sample(state.answered, state.failures, idle) {
+            MutterStep::Set(idle) => state.sample = Some(idle),
+            MutterStep::KeepLast => {}
+            MutterStep::Drop => state.sample = None,
+            MutterStep::Stop => return,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum MutterStep {
+    Set(Duration),
+    KeepLast,
+    Drop,
+    Stop,
+}
+
+/// A short failure keeps the last answer, so one slow reply does not hand presence back to input
+/// in the window alone. After [`MUTTER_TRIES`] failures in a row the answer is dropped and asking
+/// goes on; without any answer yet (another compositor) asking stops.
+fn next_sample(answered: bool, failures: u32, idle: Option<Duration>) -> MutterStep {
+    match idle {
+        Some(idle) => MutterStep::Set(idle),
+        None if failures < MUTTER_TRIES => MutterStep::KeepLast,
+        None if answered => MutterStep::Drop,
+        None => MutterStep::Stop,
+    }
 }
 
 fn wayland_idle() -> Option<Duration> {
@@ -264,5 +349,23 @@ mod tests {
         assert!(wayland_idle_from(&state, &start).is_some());
         assert!(wayland_idle_from(&state, &start).is_some());
         assert_eq!(attempts.get(), 3);
+    }
+
+    #[test]
+    fn a_short_mutter_failure_keeps_the_last_answer() {
+        let idle = Duration::from_secs(3);
+        assert_eq!(next_sample(true, 0, Some(idle)), MutterStep::Set(idle));
+        assert_eq!(next_sample(true, 1, None), MutterStep::KeepLast);
+        assert_eq!(
+            next_sample(true, MUTTER_TRIES - 1, None),
+            MutterStep::KeepLast
+        );
+        assert_eq!(next_sample(true, MUTTER_TRIES, None), MutterStep::Drop);
+    }
+
+    #[test]
+    fn without_mutter_asking_stops_after_the_first_tries() {
+        assert_eq!(next_sample(false, 1, None), MutterStep::KeepLast);
+        assert_eq!(next_sample(false, MUTTER_TRIES, None), MutterStep::Stop);
     }
 }

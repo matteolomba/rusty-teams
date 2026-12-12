@@ -20,12 +20,14 @@ const SEARCH_MIN_VISIBLE_WIDTH: f32 = 36.;
 const SEARCH_HEIGHT: f32 = 28.;
 const SEARCH_GAP: f32 = 8.;
 const SHORTCUT_MIN_WIDTH: f32 = 200.;
-const SEARCH_HINT: &str = "ui.chat.title.search_hint";
 const SHORTCUT_HINT: &str = "Ctrl K";
 const APP_ICON_SIZE: f32 = 18.;
 /// Frame of one macOS traffic light button (14 x 14 since macOS 26).
 const TRAFFIC_LIGHT_SIZE: f32 = 14.;
 const TRAFFIC_LIGHT_LEFT: f32 = 9.;
+/// Left inset that clears the macOS traffic lights in a window opened with [`window_options`].
+/// The same 80 px the title bar keeps free on macOS (`TITLE_BAR_LEFT_PADDING` in gpui-component).
+pub const TRAFFIC_LIGHTS_INSET: f32 = 80.;
 
 /// Base options for a window that renders a [`TitleBar`] of [`TITLE_BAR_HEIGHT`], with the macOS traffic lights centered in it.
 pub fn window_options() -> WindowOptions {
@@ -51,9 +53,17 @@ pub fn app_icon_image(app_icon: AppIcon) -> Arc<Image> {
         .clone()
 }
 
-fn mode_pill(label: &str) -> Div {
+fn mode_pill(label: &'static str) -> Div {
+    title_pill(label, theme::amber()).debug_selector(|| "shell/title-bar/mode-pill".into())
+}
+
+fn account_pill(account: &'static str) -> Div {
+    title_pill(account, theme::accent_text())
+        .debug_selector(|| "shell/title-bar/account-pill".into())
+}
+
+fn title_pill(label: &'static str, color: Hsla) -> Div {
     div()
-        .debug_selector(|| "shell/title-bar/mode-pill".into())
         .flex_none()
         .px(px(8.))
         .h(px(18.))
@@ -108,9 +118,9 @@ pub fn update_button(
             })
             .when(installing, |button| button.opacity(0.7))
             .child(if installing {
-                tr("ui.chat.title.restarting")
+                tr("shell.restarting")
             } else {
-                tr("ui.chat.title.restart_to_update")
+                tr("shell.restart_to_update")
             })
             .into_any_element(),
     )
@@ -145,6 +155,7 @@ struct Reserved {
 #[derive(IntoElement)]
 struct TitleBarRow {
     app_icon: AppIcon,
+    account: Option<&'static str>,
     mode_label: Option<&'static str>,
     controls: Vec<AnyElement>,
     on_search: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
@@ -156,6 +167,7 @@ struct TitleBarRow {
 /// which is a native caption control) goes through `on_window_should_close`.
 pub fn render_title_bar(
     app_icon: AppIcon,
+    account: Option<&'static str>,
     mode_label: Option<&'static str>,
     controls: impl IntoIterator<Item = AnyElement>,
     on_search: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -163,6 +175,7 @@ pub fn render_title_bar(
 ) -> impl IntoElement {
     TitleBarRow {
         app_icon,
+        account,
         mode_label,
         controls: controls.into_iter().collect(),
         on_search: Box::new(on_search),
@@ -202,7 +215,13 @@ fn search_box(
                 .flex_none()
                 .child(icon(IconName::Search, 14., theme::text_muted())),
         )
-        .child(div().flex_1().min_w_0().truncate().child(tr(SEARCH_HINT)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(tr("shell.search_hint")),
+        )
         .when(span.width >= SHORTCUT_MIN_WIDTH, |search| {
             search.child(
                 div()
@@ -247,6 +266,7 @@ impl RenderOnce for TitleBarRow {
                     .text_color(theme::text())
                     .child(app_base::APP_NAME),
             )
+            .children(self.account.map(account_pill))
             .children(self.mode_label.map(mode_pill));
         let trailing = h_flex()
             .debug_selector(|| "shell/title-bar/trailing".into())
@@ -344,6 +364,7 @@ mod tests {
                 )
                 .child(render_title_bar(
                     AppIcon::ALL[0],
+                    Some("work"),
                     Some("Demo"),
                     [
                         update_button(&UpdateStatus::Ready, move |_, _, _| {
@@ -380,6 +401,7 @@ mod tests {
             ("shell/title-bar/own-status", false),
             ("shell/title-bar/search", false),
             ("shell/title-bar/leading", true),
+            ("shell/title-bar/account-pill", true),
         ] {
             let Some(bounds) = window_cx.debug_bounds(selector) else {
                 found.push(format!("{selector} was not rendered"));

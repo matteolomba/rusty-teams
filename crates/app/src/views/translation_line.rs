@@ -3,11 +3,10 @@ use std::rc::Rc;
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::rows::MessageRow;
 use crate::theme;
 use crate::translation::TranslationLine;
-use app_base::ui_locale::tr_with;
 
 const LINE_SIZE: f32 = 11.;
 const LINE_GAP: f32 = 10.;
@@ -49,7 +48,7 @@ pub fn translation_line(
             .children(actions.map(|actions| {
                 line_link(
                     link_id("translate"),
-                    tr("ui.chat.translation.translate"),
+                    tr("translation.translate"),
                     theme::accent_text(),
                     actions.translate.clone(),
                 )
@@ -58,19 +57,19 @@ pub fn translation_line(
                 actions.never.clone().map(|never| {
                     line_link(
                         link_id("never"),
-                        tr_with("ui.chat.translation.never", &[("language", language)]),
+                        tr_with("translation.never", &[("language", language.as_str())]),
                         theme::text_muted(),
                         never,
                     )
                 })
             })),
-        TranslationLine::Working => base.child(tr("ui.chat.translation.working")),
+        TranslationLine::Working => base.child(tr("translation.working")),
         TranslationLine::Failed => {
-            base.child(tr("ui.chat.translation.failed"))
+            base.child(tr("translation.failed"))
                 .children(actions.map(|actions| {
                     line_link(
                         link_id("retry"),
-                        tr("ui.chat.message.retry"),
+                        tr("common.retry"),
                         theme::accent_text(),
                         actions.translate.clone(),
                     )
@@ -81,17 +80,17 @@ pub fn translation_line(
             showing_original,
         } => {
             let summary = match (language, showing_original) {
-                (_, true) => tr("ui.chat.translation.showing_original"),
+                (_, true) => tr("translation.showing_original"),
                 (Some(language), false) => tr_with(
-                    "ui.chat.translation.translated_from",
-                    &[("language", language)],
+                    "translation.translated_from",
+                    &[("language", language.as_str())],
                 ),
-                (None, false) => tr("ui.chat.translation.translated"),
+                (None, false) => tr("translation.translated"),
             };
             let toggle = if *showing_original {
-                tr("ui.chat.conversation.see_translation")
+                tr("translation.see_translation")
             } else {
-                tr("ui.chat.conversation.see_original")
+                tr("translation.see_original")
             };
             base.child(
                 h_flex()

@@ -56,6 +56,8 @@ pub(super) struct DriveState {
     pub(super) speaker_sources_seen: bool,
     pub(super) hard_deadline: Option<Instant>,
     pub(super) leave_at: Option<Instant>,
+    pub(super) restart_requested: bool,
+    pub(super) restart_attempted: bool,
     pub(super) reconnect_deadline: Option<Instant>,
     pub(super) next: Option<NextPeer>,
     pub(super) roster: Roster,
@@ -87,6 +89,7 @@ pub(super) struct DriveState {
     pub(super) recording_audio_only: bool,
     pub(super) recording_status: RecordingStatus,
     pub(super) bot_pending: bool,
+    pub(super) admit_notices: AdmitNotices,
     pub(super) consent_pending: bool,
     pub(super) room_watcher: RoomWatcher,
     pub(super) main_meeting_sent: bool,
@@ -114,7 +117,7 @@ pub(super) struct DriveState {
 #[allow(clippy::too_many_arguments, unused_mut)]
 pub(super) async fn prepare(
     inner: &Inner,
-    options: &CallOptions,
+    options: &mut CallOptions,
     timeline: &Timeline,
     plan: Plan,
     live: &mut Live,
@@ -146,6 +149,10 @@ pub(super) async fn prepare(
             Some((notification, attached)),
         ),
         None => {
+            let checked = control
+                .until_hangup(inner.confirm_callback_socket())
+                .await?;
+            timeline.record("Trouter checked", checked);
             let links = inner.callback_links();
             let participant = inner.participant(&uuid::Uuid::new_v4().to_string());
             let callbacks = inner.register_route(&links);
@@ -153,7 +160,10 @@ pub(super) async fn prepare(
         }
     };
     live.route_id = Some(links.call_id().to_owned());
-    timeline.record("Trouter connected", "callback socket ready");
+    // An outgoing call recorded its own check above; a ring proves the socket by arriving on it.
+    if incoming_media.is_some() {
+        timeline.record("Trouter connected", "callback socket ready");
+    }
 
     let thread_id = if matches!(spec, Some(CallSpec::Echo)) {
         let thread_id = control
@@ -167,9 +177,17 @@ pub(super) async fn prepare(
     } else {
         None
     };
-    let grant = control
-        .until_hangup(inner.relay.grant(&inner.session))
-        .await??;
+    let (grant, selection) = control
+        .until_hangup(async {
+            tokio::join!(
+                inner.relay.grant(&inner.session),
+                inner.relay.resolve_host(&options.relay_host),
+            )
+        })
+        .await?;
+    let grant = grant?;
+    options.relay_host = selection.host.clone();
+    timeline.record("relay host", selection.describe());
     timeline.record(
         "GET trap/tokens",
         format!("relay grant, expires in {} s", grant.expires_in_seconds),
@@ -675,6 +693,8 @@ pub(super) async fn prepare(
         speaker_sources_seen,
         hard_deadline,
         leave_at,
+        restart_requested: false,
+        restart_attempted: false,
         reconnect_deadline,
         next,
         roster,
@@ -706,6 +726,7 @@ pub(super) async fn prepare(
         recording_audio_only,
         recording_status,
         bot_pending,
+        admit_notices: AdmitNotices::default(),
         consent_pending,
         room_watcher,
         main_meeting_sent,

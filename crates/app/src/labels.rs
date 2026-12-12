@@ -1,18 +1,9 @@
 //! User-facing labels for enums owned by crates that cannot depend on the UI locale layer.
 
-use calling::NoiseSuppression;
 use chatsvc::sounds::{AlertSound, Ringtone, RingtoneCallType};
 
 use crate::i18n::tr;
 use crate::notify::rules::Corner;
-
-pub(crate) fn noise_suppression_label(level: NoiseSuppression) -> String {
-    tr(match level {
-        NoiseSuppression::Auto => "ui.settings.devices.noise_auto",
-        NoiseSuppression::Low => "ui.settings.devices.noise_low",
-        NoiseSuppression::Off => "ui.settings.devices.noise_off",
-    })
-}
 
 pub(crate) fn ringtone_label(ringtone: Ringtone) -> String {
     match ringtone {

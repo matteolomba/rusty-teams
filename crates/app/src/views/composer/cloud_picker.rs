@@ -8,12 +8,12 @@ use gpui_kit::*;
 use teams_core::{CloudFile, DriveEntry, DriveFolder, QuickSite};
 
 use crate::app_state::AppState;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::shared_tab::{entry_badge, modified_text};
 use crate::views::widgets::symbol;
-use app_base::ui_locale::tr_with;
+use crate::window_corners::WindowCorners as _;
 
 pub const CLOUD_PICKER_TAG: &str = "composer/cloud-picker";
 pub const ATTACH_CLOUD_LABEL: &str = "ui.chat.cloud.attach_label";
@@ -683,6 +683,7 @@ impl Render for CloudPicker {
             anchored().position(point(px(0.), px(0.))).child(
                 div()
                     .id("cloud-picker-backdrop")
+                    .window_corners(window, cx)
                     .track_focus(&self.focus_handle)
                     .w(viewport.width)
                     .h(viewport.height)

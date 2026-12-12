@@ -132,7 +132,7 @@ pub fn select(
         })
 }
 
-pub fn locked_select(value: String, meta: impl Into<SharedString>) -> Div {
+pub fn locked_select(value: String, meta: String) -> Div {
     h_flex()
         .w_full()
         .h(px(SELECT_HEIGHT))
@@ -141,10 +141,5 @@ pub fn locked_select(value: String, meta: impl Into<SharedString>) -> Div {
         .rounded(px(8.))
         .bg(theme::surface_raised())
         .text_color(theme::text_faint())
-        .child(select_body(
-            value,
-            Some(meta.into().to_string()),
-            false,
-            false,
-        ))
+        .child(select_body(value, Some(meta), false, false))
 }
