@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.8.0-rc.1] - 2026-12-12
+
+### Changed
+- Synced with upstream main through 50d734f4 (102 commits): per-locale files (en/de/es/fr/it/nl/pl/pt-BR) replace the single app.yml, fork Italian keys merged into en/de/it; 0.8.0 upstream features (Markdown/Mermaid preview, video clips in app, second account side by side, personal-account read-receipt gate, spell check).
+- Integrated upstream PRs #473, #472, #470, #469, #467, #466, #463, #462, #453, #451 (clean) and #399, #450, #166, #459, #437, #461, #351 (conflicts resolved).
+- Skipped: PR #454 (same scrolling fix as #383, already in upstream main), PR #407 (changes requested upstream), all draft PRs.
+
+
 ## [0.7.0-rc.12] - 2026-12-03
 
 ### Changed
