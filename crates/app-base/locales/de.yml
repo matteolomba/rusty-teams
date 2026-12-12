@@ -1036,12 +1036,12 @@ ui:
     agenda:
       respond: Antworten
     caption:
-      large: Groß
+      large: Gross
       medium: Mittel
       position: Position
       position_bottom: Unten
       position_top: Oben
-      size: Größe
+      size: Grösse
       small: Klein
     captions:
       failed: Live-Untertitel konnten nicht starten
@@ -1059,7 +1059,7 @@ ui:
     end:
       call_back: Zurückrufen
       call_dropped: Anruf abgebrochen
-      dismiss: Schließen
+      dismiss: Schliessen
       dropped_call_detail: Leider konnten wir Ihren Anruf nicht wiederherstellen. Prüfen Sie Ihre Internetverbindung und rufen Sie erneut an.
       dropped_meeting_detail: Leider konnten wir Sie nicht wieder in die Besprechung bringen. Prüfen Sie Ihre Internetverbindung und treten Sie erneut bei.
       rejoin: Erneut beitreten
@@ -1162,7 +1162,7 @@ ui:
       admit_all: Alle zulassen
       allow_camera: Kamera zulassen
       allow_mic: Mikrofon zulassen
-      close_list: Teilnehmerliste schließen
+      close_list: Teilnehmerliste schliessen
       disable_camera: Kamera deaktivieren
       disable_mic: Mikrofon deaktivieren
       in_this_call: In diesem Anruf
@@ -1287,7 +1287,7 @@ ui:
       unpin: Anheften aufheben
       whiteboard: Whiteboard
     transcript:
-      close: Transkript schließen
+      close: Transkript schliessen
       empty: Noch nichts gesagt. Gesprochenes erscheint hier.
       jump_latest: Zum Neuesten springen
       no_match: Kein Eintrag entspricht der Suche.
@@ -1506,7 +1506,7 @@ ui:
       translate: Übersetzen
       unknown: Unbekannt
     copilot:
-      close: "%{name} schließen"
+      close: "%{name} schliessen"
       failed: "%{name} konnte nicht antworten:"
       greeting: Hallo, wie kann ich helfen?
       message_named: Nachricht an %{name}
@@ -1533,8 +1533,8 @@ ui:
       unavailable: Nachrichten um diese herum sind in diesem Chat nicht verfügbar
     details:
       back: Zurück
-      close_channel: Kanaldetails schließen
-      close_chat: Chatdetails schließen
+      close_channel: Kanaldetails schliessen
+      close_chat: Chatdetails schliessen
       in_this_chat: In diesem Chat
       open_channel: Kanaldetails öffnen
       open_chat: Chatdetails öffnen
@@ -1594,7 +1594,7 @@ ui:
       heading_3: Überschrift 3
       no_highlight: Keine Hervorhebung
       paragraph: Absatz
-      size_large: Groß
+      size_large: Gross
       size_medium: Mittel
       size_small: Klein
     forward:
@@ -1761,7 +1761,7 @@ ui:
       no_chat: Noch kein Chat mit dieser Person
       read_only: "Schreibgeschützter Modus: Chat nicht erstellt"
     proposal:
-      large_images: Große Bilder werden als Dateien hochgeladen – prüfe den Entwurf und drücke Senden
+      large_images: Grosse Bilder werden als Dateien hochgeladen – prüfe den Entwurf und drücke Senden
       not_connected: noch nicht verbunden
       read_only: schreibgeschützter Modus
     proposal_failed: Senden fehlgeschlagen - %{reason}
@@ -1807,7 +1807,7 @@ ui:
       adjust_longer: Länger
       adjust_professional: Professionell
       button: Mit Copilot schreiben
-      close: Schließen
+      close: Schliessen
       custom_placeholder: Beschreibe die Anpassung, z. B. freundlicher formulieren
       customised: Angepasst
       disclaimer: KI-generierte Inhalte können falsch sein
@@ -1894,7 +1894,7 @@ ui:
     switcher:
       group_channels: Kanäle
       group_chats: Chats
-      hint_close: Esc zum Schließen
+      hint_close: Esc zum Schliessen
       hint_open: Eingabetaste zum Öffnen
       hint_select: Pfeiltasten zum Auswählen
       in_conversation: in %{conversation}
@@ -1961,12 +1961,12 @@ ui:
     choose_emoji: Emoji auswählen
     clear_message: Nachricht löschen
     clear_status_message_after: Statusnachricht löschen nach
-    close_shortcut: Schließen (Esc)
+    close_shortcut: Schliessen (Esc)
     collapse: Einklappen
     column_modified: Geändert
     column_modified_by: Geändert von
     column_name: Name
-    column_size: Größe
+    column_size: Grösse
     contact: Kontakt
     copied_file_path: Dateipfad kopiert
     copy_code: Code kopieren
@@ -2001,7 +2001,7 @@ ui:
     file_kind_pdf: PDF-Dokument
     file_kind_video: Video
     file_kind_word: Word-Dokument
-    file_too_large: "%{name} ist größer als %{max} MB."
+    file_too_large: "%{name} ist grösser als %{max} MB."
     files_later_notice: Dateien können hinzugefügt werden, sobald der Chat existiert.
     files_load_failed: "Die Dateien konnten nicht geladen werden: %{reason}"
     filter_all: Alle
@@ -2013,12 +2013,12 @@ ui:
     fmt_code: Code
     fmt_code_block: Codeblock
     fmt_font_color: Schriftfarbe
-    fmt_font_size: Schriftgröße
+    fmt_font_size: Schriftgrösse
     fmt_highlight: Texthervorhebungsfarbe
-    fmt_indent: Einzug vergrößern
+    fmt_indent: Einzug vergrössern
     fmt_insert_table: Tabelle einfügen
     fmt_italic: Kursiv
-    fmt_large_text: Großer Text
+    fmt_large_text: Grosser Text
     fmt_link: Link
     fmt_more: Weitere Optionen
     fmt_normal_text: Normaler Text
@@ -2039,7 +2039,7 @@ ui:
     gifs_disabled_by_org: GIFs sind in deiner Organisation deaktiviert.
     gifs_load_failed: GIFs konnten nicht geladen werden.
     hide_formatting_options: Formatierungsoptionen ausblenden
-    hint_close: schließen
+    hint_close: schliessen
     hint_insert: einfügen
     hint_select: auswählen
     image_copied: Bild kopiert
@@ -2102,15 +2102,15 @@ ui:
     upload_failed: Hochladen fehlgeschlagen.
     uploading_percent: "Wird hochgeladen: %{percent} %"
     zoom: Zoom
-    zoom_default_size: Standardgröße
-    zoom_in: Vergrößern
-    zoom_in_shortcut: Vergrößern (Ctrl +)
+    zoom_default_size: Standardgrösse
+    zoom_in: Vergrössern
+    zoom_in_shortcut: Vergrössern (Ctrl +)
     zoom_maximum: Maximaler Zoom
     zoom_minimum: Minimaler Zoom
     zoom_out: Verkleinern
     zoom_out_shortcut: Verkleinern (Ctrl -)
     zoom_reset: Zoom zurücksetzen
-    zoomed_in: Vergrößert
+    zoomed_in: Vergrössert
     zoomed_out: Verkleinert
   notify:
     activity:
@@ -2196,7 +2196,7 @@ ui:
       from_session: aus Sitzung
       hint_api_key: In der lokalen App-Datenbank gespeichert. Bei Ollama kann das Feld leer bleiben.
       hint_api_key_saved: Ein Schlüssel ist gespeichert. Neuen eingeben, um ihn zu ersetzen. Bei Ollama kann das Feld leer bleiben.
-      hint_base_url: OpenAI-kompatibel, einschließlich /v1.
+      hint_base_url: OpenAI-kompatibel, einschliesslich /v1.
       hint_command: Der Prompt geht an stdin, sofern der Befehl nicht {prompt} enthält.
       hint_extra_args: Wird nach dem Agent-Befehl angehängt.
       hint_installed_models: Vom Endpunkt geladen. Die Auswahl füllt Modell.
@@ -2247,7 +2247,7 @@ ui:
       density_detail: Kompaktere Chats und mehr sichtbare Nachrichten
       enter_detail: Diese Einstellung gilt nicht, wenn die Nachrichtenformatierung aktiv ist.
       list_caption: CHATLISTE
-      receipts_detail: Andere sehen, wann Sie ihre Nachrichten gelesen haben, und Sie sehen, wann Ihre gelesen wurden. Schließen und öffnen Sie Chatfenster erneut, damit die Einstellung dort wirkt.
+      receipts_detail: Andere sehen, wann Sie ihre Nachrichten gelesen haben, und Sie sehen, wann Ihre gelesen wurden. Schliessen und öffnen Sie Chatfenster erneut, damit die Einstellung dort wirkt.
     common:
       copied: Kopiert
       copy: Kopieren
@@ -2419,7 +2419,7 @@ ui:
       recap: Rückblick
       shared: Geteilt
     toast:
-      close: schließen
+      close: schliessen
       hide_all: Alle ausblenden
       mention: Erwähnung
       more_waiting: "%{count} weitere warten"
