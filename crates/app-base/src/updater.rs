@@ -352,15 +352,18 @@ pub fn current_paths() -> Option<UpdatePaths> {
         .map(|exe| UpdatePaths::beside(&exe))
 }
 
-pub fn install_and_relaunch(paths: &UpdatePaths) -> Result<(), String> {
+/// `open_link` is a message link still waiting for its chat; the new version opens it.
+pub fn install_and_relaunch(paths: &UpdatePaths, open_link: Option<&str>) -> Result<(), String> {
     if !self_update_allowed() {
         return Err("aggiornamento automatico non disponibile per questa installazione".to_owned());
     }
     crate::release_feed::verify_staged(paths)?;
+    crate::release_signature::verify_file(&paths.update_exe)?;
     let files = RealFileSystem;
     let undo = apply_plan(&files, &swap_plan(paths))?;
+    let added = open_link.map(|link| (crate::orgs::OPEN_LINK_FLAG, link));
     match Command::new(&paths.exe)
-        .args(std::env::args_os().skip(1))
+        .args(crate::start_flags::current_restart_arguments(added))
         .env(RELAUNCH_ENV, std::process::id().to_string())
         .spawn()
     {
