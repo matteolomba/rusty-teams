@@ -1,5 +1,5 @@
-use app_base::updater::UpdateMode;
 use app_base::ui_locale::tr_with;
+use app_base::updater::UpdateMode;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::Button,

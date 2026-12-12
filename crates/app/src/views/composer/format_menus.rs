@@ -466,7 +466,9 @@ impl Composer {
                     .cursor_pointer()
                     .hover(|row| row.bg(theme::popup_hover())),
             )
-            .on_click(cx.listener(move |this, _, window, cx| this.apply_font_size(size, window, cx)))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.apply_font_size(size, window, cx)),
+            )
             .child(tr(*label))
         });
         v_flex()

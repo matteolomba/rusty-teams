@@ -1124,9 +1124,8 @@ mod picture_layout_tests {
     use std::sync::Arc;
 
     use gpui_kit::{
-        Context, ImageSource, InteractiveElement as _, IntoElement,
-        ParentElement as _, Render, RenderImage, Size, Styled as _, TestAppContext,
-        VisualTestContext, Window, div, img, px,
+        Context, ImageSource, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+        RenderImage, Size, Styled as _, TestAppContext, VisualTestContext, Window, div, img, px,
     };
 
     use super::{IMAGE_MAX_AUTO_HEIGHT, PictureFit, image_frame};
