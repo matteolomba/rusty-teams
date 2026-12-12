@@ -232,6 +232,12 @@ settings:
     never_translate: Non tradurre mai i messaggi in queste lingue
     agents_mcp: Abilita Agent e MCP
     agents_mcp_detail: Disattivato per impostazione predefinita. Attiva la sezione Agent e il server MCP locale solo su Sua richiesta
+    spellcheck: Controllo ortografico
+    spellcheck_detail: Sottolinea le parole errate nella casella di composizione
+    spellcheck_languages: Lingue
+    spellcheck_languages_detail: "I dizionari mancanti vengono scaricati da GitHub (wooorm/dictionaries)"
+    spellcheck_download_failed: "Download non riuscito: %{languages}"
+    spellcheck_downloading: "%{language} (download in corso...)"
     update_mode: Modalità aggiornamenti
     update_mode_detail: Scelga se Rusty Teams cerca aggiornamenti, chiede o rimanda solo alle release
   notifications:

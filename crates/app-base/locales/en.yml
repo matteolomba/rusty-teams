@@ -106,6 +106,7 @@ settings:
     sound: SOUND
     text: TEXT
     updates: UPDATES
+    spellcheck: SPELL CHECK
   calendar:
     section_google: GOOGLE
     section_caldav: CALDAV
@@ -234,6 +235,12 @@ settings:
     agents_mcp_detail: Off by default. Turns on the Agents section and the local MCP server only when you ask for them
     update_mode: Update mode
     update_mode_detail: Choose whether Rusty Teams checks for updates, asks, or only links to releases
+    spellcheck: Spell check
+    spellcheck_detail: Underline misspelled words in the compose box
+    spellcheck_languages: Languages
+    spellcheck_languages_detail: Dictionaries the system lacks are downloaded from GitHub (wooorm/dictionaries)
+    spellcheck_download_failed: "Couldn't download: %{languages}"
+    spellcheck_downloading: "%{language} (downloading...)"
   notifications:
     flash_taskbar: Flash taskbar when notifications are received
     flash_taskbar_detail: "On new messages, until you open the window"
@@ -1009,6 +1016,14 @@ composer:
   placeholder: Type a message
   message_to: "Message %{name}"
   reply_in_thread: Reply in thread
+  spelling:
+    no_suggestions: No suggestions
+    add_to_dictionary: Add to dictionary
+  menu:
+    cut: Cut
+    copy: Copy
+    paste: Paste
+    select_all: Select all
 typing:
   one_on_one: typing...
   named: "%{name} is typing..."
