@@ -1,0 +1,38 @@
+# Dependencies and vendored code — never ours, never worth a node
+node_modules/
+vendor/
+.venv/
+venv/
+__pycache__/
+.gradle/
+.dart_tool/
+Pods/
+.terraform/
+*.egg-info/
+.tox/
+.nox/
+
+# Build output and caches — regenerated, so a node here is stale by definition
+dist/
+build/
+out/
+target/
+coverage/
+htmlcov/
+.next/
+.turbo/
+.cache/
+graphify-out/
+
+# Lockfiles, minified bundles, snapshots — huge, and carry no structure to graph
+*.lock
+*.min.js
+*.map
+__snapshots__/
+
+# Binaries and media
+*.png
+*.jpg
+*.svg
+*.pdf
+*.zip

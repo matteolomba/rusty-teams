@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.8.0-rc.2] - 2026-12-13
+
+### Fixed
+- Merged upstream main (2026-12-13): a message with thousands of nested lists no longer crashes the app (#474), Firefox keeps the sign-in session across app restarts on Linux (#448).
+
+
 ## [0.8.0-rc.1] - 2026-12-12
 
 ### Changed
