@@ -1375,6 +1375,23 @@ mod re_offer_tests {
             .unwrap()
         }
 
+        async fn hold_offer(&self, hold: bool, held_mid: Option<&str>) -> (String, SignaledOffer) {
+            build_same_peer_offer(
+                &self.peer,
+                &self.plan,
+                Layout::OneToOne,
+                hold,
+                false,
+                false,
+                &self.camera_mid,
+                held_mid,
+                None,
+                None,
+            )
+            .await
+            .unwrap()
+        }
+
         async fn accept(&mut self, browser_offer: &str, signaled: &SignaledOffer) {
             let mut answer = crate::sdp::parse(&signaled.sdp).unwrap();
             for media in &mut answer.media {
