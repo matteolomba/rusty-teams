@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.10.1-rc.1] - 2026-12-18
+
+### Changed
+- Synced with upstream main (319 commits, up to v0.11.0-nightly): per-locale catalogs extended, people calendars, table and call fixes; fork Italian coverage and maintenance choices kept.
+- Upstream ADRs kept; fork ADRs renumbered to 0051 (app-wide settings file) and 0052 (write windows).
+
+
 ## [0.8.0-rc.2] - 2026-12-13
 
 ### Fixed
