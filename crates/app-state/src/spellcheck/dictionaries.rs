@@ -74,9 +74,18 @@ fn locate_in(
         .or_else(|| own.and_then(|directory| existing(own_files(directory, language))))
 }
 
+fn is_set_line(line: &str) -> bool {
+    line.trim()
+        .strip_prefix("SET")
+        .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+}
+
 fn declared_encoding(aff: &[u8]) -> Option<&'static encoding_rs::Encoding> {
     aff.split(|byte| *byte == b'\n').find_map(|line| {
         let line = std::str::from_utf8(line).ok()?.trim();
+        if !is_set_line(line) {
+            return None;
+        }
         let label = line.strip_prefix("SET")?.trim();
         let label = label.to_ascii_lowercase();
         let label = match label.as_str() {
@@ -94,13 +103,7 @@ pub fn decode(aff: &[u8], dic: &[u8]) -> (String, String) {
     let (dic, _, _) = encoding.decode(dic);
     let aff = aff
         .lines()
-        .map(|line| {
-            if line.trim_start().starts_with("SET ") {
-                "SET UTF-8"
-            } else {
-                line
-            }
-        })
+        .map(|line| if is_set_line(line) { "SET UTF-8" } else { line })
         .collect::<Vec<_>>()
         .join("\n");
     (aff, dic.into_owned())
@@ -139,11 +142,28 @@ pub async fn download(language: &'static Language) -> Result<DictionaryFiles, St
     };
     let aff = fetch("aff").await?;
     let dic = fetch("dic").await?;
+    verify(&aff, language.sha256[0])?;
+    verify(&dic, language.sha256[1])?;
     std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     let files = own_files(&directory, language);
     write_atomically(&files.aff, &aff)?;
     write_atomically(&files.dic, &dic)?;
     Ok(files)
+}
+
+fn verify(bytes: &[u8], expected: &str) -> Result<(), String> {
+    use sha2::Digest as _;
+    let actual: String = sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "checksum mismatch: expected {expected}, got {actual}"
+        ))
+    }
 }
 
 fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -160,18 +180,25 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, locate_in, own_files};
+    use super::{decode, locate_in, own_files, verify};
     use crate::spellcheck::catalog::find;
 
     #[test]
     fn a_latin2_dictionary_reads_as_utf8() {
-        let aff = b"SET ISO8859-2\nTRY abc\n";
+        let aff = b"SET\tISO8859-2\nTRY abc\n";
         let dic = b"1\nzaj\xb1c\n";
         let (aff, dic) = decode(aff, dic);
         assert!(aff.starts_with("SET UTF-8\n"));
         assert_eq!(dic, "1\nzając\n");
         let dictionary = spellbook::Dictionary::new(&aff, &dic).expect("dictionary");
         assert!(dictionary.check("zając"));
+    }
+
+    #[test]
+    fn a_download_must_match_its_checksum() {
+        let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        assert!(verify(b"", empty).is_ok());
+        assert!(verify(b"tampered", empty).is_err());
     }
 
     #[test]

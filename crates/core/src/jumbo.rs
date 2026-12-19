@@ -6,8 +6,8 @@ pub const MAX_JUMBO_EMOJI: usize = 3;
 const EMOJI_ITEMTYPE: &str = "schema.skype.com/Emoji";
 const SKIN_TONES: std::ops::RangeInclusive<char> = '\u{1f3fb}'..='\u{1f3ff}';
 const BLOCKING_ELEMENTS: [&str; 4] = ["table", "attachment", "blockquote", "pre"];
-/// Insanely nested HTML is not a jumbo emoji: stop walking before the stack is exhausted.
-const MAX_EMOJI_DEPTH: u32 = 64;
+/// Deeper markup is not an emoji-only message; the cap keeps the recursion off the stack limit.
+const MAX_DEPTH: usize = 64;
 const IGNORED_CHARACTERS: [char; 5] = ['\u{a0}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{feff}'];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,7 +52,11 @@ pub fn jumbo_emoji(html: &str) -> Option<Vec<JumboEmoji>> {
         .then_some(found)
 }
 
-fn walk(element: ElementRef<'_>, scan: &mut Scan, depth: u32) {
+fn walk(element: ElementRef<'_>, scan: &mut Scan, depth: usize) {
+    if depth > MAX_DEPTH {
+        scan.blocked = true;
+        return;
+    }
     for child in element.children() {
         if scan.blocked {
             return;
@@ -78,16 +82,17 @@ fn walk(element: ElementRef<'_>, scan: &mut Scan, depth: u32) {
     }
 }
 
-fn visit_element(element: ElementRef<'_>, scan: &mut Scan, depth: u32) {
-    if depth > MAX_EMOJI_DEPTH {
-        scan.blocked = true;
-        return;
-    }
+fn visit_element(element: ElementRef<'_>, scan: &mut Scan, depth: usize) {
     let value = element.value();
     let is_emoji_image = value.name() == "img"
-        && value
-            .attr("itemtype")
-            .is_some_and(|itemtype| itemtype.contains(EMOJI_ITEMTYPE));
+        && value.attr("itemtype").is_some_and(|itemtype| {
+            itemtype.contains(EMOJI_ITEMTYPE)
+                || (itemtype == crate::emoticon_tags::CUSTOM_ITEMTYPE
+                    && value
+                        .attr("itemid")
+                        .and_then(chatsvc::custom_emoji)
+                        .is_some())
+        });
     match value.name() {
         "emoji" => {
             scan.content_follows();
@@ -103,7 +108,8 @@ fn visit_element(element: ElementRef<'_>, scan: &mut Scan, depth: u32) {
                 glyph: glyph(element),
             });
         }
-        "img" => scan.blocked = true,
+        // Graph customemoji uses a hosted image, not the itemid the jumbo row needs.
+        "img" | "customemoji" => scan.blocked = true,
         "br" => scan.break_pending = true,
         name if BLOCKING_ELEMENTS.contains(&name) => scan.blocked = true,
         _ => walk(element, scan, depth),
@@ -194,14 +200,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deeply_nested_html_is_not_a_jumbo_emoji_and_does_not_exhaust_the_stack() {
-        const WRAPPERS: usize = 20_000;
-        let html = format!(
-            "{}<emoji id=\"smile\" alt=\"🙂\"></emoji>{}",
-            "<span>".repeat(WRAPPERS),
-            "</span>".repeat(WRAPPERS)
-        );
-        assert_eq!(jumbo_emoji(&html), None);
+    fn deeply_nested_markup_is_not_jumbo_and_does_not_overflow() {
+        let html = "<span>".repeat(20_000) + "😀";
+        let nested = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || jumbo_emoji(&html))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(nested, None);
     }
 
     #[test]
@@ -235,6 +242,16 @@ mod tests {
         assert_eq!(
             jumbo_emoji(html),
             Some(vec![emoticon("smile", "🙂"), emoticon("heart", "❤️")])
+        );
+    }
+
+    #[test]
+    fn graph_custom_emoji_keep_the_whole_message_inline() {
+        let custom = r#"<customemoji alt="cat" source="https://graph.microsoft.com/v1.0/chats/c/messages/m/hostedContents/aWQ9/$value"></customemoji>"#;
+        assert_eq!(jumbo_emoji(&format!("🙂{custom}")), None);
+        assert_eq!(
+            jumbo_emoji(&format!("{custom}<emoji alt=\"🙂\"></emoji>")),
+            None
         );
     }
 

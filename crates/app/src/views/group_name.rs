@@ -13,9 +13,8 @@ use gpui_kit::*;
 
 use super::widgets::icon;
 use crate::app_state::AppState;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::theme;
-use app_base::ui_locale::tr_with;
 
 pub const GROUP_NAME_FORM: &str = "shell/islands/main/group-name-form";
 pub const GROUP_NAME_BUTTON: &str = "shell/islands/main/group-name-button";
@@ -30,17 +29,14 @@ const ICON_SIZE: f32 = 16.;
 
 pub fn problem_text(problem: TopicProblem) -> String {
     match problem {
-        TopicProblem::TooLong => {
-            let max = MAX_TOPIC_LENGTH.to_string();
-            tr_with("ui.chat.group.too_long", &[("max", &max)])
-        }
-        TopicProblem::InvalidCharacter => {
-            let character = INVALID_TOPIC_CHARACTER.to_string();
-            tr_with(
-                "ui.chat.group.invalid_character",
-                &[("character", &character)],
-            )
-        }
+        TopicProblem::TooLong => tr_with(
+            "group_name.too_long",
+            &[("max", &MAX_TOPIC_LENGTH.to_string())],
+        ),
+        TopicProblem::InvalidCharacter => tr_with(
+            "group_name.invalid_character",
+            &[("character", &INVALID_TOPIC_CHARACTER.to_string())],
+        ),
     }
 }
 
@@ -62,7 +58,7 @@ impl GroupNameForm {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder(tr(PLACEHOLDER));
+            let mut state = InputState::new(window, cx).placeholder(tr("group_name.placeholder"));
             state.set_value(title, window, cx);
             state
         });
@@ -125,7 +121,7 @@ impl Render for GroupNameForm {
                 div()
                     .text_size(px(LABEL_SIZE))
                     .text_color(theme::text_soft())
-                    .child(tr(FIELD_LABEL)),
+                    .child(tr("group_name.field_label")),
             )
             .child(Input::new(&self.input))
             .when_some(problem, |form, problem| {
@@ -175,7 +171,7 @@ pub fn group_name_button(
             Button::new("group-name-button")
                 .ghost()
                 .compact()
-                .tooltip(tr(BUTTON_TOOLTIP))
+                .tooltip(tr("group_name.button_tooltip"))
                 .debug_selector(|| GROUP_NAME_BUTTON.into())
                 .child(icon(IconName::Pencil, ICON_SIZE, theme::text_soft())),
         )
@@ -202,11 +198,9 @@ pub fn group_name_button(
 #[cfg(test)]
 mod tests {
     use super::{TopicProblem, problem_text};
-    use app_base::ui_locale::apply_locale;
 
     #[test]
     fn problems_use_the_teams_wording() {
-        apply_locale("en");
         assert_eq!(
             problem_text(TopicProblem::TooLong),
             "Your group name can't be longer than 250 characters."

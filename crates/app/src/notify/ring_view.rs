@@ -180,7 +180,7 @@ impl Render for RingView {
                                         div()
                                             .text_size(theme::text_small())
                                             .text_color(theme::amber())
-                                            .child(tr("ui.calls.ring.ends_current_call")),
+                                            .child(tr("notify.ends_current_call")),
                                     )
                                 })
                                 .child(

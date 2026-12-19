@@ -88,9 +88,7 @@ pub(super) fn tinted_chip(text: String, background: Hsla) -> Div {
 }
 
 fn cover(image: std::sync::Arc<RenderImage>) -> Img {
-    img(ImageSource::Render(image))
-        .size_full()
-        .object_fit(ObjectFit::Cover)
+    super::call_view::picture_filling(image).object_fit(ObjectFit::Cover)
 }
 
 fn speaker_video(
@@ -217,7 +215,7 @@ pub(super) fn controls_row(
                 theme::text(),
             )
             .size(px(CONTROL_SIZE))
-            .tooltip(|window, cx| Tooltip::new(tr("ui.calls.mini.back_to_call")).build(window, cx))
+            .tooltip(|window, cx| Tooltip::new(tr("calls.mini.back_to_call")).build(window, cx))
             .on_click(move |_, _, cx| on_back(cx)),
         )
         .child(leave_button(app, model, ids.leave, true))
@@ -293,7 +291,7 @@ impl Render for MiniWindowView {
                             &self.windows,
                             "call-mini-window-more-people",
                             IconName::Users,
-                            tr("ui.calls.share.show_more_people"),
+                            tr("calls.gallery.show_more_people"),
                         )
                         .size(px(CONTROL_SIZE)),
                     )

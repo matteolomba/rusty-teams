@@ -170,10 +170,10 @@ impl AddPeopleForm {
 
     fn history_options(&self, cx: &mut Context<Self>) -> Div {
         let form = cx.entity();
-        let option = |id: &'static str, label: &str, choice: HistoryChoice| {
+        let option = |id: &'static str, label: String, choice: HistoryChoice| {
             let form = form.clone();
             Radio::new(id)
-                .label(tr(label))
+                .label(tr(&label))
                 .checked(self.choice == choice)
                 .on_click(move |_, _, cx| form.update(cx, |form, cx| form.choose(choice, cx)))
         };
@@ -182,7 +182,7 @@ impl AddPeopleForm {
             .gap(px(OPTION_GAP))
             .child(option(
                 "add-people-no-history",
-                "ui.misc.dont_include_history",
+                tr("add_people.no_history"),
                 HistoryChoice::None,
             ))
             .child(
@@ -191,7 +191,7 @@ impl AddPeopleForm {
                     .items_center()
                     .child(option(
                         "add-people-some-history",
-                        "ui.misc.include_history_days",
+                        tr("add_people.some_history"),
                         HistoryChoice::Days,
                     ))
                     .child(
@@ -203,7 +203,7 @@ impl AddPeopleForm {
             )
             .child(option(
                 "add-people-all-history",
-                "ui.misc.include_all_history",
+                tr("add_people.all_history"),
                 HistoryChoice::All,
             ))
     }
@@ -256,7 +256,7 @@ pub fn open_add_people(
                     }),
             );
         dialog
-            .title(tr(TITLE))
+            .title(tr("add_people.title"))
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
             .footer(footer)

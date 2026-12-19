@@ -77,8 +77,7 @@ pub struct RecapView<'a> {
     pub now: DateTime<Utc>,
 }
 
-fn section(title: impl Into<SharedString>) -> Div {
-    let title: SharedString = title.into();
+fn section(title: String) -> Div {
     v_flex().w_full().flex_none().gap(px(10.)).child(
         div()
             .text_size(theme::text_label())
@@ -113,12 +112,12 @@ fn action(
 
 fn download_action(
     id: &'static str,
-    label: impl Into<String>,
+    label: String,
     download: RecapDownload,
     state: Option<&DownloadState>,
     run: &RecapRun,
 ) -> Button {
-    let label = label.into();
+    let label: String = label;
     let text = download_label(state)
         .map_or_else(|| label.clone(), |progress| format!("{label} - {progress}"));
     action(
@@ -189,7 +188,7 @@ fn recording_card(details: &RecordingDetails) -> Div {
             ),
         )
         .when(details.audio_only, |row| {
-            row.child(div().child(tr("ui.chat.recap.audio_only")))
+            row.child(div().child(tr("recap.audio_only")))
         });
     div()
         .relative()
@@ -216,12 +215,9 @@ fn recording_card(details: &RecordingDetails) -> Div {
 
 fn recording_section(view: &RecapView, run: &RecapRun) -> Div {
     let body = match view.details {
-        Load::Loading => muted(tr("ui.chat.recap.loading_recording")).into_any_element(),
+        Load::Loading => muted(tr("recap.loading_recording")).into_any_element(),
         Load::Failed(reason) => failure(
-            app_base::ui_locale::tr_with(
-                "ui.chat.recap.recording_unavailable",
-                &[("reason", reason.as_str())],
-            ),
+            tr_with("recap.recording_unavailable", &[("reason", &reason)]),
             run,
         ),
         Load::Ready(details) => {
@@ -249,14 +245,14 @@ fn recording_section(view: &RecapView, run: &RecapRun) -> Div {
                         .children(expiry)
                         .child(action(
                             "recap-play",
-                            tr("ui.chat.recap.play"),
+                            tr("recap.play"),
                             IconName::Play,
                             RecapCommand::Play,
                             run,
                         ))
                         .child(download_action(
                             "recap-download",
-                            tr("ui.chat.recap.download"),
+                            tr("text_viewer.download"),
                             RecapDownload::Recording,
                             view.recording_state,
                             run,
@@ -277,7 +273,7 @@ fn recording_section(view: &RecapView, run: &RecapRun) -> Div {
                 .into_any_element()
         }
     };
-    section(tr("ui.chat.recap.recording")).child(body)
+    section(tr("recap.recording")).child(body)
 }
 
 fn failure(reason: String, run: &RecapRun) -> AnyElement {
@@ -354,32 +350,29 @@ fn transcript_section(view: &RecapView, run: &RecapRun) -> Div {
         .gap(px(4.))
         .child(download_action(
             "recap-vtt",
-            tr("ui.chat.recap.download_vtt"),
+            tr("recap.download_vtt"),
             RecapDownload::Transcript(TranscriptFormat::Vtt),
             view.vtt_state,
             run,
         ))
         .child(download_action(
             "recap-docx",
-            tr("ui.chat.recap.download_docx"),
+            tr("recap.download_docx"),
             RecapDownload::Transcript(TranscriptFormat::Docx),
             view.docx_state,
             run,
         ));
     let body = match view.transcript {
-        Load::Loading => muted(tr("ui.chat.recap.loading_transcript")).into_any_element(),
+        Load::Loading => muted(tr("recap.loading_transcript")).into_any_element(),
         Load::Failed(reason) => failure(
-            app_base::ui_locale::tr_with(
-                "ui.chat.recap.transcript_unavailable",
-                &[("reason", reason.as_str())],
-            ),
+            tr_with("recap.transcript_unavailable", &[("reason", &reason)]),
             run,
         ),
         Load::Ready(turns) if turns.is_empty() => muted(no_transcript()).into_any_element(),
         Load::Ready(turns) => {
             let matches = matching_turns(turns, view.query);
             let list = if matches.is_empty() {
-                muted(tr("ui.chat.recap.no_lines_match")).into_any_element()
+                muted(tr("recap.no_lines")).into_any_element()
             } else {
                 v_flex()
                     .w_full()
@@ -410,9 +403,7 @@ fn transcript_section(view: &RecapView, run: &RecapRun) -> Div {
                 .into_any_element()
         }
     };
-    section(tr("ui.chat.recap.transcript"))
-        .child(downloads)
-        .child(body)
+    section(tr("recap.transcript")).child(downloads).child(body)
 }
 
 fn attendance_row(record: &AttendanceRecord, offset: FixedOffset) -> Div {
@@ -453,19 +444,19 @@ fn attendance_header() -> Div {
         .gap(px(12.))
         .text_size(theme::text_caption())
         .text_color(theme::text_faint())
-        .child(cell(tr("ui.chat.recap.column_name"), NAME_COLUMN))
-        .child(cell(tr("ui.chat.recap.column_joined"), ATTENDANCE_COLUMN))
-        .child(cell(tr("ui.chat.recap.column_left"), ATTENDANCE_COLUMN))
-        .child(cell(tr("ui.chat.recap.column_duration"), ATTENDANCE_COLUMN))
+        .child(cell(tr("recap.name"), NAME_COLUMN))
+        .child(cell(tr("recap.joined"), ATTENDANCE_COLUMN))
+        .child(cell(tr("recap.left"), ATTENDANCE_COLUMN))
+        .child(cell(tr("recap.duration"), ATTENDANCE_COLUMN))
 }
 
 fn attendance_section(view: &RecapView, offset: FixedOffset) -> Div {
     let body = match view.attendance {
-        Load::Loading => muted(tr("ui.chat.recap.loading_attendance")).into_any_element(),
+        Load::Loading => muted(tr("recap.loading_attendance")).into_any_element(),
         Load::Failed(_) => muted(attendance_failed()).into_any_element(),
         Load::Ready(Attendance::TurnedOff) => muted(attendance_off()).into_any_element(),
         Load::Ready(Attendance::Report(records)) if records.is_empty() => {
-            muted(tr("ui.chat.recap.no_attendees")).into_any_element()
+            muted(tr("recap.no_attendees")).into_any_element()
         }
         Load::Ready(Attendance::Report(records)) => v_flex()
             .w_full()
@@ -474,7 +465,7 @@ fn attendance_section(view: &RecapView, offset: FixedOffset) -> Div {
             .children(records.iter().map(|record| attendance_row(record, offset)))
             .into_any_element(),
     };
-    section(tr("ui.chat.recap.attendance")).child(body)
+    section(tr("recap.attendance")).child(body)
 }
 
 fn files_section(view: &RecapView) -> Option<Div> {
@@ -489,7 +480,7 @@ fn files_section(view: &RecapView) -> Option<Div> {
                     .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text())
-                    .child(tr("ui.chat.recap.files")),
+                    .child(tr("recap.files")),
             )
             .children(view.files.iter().enumerate().map(|(index, item)| {
                 let label = view.file_labels.get(index).cloned().flatten();

@@ -117,7 +117,7 @@ fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
         author: record
             .sender_name
             .clone()
-            .unwrap_or_else(|| tr("ui.misc.unknown_person")),
+            .unwrap_or_else(|| tr("common.unknown")),
         excerpt: reply_excerpt(&record),
     });
     let outgoing = outgoing_for(&entry, quote, destination);

@@ -154,23 +154,14 @@ pub async fn list_models(profile: &AgentProfile) -> Result<Vec<String>, String> 
     Ok(names)
 }
 
-pub async fn probe_backend(profile: &AgentProfile) -> Result<String, String> {
-    let names = list_models(profile).await?;
-    Ok(match names.len() {
-        1 => names[0].clone(),
-        2..=4 => names.join(", "),
-        count => format!("{count} models"),
-    })
-}
-
-fn models_endpoint(profile: &AgentProfile) -> Result<(String, String, bool), ChatError> {
+fn models_endpoint(profile: &AgentProfile) -> Result<(String, String, bool), String> {
     match &profile.backend {
         AgentBackend::OpenAi {
             base_url, api_key, ..
         } => Ok((models_url(base_url), api_key.clone(), false)),
         AgentBackend::Anthropic { api_key, .. } => {
             if api_key.trim().is_empty() {
-                return Err(ChatError::MissingAnthropicKey);
+                return Err(ChatError::MissingAnthropicKey.into());
             }
             Ok((
                 "https://api.anthropic.com/v1/models".to_owned(),
@@ -178,7 +169,7 @@ fn models_endpoint(profile: &AgentProfile) -> Result<(String, String, bool), Cha
                 true,
             ))
         }
-        AgentBackend::Command => Err(ChatError::CommandBackend),
+        AgentBackend::Command => Err(ChatError::CommandBackend.into()),
     }
 }
 

@@ -111,7 +111,9 @@ impl ConversationView {
         let state = self.app.read(cx);
         let engine = state.engine.clone().filter(|_| !state.mode.read_only);
         if engine.is_none() {
-            self.notice = Some(tr("ui.chat.scheduled.read_only"));
+            self.notice = Some(crate::i18n::tr(
+                "conversation.notice.read_only_nothing_changed",
+            ));
             cx.notify();
         }
         engine
@@ -130,7 +132,7 @@ impl ConversationView {
             return;
         };
         if self.in_feed() && self.has_subject(cx) {
-            self.notice = Some(tr("ui.chat.scheduled.post_subject"));
+            self.notice = Some(crate::i18n::tr("conversation.notice.schedule_post_subject"));
             self.composer
                 .update(cx, |composer, cx| composer.fail_schedule(cx));
             cx.notify();
@@ -189,14 +191,17 @@ impl ConversationView {
             self.close_new_post(cx);
         }
         self.rebuild(false, cx);
-        if !self.in_feed() {
+        if !self.feed_newest_first(cx) {
             self.scroller
                 .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
         }
     }
 
     fn fail_scheduling(&mut self, error: &str, cx: &mut Context<Self>) {
-        self.notice = Some(tr_with("ui.chat.scheduled.failed", &[("detail", error)]));
+        self.notice = Some(crate::i18n::tr_with(
+            "conversation.notice.schedule_failed",
+            &[("error", error)],
+        ));
         self.composer
             .update(cx, |composer, cx| composer.fail_schedule(cx));
         cx.notify();
@@ -248,7 +253,13 @@ impl ConversationView {
                 !draft.id.is_empty() && !self.scheduled_in_flight.contains(&draft.id)
             });
         if !changeable {
-            self.restore_unsent(&tr(SCHEDULED_EDIT_LOST_NOTICE), &outgoing, None, window, cx);
+            self.restore_unsent(
+                &crate::i18n::tr("conversation.notice.scheduled_edit_lost"),
+                &outgoing,
+                None,
+                window,
+                cx,
+            );
             return;
         }
         self.change_scheduled(

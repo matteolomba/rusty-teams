@@ -5,7 +5,7 @@ use store::{CalendarProvider, CalendarRef};
 
 use std::collections::HashMap;
 
-use app_base::format::{WeekdayWidth, clock_format, weekday_name};
+use app_base::format::{WeekdayWidth, clock_label, weekday_name};
 use chrono::{NaiveTime, Weekday};
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -17,6 +17,7 @@ use crate::app_state::AppState;
 use crate::call::calendar_prefs::{CalendarPrefs, DefaultView, TimeScale, WeekendWorkWeek};
 use crate::i18n::tr;
 use crate::theme;
+use app_base::format::clock_format;
 
 pub fn render_view(app: &Entity<AppState>, cx: &App) -> Div {
     let prefs = app.read(cx).calendar_prefs.clone();
@@ -635,14 +636,10 @@ fn work_time_select(
             } else {
                 wanted.end = time;
             }
-            Choice::new(
-                time.format(clock_format()).to_string(),
-                time == current,
-                move |cx| {
-                    let wanted = wanted.clone();
-                    app.update(cx, |state, cx| state.set_work_hours(wanted, cx));
-                },
-            )
+            Choice::new(clock_label(&time), time == current, move |cx| {
+                let wanted = wanted.clone();
+                app.update(cx, |state, cx| state.set_work_hours(wanted, cx));
+            })
         })
         .collect();
     select_with_width(
@@ -651,7 +648,7 @@ fn work_time_select(
         } else {
             "settings-calendar-work-end"
         },
-        current.format(clock_format()).to_string(),
+        clock_label(&current),
         TIME_SELECT_WIDTH,
         false,
         choices,

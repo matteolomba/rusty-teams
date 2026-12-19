@@ -2,17 +2,18 @@ use chatsvc::ForcedKind;
 
 use crate::status_choice::StatusDuration;
 pub use crate::status_choice::{STATUS_CHOICES, STATUS_DURATIONS, choice_label};
+use crate::ui_locale::tr;
 
 pub fn duration_target(forced: Option<ForcedKind>) -> Option<ForcedKind> {
     forced.filter(|kind| *kind != ForcedKind::Available)
 }
 
 pub fn reset_label() -> String {
-    crate::ui_locale::tr("ui.settings.tray.reset_status")
+    tr("status_menu.reset_status")
 }
 
 pub fn duration_menu_label() -> String {
-    crate::ui_locale::tr("ui.settings.tray.duration")
+    tr("status_menu.duration")
 }
 
 pub fn kind_id(kind: ForcedKind) -> &'static str {

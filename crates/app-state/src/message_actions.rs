@@ -184,9 +184,9 @@ impl AppState {
         let root_id = (entry.root_id != entry.message_id).then(|| entry.root_id.clone());
         self.run_chat_action(
             if saved {
-                "ui.chat.message.save"
+                app_base::ui_locale::tr("state.label.save")
             } else {
-                "ui.chat.message.unsave"
+                app_base::ui_locale::tr("state.label.unsave")
             },
             async move {
                 engine
@@ -270,7 +270,7 @@ impl AppState {
         self.store_pins(chat_id, updated, cx);
         let Some(engine) = engine_or_demo else {
             if channel {
-                self.raise_notice(app_base::ui_locale::tr(post_pin_notice(pinned)), None, cx);
+                self.raise_notice(app_base::ui_locale::tr(&post_pin_notice(pinned)), None, cx);
             }
             return;
         };
@@ -302,9 +302,9 @@ impl AppState {
         } else {
             self.run_chat_action(
                 if pinned {
-                    "ui.chat.channel_menu.pin"
+                    app_base::ui_locale::tr("state.label.pin")
                 } else {
-                    "ui.chat.channel_menu.unpin"
+                    app_base::ui_locale::tr("state.label.unpin")
                 },
                 call,
                 revert,
@@ -327,7 +327,7 @@ impl AppState {
             let link = teams_core::chat_message_link(conversation_id, message_id, None);
             cx.write_to_clipboard(ClipboardItem::new_string(link));
             self.raise_notice(
-                app_base::ui_locale::tr("ui.chat.menu.link_copied"),
+                app_base::ui_locale::tr("state.message.link_copied"),
                 None,
                 cx,
             );
@@ -340,20 +340,20 @@ impl AppState {
             let outcome = match receiver.await {
                 Ok(Ok(link)) => Ok(link),
                 Ok(Err(error)) => Err(short_error(&error)),
-                Err(_) => Err(app_base::ui_locale::tr("ui.chat.chat_actions.cancelled")),
+                Err(_) => Err(app_base::ui_locale::tr("state.cancelled")),
             };
             this.update(cx, |state, cx| match outcome {
                 Ok(link) => {
                     cx.write_to_clipboard(ClipboardItem::new_string(link));
                     state.raise_notice(
-                        app_base::ui_locale::tr("ui.chat.menu.link_copied"),
+                        app_base::ui_locale::tr("state.message.link_copied"),
                         None,
                         cx,
                     );
                 }
                 Err(reason) => state.raise_notice(
                     app_base::ui_locale::tr_with(
-                        "ui.chat.channel_menu.copy_failed",
+                        "state.message.copy_link_failed",
                         &[("reason", &reason)],
                     ),
                     None,
@@ -381,11 +381,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.mode.read_only {
-            self.raise_notice(
-                app_base::ui_locale::tr("ui.chat.forward.read_only"),
-                None,
-                cx,
-            );
+            self.raise_notice(app_base::ui_locale::tr("state.read_only.forward"), None, cx);
             return;
         }
         let mut records: Vec<MessageRecord> = message_ids
@@ -407,7 +403,7 @@ impl AppState {
                     author: record
                         .sender_name
                         .clone()
-                        .unwrap_or_else(|| app_base::ui_locale::tr("ui.chat.conversation.unknown")),
+                        .unwrap_or_else(|| app_base::ui_locale::tr("state.message.unknown_author")),
                     time: forward_time(record.created_at, now),
                     text: message_text(record),
                 })

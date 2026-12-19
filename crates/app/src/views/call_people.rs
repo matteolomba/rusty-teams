@@ -50,15 +50,15 @@ pub fn people_button(app: &Entity<AppState>, open: bool, raised_hands: usize) ->
     tool_face(
         "call-people",
         IconName::Users,
-        tr("calls.meeting.people"),
+        tr("calls.people.title"),
         open,
     )
     .relative()
     .tooltip(move |window, cx| {
         Tooltip::new(if open {
-            tr("ui.calls.people.close_list")
+            tr("calls.people.close_list")
         } else {
-            tr("ui.calls.people.show")
+            tr("calls.people.show")
         })
         .build(window, cx)
     })
@@ -85,7 +85,7 @@ pub fn lock_chip(model: &CallModel) -> Option<AnyElement> {
             .text_size(theme::text_small())
             .font_weight(FontWeight::SEMIBOLD)
             .child(icon(IconName::Lock, 13., dark_text()))
-            .child(tr("ui.calls.people.locked"))
+            .child(tr("calls.people.locked"))
             .into_any_element()
     })
 }
@@ -109,9 +109,9 @@ pub fn lock_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEleme
             .text_color(theme::text())
             .text_size(theme::text_label())
             .font_weight(FontWeight::SEMIBOLD)
-            .child(tr("ui.calls.people.locked_banner"))
+            .child(tr("calls.people.locked_detail"))
             .child(
-                pill("call-lock-unlock", tr("ui.calls.people.unlock"), false).on_click(
+                pill("call-lock-unlock", tr("calls.people.unlock"), false).on_click(
                     move |_, _, cx| app.update(cx, |state, cx| state.set_call_lock(false, cx)),
                 ),
             )
@@ -134,15 +134,15 @@ fn people_menu(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
     );
     popup
         .item(
-            PopupMenuItem::new(tr("ui.calls.people.mute_all"))
+            PopupMenuItem::new(tr("calls.people.mute_all"))
                 .icon(IconName::MicOff)
                 .on_click(move |_, _, cx| mute_app.update(cx, |state, cx| state.mute_all_call(cx))),
         )
         .item(
             PopupMenuItem::new(if capability.locked {
-                tr("ui.calls.people.unlock_meeting")
+                tr("calls.people.unlock_meeting")
             } else {
-                tr("ui.calls.people.lock_meeting")
+                tr("calls.people.lock_meeting")
             })
             .icon(if capability.locked {
                 IconName::LockOpen
@@ -155,9 +155,9 @@ fn people_menu(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
         )
         .item(
             PopupMenuItem::new(if capability.attendee_mic_off {
-                tr("ui.calls.people.allow_mic")
+                tr("calls.people.allow_attendee_mic")
             } else {
-                tr("ui.calls.people.disable_mic")
+                tr("calls.people.disable_attendee_mic")
             })
             .icon(IconName::MicOff)
             .on_click(move |_, _, cx| {
@@ -172,9 +172,9 @@ fn people_menu(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
         )
         .item(
             PopupMenuItem::new(if capability.attendee_camera_off {
-                tr("ui.calls.people.allow_camera")
+                tr("calls.people.allow_attendee_camera")
             } else {
-                tr("ui.calls.people.disable_camera")
+                tr("calls.people.disable_attendee_camera")
             })
             .icon(IconName::VideoOff)
             .on_click(move |_, _, cx| {
@@ -189,7 +189,7 @@ fn people_menu(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
         )
         .separator()
         .item(
-            PopupMenuItem::new(tr("ui.calls.people.meeting_options_ellipsis"))
+            PopupMenuItem::new(tr("calls.people.meeting_options_menu"))
                 .icon(IconName::Settings)
                 .on_click(move |_, _, cx| {
                     options_app.update(cx, |state, cx| state.open_meeting_options(cx))
@@ -220,7 +220,7 @@ fn panel_header(app: &Entity<AppState>, model: &CallModel, count: usize) -> Div 
                 .text_size(px(15.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(tr_with(
-                    "ui.calls.people.panel_title",
+                    "calls.people.people_count",
                     &[("count", &count.to_string())],
                 )),
         )
@@ -239,7 +239,7 @@ fn panel_header(app: &Entity<AppState>, model: &CallModel, count: usize) -> Div 
                     .icon(IconName::Ellipsis)
                     .ghost()
                     .xsmall()
-                    .tooltip(tr("ui.calls.people.more"))
+                    .tooltip(tr("calls.people.more"))
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
                         people_menu(popup, &menu_app, &menu_model)
                     }),
@@ -256,9 +256,7 @@ fn panel_header(app: &Entity<AppState>, model: &CallModel, count: usize) -> Div 
                 .rounded(px(7.))
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::row_hover()))
-                .tooltip(|window, cx| {
-                    Tooltip::new(tr("ui.calls.people.close_list")).build(window, cx)
-                })
+                .tooltip(|window, cx| Tooltip::new(tr("calls.people.close_list")).build(window, cx))
                 .child(icon(IconName::Close, 14., theme::text_muted()))
                 .on_click(move |_, _, cx| {
                     close_app.update(cx, |state, cx| state.toggle_call_people(cx))
@@ -331,7 +329,7 @@ fn person_row(
             .flatten()
     });
     let subtitle = if row.ringing {
-        Some(tr("ui.calls.tile.ringing"))
+        Some(tr("calls.people.ringing"))
     } else {
         row.label.clone()
     };
@@ -398,7 +396,7 @@ fn person_row(
                             .ghost()
                             .xsmall()
                             .size(px(MORE_SIZE))
-                            .tooltip(tr("ui.calls.people.more"))
+                            .tooltip(tr("calls.people.more"))
                             .dropdown_menu_with_anchor(
                                 Anchor::TopRight,
                                 move |popup, _, _| {
@@ -428,7 +426,7 @@ fn lobby_section(
     }
     let admit_all_app = app.clone();
     let action = Button::new("call-people-admit-all")
-        .label(tr("ui.calls.people.admit_all"))
+        .label(tr("calls.people.admit_all"))
         .ghost()
         .xsmall()
         .on_click(move |_, _, cx| {
@@ -440,7 +438,7 @@ fn lobby_section(
             .w_full()
             .child(section_header(
                 tr_with(
-                    "ui.calls.people.waiting_lobby",
+                    "calls.people.lobby_count",
                     &[("count", &sections.lobby.len().to_string())],
                 ),
                 Some(action),
@@ -515,7 +513,7 @@ pub fn people_panel(
     let lower_all = model.can_lower_hands().then(|| {
         let app = app.clone();
         Button::new("call-people-lower-all")
-            .label(tr("ui.calls.people.lower_all"))
+            .label(tr("calls.people.lower_all"))
             .ghost()
             .xsmall()
             .on_click(move |_, _, cx| app.update(cx, |state, cx| state.lower_all_call_hands(cx)))
@@ -538,7 +536,7 @@ pub fn people_panel(
         .when(!sections.hands.is_empty(), |list| {
             list.child(section_header(
                 tr_with(
-                    "ui.calls.people.raised_hands",
+                    "calls.people.hands_count",
                     &[("count", &sections.hands.len().to_string())],
                 ),
                 lower_all,
@@ -584,6 +582,17 @@ pub fn people_panel(
     )
 }
 
+/// The calling crate keeps English choice labels; the label doubles as the lookup key.
+fn choice_text(label: &str) -> String {
+    let slug = label
+        .to_lowercase()
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("_");
+    tr(&format!("calls.options.choice.{slug}"))
+}
+
 fn choice_label(choices: &[(&str, &str)], value: &str) -> String {
     let fallback = choices
         .iter()
@@ -626,7 +635,7 @@ fn choice_dropdown(
             for (wire, label) in choices {
                 let app = app.clone();
                 popup = popup.item(
-                    PopupMenuItem::new(*label)
+                    PopupMenuItem::new(choice_text(label))
                         .checked(*wire == current)
                         .on_click(move |_, _, cx| {
                             app.update(cx, |state, cx| {
@@ -681,7 +690,7 @@ fn options_fields(app: &Entity<AppState>, options: &MeetingOptions) -> Div {
         .w_full()
         .gap(px(6.))
         .child(option_row(
-            tr("ui.calls.options.bypass_lobby"),
+            tr("calls.options.bypass_lobby"),
             choice_dropdown(
                 "options-bypass",
                 app,
@@ -691,7 +700,7 @@ fn options_fields(app: &Entity<AppState>, options: &MeetingOptions) -> Div {
             ),
         ))
         .child(option_row(
-            tr("ui.calls.options.present"),
+            tr("calls.options.presenters"),
             choice_dropdown(
                 "options-present",
                 app,
@@ -701,13 +710,13 @@ fn options_fields(app: &Entity<AppState>, options: &MeetingOptions) -> Div {
             ),
         ))
         .child(option_row(
-            tr("ui.calls.options.allow_mic"),
+            tr("calls.options.attendee_mic"),
             switch_field("options-mic", app, options.attendee_mic, |options, on| {
                 options.attendee_mic = on
             }),
         ))
         .child(option_row(
-            tr("ui.calls.options.allow_camera"),
+            tr("calls.options.attendee_camera"),
             switch_field(
                 "options-camera",
                 app,
@@ -716,7 +725,7 @@ fn options_fields(app: &Entity<AppState>, options: &MeetingOptions) -> Div {
             ),
         ))
         .child(option_row(
-            tr("ui.calls.options.chat"),
+            tr("calls.options.chat"),
             choice_dropdown(
                 "options-chat",
                 app,
@@ -726,7 +735,7 @@ fn options_fields(app: &Entity<AppState>, options: &MeetingOptions) -> Div {
             ),
         ))
         .child(option_row(
-            tr("ui.calls.options.reactions"),
+            tr("calls.options.reactions"),
             switch_field(
                 "options-reactions",
                 app,
@@ -735,7 +744,7 @@ fn options_fields(app: &Entity<AppState>, options: &MeetingOptions) -> Div {
             ),
         ))
         .child(option_row(
-            tr("ui.calls.options.record_automatically"),
+            tr("calls.options.record"),
             switch_field(
                 "options-record",
                 app,
@@ -753,7 +762,7 @@ fn dialog_body(app: &Entity<AppState>, dialog: &OptionsDialog) -> Div {
             div()
                 .text_size(theme::text_label())
                 .text_color(theme::text_muted())
-                .child(tr("ui.calls.options.loading")),
+                .child(tr("calls.options.loading")),
         ),
         None => body,
     };
@@ -773,7 +782,7 @@ pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyEl
     let can_save = dialog.can_save();
     let save = Button::new("options-save")
         .label(if dialog.saving {
-            tr("ui.calls.options.saving")
+            tr("calls.options.saving")
         } else {
             tr("common.save")
         })
@@ -821,7 +830,7 @@ pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyEl
                         div()
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr("ui.calls.people.meeting_options")),
+                            .child(tr("calls.options.title")),
                     )
                     .child(dialog_body(app, dialog))
                     .child(

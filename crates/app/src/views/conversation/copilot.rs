@@ -9,18 +9,17 @@ use gpui_kit::*;
 use super::ConversationView;
 use crate::agents::message_context;
 use crate::app_state::Selection;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::render::{layout_card_blocks, render_blocks};
 use crate::runtime;
 use crate::theme;
 use crate::views::scroll_edge::with_top_edge;
 use crate::views::widgets::symbol;
-use app_base::ui_locale::tr_with;
 
 pub const COPILOT_PANE_TAG: &str = "shell/islands/copilot";
 const COPILOT_SCROLL_DIVIDER: &str = "shell/islands/copilot/divider-scroll";
 const COPILOT_NAME: &str = "Copilot";
-const GREETING: &str = "ui.chat.copilot.greeting";
+const GREETING: &str = "conversation.copilot.greeting";
 const LOGO_ASSET: &str = "symbols/copilot_color.svg";
 const LOCAL_ICON: &str = "smart_toy";
 const LOGO_BUTTON: f32 = 18.;
@@ -29,9 +28,9 @@ const INPUT_MIN_HEIGHT: f32 = 72.;
 const INPUT_RADIUS: f32 = 12.;
 const CHIP_RADIUS: f32 = 8.;
 const SUGGESTIONS: [&str; 3] = [
-    "ui.chat.copilot.suggestion_summarize",
-    "ui.chat.copilot.suggestion_open_items",
-    "ui.chat.copilot.suggestion_decisions",
+    "conversation.copilot.suggest_summary",
+    "conversation.copilot.suggest_open",
+    "conversation.copilot.suggest_decisions",
 ];
 const PANE_WIDTH: f32 = 400.;
 const ISLAND_RADIUS: f32 = 10.;
@@ -73,9 +72,9 @@ impl ConversationView {
     pub(super) fn copilot_label(&self, cx: &App) -> String {
         let name = writer_display_name(cx);
         if self.copilot.open {
-            tr_with("ui.chat.copilot.close", &[("name", &name)])
+            tr_with("conversation.copilot.close", &[("name", name.as_str())])
         } else {
-            tr_with("ui.chat.copilot.open", &[("name", &name)])
+            tr_with("conversation.copilot.open", &[("name", name.as_str())])
         }
     }
 
@@ -101,8 +100,8 @@ impl ConversationView {
         self.copilot.open = !self.copilot.open;
         if self.copilot.open && self.copilot.input.is_none() {
             let placeholder = tr_with(
-                "ui.chat.copilot.message_named",
-                &[("name", &writer_display_name(cx))],
+                "conversation.copilot.message_to",
+                &[("name", writer_display_name(cx).as_str())],
             );
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
             let subscription = cx.subscribe_in(
@@ -282,10 +281,10 @@ impl ConversationView {
                             .text_color(theme::text())
                             .cursor_pointer()
                             .hover(|chip| chip.bg(theme::row_hover()))
-                            .child(prompt_text.clone())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.ask_copilot(prompt_text.clone(), cx)
-                            }))
+                            .child(tr(prompt))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.ask_copilot(tr(prompt), cx)),
+                            )
                     }));
             v_flex()
                 .flex_1()
@@ -381,8 +380,8 @@ impl ConversationView {
                                         .size(px(BUTTON_SIZE))
                                         .rounded(px(8.))
                                         .tooltip(tr_with(
-                                            "ui.chat.copilot.close",
-                                            &[("name", &writer_display_name(cx))],
+                                            "conversation.copilot.close",
+                                            &[("name", writer_display_name(cx).as_str())],
                                         ))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.copilot.open = false;
@@ -404,15 +403,15 @@ fn writer_display_name(cx: &App) -> String {
 }
 
 fn working_message(name: &str) -> String {
-    tr_with("ui.chat.copilot.reading", &[("name", name)])
+    tr_with("conversation.copilot.reading", &[("name", name)])
 }
 
 fn failed_answer(name: &str) -> String {
-    tr_with("ui.chat.copilot.failed", &[("name", name)])
+    tr_with("conversation.copilot.failed", &[("name", name)])
 }
 
 fn unavailable_message(name: &str) -> String {
-    tr_with("ui.chat.copilot.unavailable", &[("name", name)])
+    tr_with("conversation.copilot.unavailable", &[("name", name)])
 }
 
 fn identity_mark(local: bool, size: f32, color: Hsla) -> AnyElement {

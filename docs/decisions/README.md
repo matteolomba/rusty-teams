@@ -23,7 +23,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0005](0005-screen-share-uses-the-system-picker.md) | Screen share uses the system picker |
 | [0006](0006-mic-path-matches-browser-teams.md) | The mic path matches Teams in the browser |
 | [0007](0007-local-agent-clis-beside-copilot.md) | Local agent CLIs sit beside Copilot |
-| [0008](0008-product-ui-locale-en-de.md) | Product UI is English and German (superseded by 0024) |
+| [0008](0008-product-ui-locale-en-de.md) | Product UI is English and German |
 | [0009](0009-bundled-google-oauth-client.md) | Bundled Google OAuth Desktop client |
 | [0010](0010-preferred-external-browser.md) | Preferred browser for links and Google OAuth |
 | [0011](0011-calendar-event-peek.md) | Calendar events open as a Teams-like peek |
@@ -38,10 +38,8 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0020](0020-macos-tray-and-close-to-tray.md) | macOS tray and close-to-tray match Linux |
 | [0021](0021-linux-packages.md) | Linux releases also ship an AppImage, a deb and an rpm |
 | [0022](0022-linux-parks-the-idle-teams-tab.md) | Linux parks the idle Teams tab in a Chromium browser |
-| [0023](0023-secrets-live-in-the-os-keyring.md) | Secrets live in the OS keyring, the cache is owner-only |
-| [0024](0024-product-ui-locale-italian.md) | Product UI also supports Italian |
-| [0025](0025-calendar-slot-selection-for-new-meetings.md) | Picking empty calendar slots for a new meeting |
-| [0026](0026-google-oauth-client-in-settings.md) | A saved Google OAuth client in Settings overrides the built-in client |
+| [0023](0023-calendar-slot-selection-for-new-meetings.md) | Picking empty calendar slots for a new meeting |
+| [0024](0024-google-oauth-client-in-settings.md) | A saved Google OAuth client in Settings overrides the built-in client |
 | [0025](0025-personal-teams-path.md) | Refuse personal accounts on the work path until Teams Free (#169) |
 | [0026](0026-linux-withdraws-notifications-of-read-chats.md) | Linux withdraws the notifications of a read chat from the desktop history |
 | [0027](0027-mic-gain-and-noise-suppression-are-separate.md) | Mic gain and noise suppression are separate switches |
@@ -56,6 +54,16 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0036](0036-linux-tray-icon-is-a-symbolic-glyph.md) | The Linux tray icon is a symbolic glyph |
 | [0037](0037-linux-call-follows-the-system-microphone-switch.md) | On Linux a call follows the system microphone switch |
 | [0038](0038-in-app-video-clips-use-libmpv.md) | In-app video clips use libmpv, loaded at runtime |
-| [0040](0040-app-wide-settings-file.md) | UI preferences of the computer live in app-settings.json |
+| [0040](0040-chat-list-resync-follows-live-updates.md) | The chat list resync follows live updates |
+| [0041](0041-guest-orgs-switch-in-place.md) | Guest orgs switch in place and stay loaded |
+| [0042](0042-macos-parks-the-idle-teams-tab.md) | macOS parks the idle Teams tab too |
+| [0043](0043-opus-sends-in-band-fec.md) | Our Opus encoder sends in-band FEC |
+| [0044](0044-macos-reopens-playout-on-output-format-change.md) | macOS reopens the playout when the output format changes |
+| [0045](0045-chromium-sign-in-browser-uses-a-debugging-pipe.md) | A Chromium sign-in browser talks DevTools over a pipe |
+| [0046](0046-capture-hook-runs-gain-and-noise-suppression.md) | The capture hook runs gain control and noise suppression |
+| [0047](0047-meeting-media-recovery.md) | Recover meeting media within the existing call |
+| [0050](0050-firefox-profile-exempts-teams-from-tracking-protection.md) | The Firefox profile exempts the Teams sites from tracking protection |
+| [0051](0051-app-wide-settings-file.md) | UI preferences of the computer live in app-settings.json |
+| [0052](0052-write-windows-belong-to-who-asked.md) | Write windows belong to whoever they were granted to |
 
-Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0032` replaces the "no rename" line of `0013`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).
+Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

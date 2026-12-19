@@ -1,7 +1,7 @@
 use chatsvc::{CalendarEvent, ResponseType};
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Utc};
 
-use crate::week_grid::is_effective_all_day;
+use crate::week_grid::{all_day_dates, is_effective_all_day};
 
 const JOIN_LEAD_MINUTES: i64 = 5;
 const AGENDA_DAYS: i64 = 7;
@@ -47,13 +47,13 @@ pub fn join_available(
 }
 
 pub fn response_label(response: ResponseType) -> String {
-    match response {
-        ResponseType::Organizer => app_base::ui_locale::tr("calendar.peek.organizer"),
-        ResponseType::Accepted => app_base::ui_locale::tr("calendar.peek.accepted"),
-        ResponseType::Tentative => app_base::ui_locale::tr("calendar.peek.tentative"),
-        ResponseType::Declined => app_base::ui_locale::tr("calendar.peek.declined"),
-        ResponseType::NotResponded => app_base::ui_locale::tr("ui.calls.agenda.respond"),
-    }
+    app_base::ui_locale::tr(match response {
+        ResponseType::Organizer => "calendar.peek.organizer",
+        ResponseType::Accepted => "calendar.peek.accepted",
+        ResponseType::Tentative => "calendar.peek.tentative",
+        ResponseType::Declined => "calendar.peek.declined",
+        ResponseType::NotResponded => "calls.model.respond",
+    })
 }
 
 pub fn day_heading(day: NaiveDate, today: NaiveDate) -> String {
@@ -79,14 +79,8 @@ fn time_label(event: &CalendarEvent, offset: FixedOffset) -> String {
     }
     format!(
         "{} - {}",
-        event
-            .start
-            .with_timezone(&offset)
-            .format(app_base::format::clock_format()),
-        event
-            .end
-            .with_timezone(&offset)
-            .format(app_base::format::clock_format())
+        app_base::format::clock_label(&event.start.with_timezone(&offset)),
+        app_base::format::clock_label(&event.end.with_timezone(&offset))
     )
 }
 
@@ -94,7 +88,7 @@ fn agenda_day(event: &CalendarEvent, today: NaiveDate, offset: FixedOffset) -> N
     // Flagged all-day (`date`) uses the UTC calendar date; midnight-span
     // dateTime events use the local calendar day.
     let start_day = if event.all_day {
-        event.start.date_naive()
+        all_day_dates(event, offset).0
     } else {
         event.start.with_timezone(&offset).date_naive()
     };

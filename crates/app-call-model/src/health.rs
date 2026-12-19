@@ -84,23 +84,26 @@ pub fn network_rows(sample: &HealthSample) -> Vec<(String, String)> {
     let label = |key: &str| app_base::ui_locale::tr(key);
     vec![
         (
-            label("ui.calls.health.packet_loss"),
+            crate::i18n::tr_static("calls.model.net_loss").to_owned(),
             format!(
                 "{}%",
                 app_base::format::decimal_label(sample.loss_percent, 1)
             ),
         ),
         (
-            label("ui.calls.health.round_trip"),
+            crate::i18n::tr_static("calls.model.net_round_trip").to_owned(),
             format!("{:.0} ms", sample.round_trip_ms),
         ),
         (
-            label("ui.calls.health.jitter"),
+            crate::i18n::tr_static("calls.model.net_jitter").to_owned(),
             format!("{:.0} ms", sample.jitter_ms),
         ),
-        (label("ui.calls.health.sent"), rate_text(sample.sent_kbps)),
         (
-            label("ui.calls.health.received"),
+            crate::i18n::tr_static("calls.model.net_sent").to_owned(),
+            rate_text(sample.sent_kbps),
+        ),
+        (
+            crate::i18n::tr_static("calls.model.net_received").to_owned(),
             rate_text(sample.received_kbps),
         ),
     ]
@@ -108,9 +111,9 @@ pub fn network_rows(sample: &HealthSample) -> Vec<(String, String)> {
 
 pub fn transport_text(health: &CallHealth) -> String {
     match health.transport.srtp_cipher.as_str() {
-        "" => app_base::ui_locale::tr("ui.calls.health.transport"),
+        "" => app_base::ui_locale::tr("calls.model.transport"),
         cipher => {
-            app_base::ui_locale::tr_with("ui.calls.health.transport_cipher", &[("cipher", cipher)])
+            app_base::ui_locale::tr_with("calls.model.transport_cipher", &[("cipher", cipher)])
         }
     }
 }
@@ -118,10 +121,10 @@ pub fn transport_text(health: &CallHealth) -> String {
 pub fn media_text(health: &CallHealth, peer_name: &str) -> Option<String> {
     match health.path {
         MediaPath::Direct => Some(app_base::ui_locale::tr_with(
-            "ui.calls.health.media_direct",
+            "calls.model.media_direct",
             &[("name", peer_name)],
         )),
-        MediaPath::Mixer => Some(app_base::ui_locale::tr("ui.calls.health.media_mixer")),
+        MediaPath::Mixer => Some(app_base::ui_locale::tr("calls.model.media_mixer")),
         MediaPath::Pending => None,
     }
 }

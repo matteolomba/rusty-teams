@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use chatsvc::{CreatedEvent, GoogleEventDraft, NewEvent};
+use chatsvc::{CreatedEvent, GoogleEventDraft, NewEvent, ShowAs};
+use store::account::Account;
 use store::{CalendarAccounts, CalendarProvider, CalendarRef, Store};
 
 use super::launcher::CallLauncher;
@@ -28,9 +29,9 @@ pub fn create_targets(accounts: &CalendarAccounts) -> Vec<CalendarRef> {
 
 /// Format a partial-failure notice when the join link exists but a target failed.
 pub fn partial_create_notice(join_url: &str, failed: &[String]) -> String {
-    format!(
-        "Meeting link ready, but calendar write failed for {}: {join_url}",
-        failed.join(", ")
+    app_base::ui_locale::tr_with(
+        "calls.meeting.partial_create",
+        &[("calendars", failed.join(", ").as_str()), ("url", join_url)],
     )
 }
 
@@ -38,6 +39,7 @@ pub async fn create_across_targets(
     launcher: Arc<CallLauncher>,
     draft: MeetingDraft,
     mut accounts: CalendarAccounts,
+    teams_account: Account,
     store: Arc<Store>,
 ) -> Result<CreateOutcome, String> {
     if !needs_join_first(&accounts) {
@@ -61,6 +63,7 @@ pub async fn create_across_targets(
     for target in targets {
         match write_target(
             launcher.as_ref(),
+            &teams_account,
             store.as_ref(),
             &mut accounts,
             &target,
@@ -115,6 +118,7 @@ fn finish_creation(
 
 async fn write_target(
     launcher: &CallLauncher,
+    teams_account: &Account,
     store: &Store,
     accounts: &mut CalendarAccounts,
     target: &CalendarRef,
@@ -136,13 +140,15 @@ async fn write_target(
             let mut draft = GoogleEventDraft::from(event);
             draft.join_url = Some(join_url.to_owned());
             crate::google_calendar_sync::insert_google_event(
+                teams_account,
                 store,
                 accounts,
                 &target.account_id,
                 calendar_id,
                 &draft,
             )
-            .await?;
+            .await
+            .map_err(|error| crate::google_calendar_sync::localize_error(&error))?;
             Ok(format!("google:{}:{}", target.account_id, calendar_id))
         }
         CalendarProvider::CalDav => {
@@ -151,7 +157,7 @@ async fn write_target(
                 .iter()
                 .map(|attendee| attendee.address.clone())
                 .collect();
-            let draft = crate::caldav_sync::draft_from_meeting(
+            let mut draft = crate::caldav_sync::draft_from_meeting(
                 &event.subject,
                 event.start,
                 event.end,
@@ -160,6 +166,7 @@ async fn write_target(
                 !outlook_invites,
                 event.repeat,
             );
+            draft.transparent = event.show_as == ShowAs::Free;
             crate::caldav_sync::insert_caldav_event(
                 accounts,
                 &target.account_id,

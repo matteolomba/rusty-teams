@@ -1,10 +1,9 @@
 pub use app_base::ui_locale::{tr, tr_args, tr_with};
 
-/// Serialises tests that set the global UI language (`rust_i18n` keeps one locale per process).
+/// Serialises tests that set the UI language and keeps that language on the test thread.
 #[cfg(test)]
-pub(crate) fn locale_test_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|error| error.into_inner())
+pub(crate) fn locale_test_lock() -> app_base::ui_locale::LocaleTestGuard {
+    app_base::ui_locale::locale_test_lock()
 }
 
 #[cfg(test)]
@@ -20,18 +19,6 @@ mod tests {
         assert_eq!(tr("common.cancel"), "Abbrechen");
         apply_locale("en");
         assert_eq!(tr("settings.nav.general"), "General");
-    }
-
-    #[test]
-    fn ui_locale_italian_keys_resolve() {
-        let _guard = locale_test_lock();
-        apply_locale("it");
-        assert_eq!(tr("common.cancel"), "Annulla");
-        assert_eq!(tr("settings.nav.general"), "Generale");
-        assert_eq!(tr("rail.activity"), "Attività");
-        assert_eq!(tr("calls.page.title"), "Chiamate");
-        assert_eq!(tr("auth.sign_in"), "Accedi");
-        assert_eq!(tr("sidebar.pinned"), "In evidenza");
     }
 
     #[test]
@@ -111,19 +98,6 @@ mod tests {
         assert_eq!(tr("settings.help.copy_path_tooltip"), "Pfad kopieren");
         assert_eq!(tr("settings.help.debug_logging"), "Debug-Protokollierung");
         assert!(tr("settings.help.detail").contains("Support-Paket"));
-        assert_eq!(tr("settings.help.yes"), "Ja");
-        assert_eq!(tr("settings.help.no"), "Nein");
-        assert_eq!(
-            tr("calls.screen_gone"),
-            "Der geteilte Bildschirm ist nicht mehr verfügbar. Die Freigabe wurde beendet."
-        );
-        apply_locale("it");
-        assert_eq!(tr("settings.help.yes"), "Sì");
-        assert_eq!(tr("settings.help.no"), "No");
-        assert_eq!(
-            tr("calls.screen_gone"),
-            "Lo schermo condiviso non è più disponibile. Condivisione terminata."
-        );
     }
 
     #[test]

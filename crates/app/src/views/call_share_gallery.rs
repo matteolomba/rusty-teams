@@ -54,7 +54,7 @@ pub(super) fn view_switch_button(
     windows: &Entity<CallWindows>,
     id: &'static str,
     glyph: IconName,
-    tooltip: impl Into<SharedString>,
+    tooltip: String,
 ) -> Stateful<Div> {
     let windows = windows.clone();
     let tooltip: SharedString = tooltip.into();
@@ -76,7 +76,7 @@ fn maximize_button(windows: &Entity<CallWindows>) -> Stateful<Div> {
         theme::text(),
     )
     .size(px(TITLE_BUTTON_SIZE))
-    .tooltip(|window, cx| Tooltip::new(tr("ui.calls.share.maximize_window")).build(window, cx))
+    .tooltip(|window, cx| Tooltip::new(tr("calls.gallery.maximize")).build(window, cx))
     .on_click(move |_, _, cx| {
         cx.stop_propagation();
         windows.update(cx, |windows, cx| windows.return_to_call(cx));
@@ -103,7 +103,7 @@ fn title_bar(windows: &Entity<CallWindows>) -> Div {
             windows,
             "call-gallery-speaker-only",
             IconName::User,
-            tr("ui.calls.share.show_speaker_only"),
+            tr("calls.gallery.show_speaker_only"),
         ))
         .child(maximize_button(windows))
 }

@@ -7,8 +7,18 @@ use crate::rows::reaction_glyph;
 
 const ORG_USER_PREFIX: &str = "8:orgid:";
 const CHANNEL_THREAD_TYPES: [&str; 2] = ["topic", "space"];
-const RECAP_READY: &str = "ui.notify.activity.recap_ready";
-const RECAP_READY_SUBJECT: &str = "ui.notify.activity.recap_ready_subject";
+const APP_TEMPLATES: [(&str, &str); 4] = [
+    ("recapIsReady", "state.activity.recap_ready"),
+    (
+        "recapIsReadyForFollowedMeetings",
+        "state.activity.recap_ready",
+    ),
+    ("recapIsReadyV2", "state.activity.recap_ready_subject"),
+    (
+        "recapIsReadyForFollowedMeetingsV2",
+        "state.activity.recap_ready_subject",
+    ),
+];
 
 pub fn feed_of(snapshot: &ActivitySnapshot, seen_locally_ms: i64) -> Feed {
     Feed::new(
@@ -80,14 +90,24 @@ fn entry_of(item: &ActivityItem) -> Entry {
 }
 
 fn app_title(item: &ActivityItem) -> Option<String> {
-    match item.activity_subtype.as_str() {
-        "recapIsReady" | "recapIsReadyForFollowedMeetings" => Some(tr(RECAP_READY)),
-        "recapIsReadyV2" | "recapIsReadyForFollowedMeetingsV2" => item
+    let (_, key) = APP_TEMPLATES
+        .iter()
+        .find(|(subtype, _)| *subtype == item.activity_subtype)?;
+    let mut title = app_base::ui_locale::tr(key);
+    let mut from = 0;
+    while let Some(offset) = title[from..].find("%{") {
+        let open = from + offset;
+        let close = open + title[open..].find('}')?;
+        let value = item
             .template_parameters
-            .get("subject")
-            .map(|subject| tr_with(RECAP_READY_SUBJECT, &[("subject", subject.trim())])),
-        _ => None,
+            .get(&title[open + 2..close])?
+            .trim()
+            .to_owned();
+        title.replace_range(open..=close, &value);
+        // Skip the inserted value: it is user content and may itself contain `%{`.
+        from = open + value.len();
     }
+    Some(title.trim().to_owned())
 }
 
 pub fn kind_of(item: &ActivityItem) -> Kind {
@@ -137,18 +157,18 @@ fn jump_target(item: &ActivityItem, kind: Kind) -> String {
 }
 
 fn preview_of(item: &ActivityItem) -> String {
-    match item.preview_template.as_str() {
-        "sentAFile" => return tr("ui.notify.activity.sent_file"),
-        "sentAnImage" => return tr("ui.notify.activity.sent_image"),
-        "sentACard" => return tr("ui.notify.activity.sent_card"),
+    let fixed = match item.preview_template.as_str() {
+        "sentAFile" => app_base::ui_locale::tr("state.activity.preview.sent_file"),
+        "sentAnImage" => app_base::ui_locale::tr("state.activity.preview.sent_image"),
+        "sentACard" => app_base::ui_locale::tr("state.activity.preview.sent_card"),
         "previewUnavailable" if item.preview.is_empty() => {
-            return tr("ui.notify.activity.preview_unavailable");
+            app_base::ui_locale::tr("state.activity.preview.unavailable")
         }
-        "deleted" => return tr("ui.notify.activity.deleted"),
-        "forwardedMessage" => return tr("ui.notify.activity.forwarded"),
-        "isMeeting" => return tr("ui.notify.activity.meeting"),
+        "deleted" => app_base::ui_locale::tr("state.activity.preview.deleted"),
+        "forwardedMessage" => app_base::ui_locale::tr("state.activity.preview.forwarded"),
+        "isMeeting" => app_base::ui_locale::tr("state.activity.preview.meeting"),
         "replyWithQuote" if item.preview.is_empty() => {
-            return tr("ui.notify.activity.replied_with_quote");
+            app_base::ui_locale::tr("state.activity.preview.reply_with_quote")
         }
         _ => {
             return item
@@ -157,7 +177,8 @@ fn preview_of(item: &ActivityItem) -> String {
                 .collect::<Vec<_>>()
                 .join(" ");
         }
-    }
+    };
+    fixed
 }
 
 #[cfg(test)]

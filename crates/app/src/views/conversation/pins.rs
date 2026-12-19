@@ -43,14 +43,20 @@ fn confirm_post_pin(
     let dialog = post_pin_dialog(pin);
     let (state, channel_id, message_id) =
         (state.clone(), channel_id.to_owned(), message_id.to_owned());
+    let (title, body, confirm_label) = (
+        dialog.title.clone(),
+        dialog.body.clone(),
+        dialog.confirm.clone(),
+    );
     window.open_alert_dialog(cx, move |alert, _, _| {
+        let confirm_label = confirm_label.clone();
         let (state, channel_id, message_id) =
             (state.clone(), channel_id.clone(), message_id.clone());
         let cancel = Button::new("post-pin-cancel")
             .label(tr("common.cancel"))
             .on_click(|_, window, cx| window.close_dialog(cx));
         let confirm = Button::new("post-pin-confirm")
-            .label(tr(dialog.confirm))
+            .label(tr(&dialog.confirm))
             .primary()
             .on_click(move |_, window, cx| {
                 state.update(cx, |state, cx| {
@@ -59,8 +65,8 @@ fn confirm_post_pin(
                 window.close_dialog(cx);
             });
         alert
-            .title(tr(dialog.title))
-            .description(tr(dialog.body))
+            .title(tr(&dialog.title))
+            .description(tr(&dialog.body))
             .footer(DialogFooter::new().child(cancel).child(confirm))
             .on_ok(|_, _, _| false)
     });

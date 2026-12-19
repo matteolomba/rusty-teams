@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Nederlands
 common:
+  copied: Gekopieerd
   cancel: Annuleren
   save: Opslaan
   close: Sluiten
@@ -92,7 +93,6 @@ settings:
     language: TAAL
     regional_format: REGIONALE NOTATIE
     theme: THEMA
-    app_icon: APP-PICTOGRAM
     appearance_and_sound: UITERLIJK EN GELUID
     sound: GELUID
   calendar:
@@ -210,6 +210,15 @@ settings:
     behavior_never: Nooit vertalen
     never_translate: Berichten in deze talen nooit vertalen
   notifications:
+    weekly_pause: "Wekelijkse pauze"
+    pause_detail: "Pauzeer meldingen op dit apparaat op de gekozen lokale tijden."
+    pause_days: "Dagen waarop de pauze begint"
+    pause_start: "Begintijd"
+    pause_end: "Eindtijd"
+    next_day: "Eindigt de volgende dag"
+    scheduled_now: "Geplande pauze actief"
+    end_manual: "Handmatige pauze beëindigen"
+    schedule_error: "Kan de wekelijkse pauze niet opslaan."
     flash_taskbar: Taakbalk laten knipperen bij meldingen
     flash_taskbar_detail: Bij nieuwe berichten, tot je het venster opent
     play_sounds: Geluiden afspelen bij meldingen
@@ -239,9 +248,6 @@ settings:
     theme_light: Licht
     theme_dark: Donker
     theme_high_contrast: Hoog contrast
-    app_icon: App-pictogram
-    app_icon_detail_windows: Zichtbaar in de titelbalk, de taakbalk en het systeemvak. Vastgemaakte snelkoppelingen houden het pictogram van het .exe-bestand
-    app_icon_detail: Zichtbaar in de titelbalk, de taakbalk en het systeemvak
     language:
       title: Taal
       detail: Taal voor Rusty Teams en de besturingselementen
@@ -260,6 +266,7 @@ settings:
       title: Eerste dag van de week
       detail: Kalenderweken, maanden en datumkiezers beginnen op deze dag
       auto: "Automatisch (%{day})"
+    accent_preset:
   chats:
     density: Berichtdichtheid
     read_receipts: Leesbevestigingen
@@ -270,11 +277,19 @@ settings:
     markdown_detail: Gebruik Markdown om de structuur en het uiterlijk van berichten te bepalen. De opmaak geldt zodra je het bericht verzendt. Als dit aan staat, is het menu met opmaakopties niet zichtbaar.
   calls:
     ringtones: Beltonen
+  about:
+  account:
+  devices:
+  mcp:
+  ringtone_type:
+  sound_choice:
 rail:
   activity: Activiteit
   chat: Chat
+  chat_short: Chat
   teams: Teams
   calendar: Agenda
+  calendar_short: Agenda
   calls: Gesprekken
   agents: Agents
   shortcut_activity: Activiteit openen
@@ -378,6 +393,7 @@ install:
 calls:
   notice:
     not_connected: Nog niet verbonden met Teams
+    call_elsewhere: "Je bent al in een gesprek in een andere organisatie"
     read_only: Gesprekken staan uit in de alleen-lezenmodus
     not_callable: Dit chatgesprek kan niet worden gebeld
     meeting_unavailable: Aan deze vergadering kan niet worden deelgenomen
@@ -432,8 +448,10 @@ calls:
     hold_change_failed: De wachtstand is niet doorgekomen
     recording_stop_failed: De opname kon niet worden gestopt
     background_image_failed: Die achtergrondafbeelding kon niet worden gebruikt
+    camera_effects_failed: De camera-effecten konden niet worden gestart. Je video blijft verborgen zolang er een achtergrond is geselecteerd.
     camera_stopped: "Camera gestopt: %{detail}"
     screen_share_stopped: "Scherm delen gestopt: %{detail}"
+    share_stopped_group_call: "Scherm delen is gestopt toen het gesprek een groepsgesprek werd"
     admit_failed: Die persoon kon niet worden toegelaten
     admit_all_failed: Niet iedereen kon worden toegelaten
     deny_failed: Die persoon kon niet worden geweigerd
@@ -478,6 +496,7 @@ calls:
     audio_off_meeting: Audio staat uit voor deze vergadering
     no_camera: Geen camera gevonden
     sharing_when_connected: Delen begint zodra het gesprek is verbonden
+    no_share_sources: Geen schermen of vensters beschikbaar om te delen
     no_windows: Geen vensters gevonden
     lobby_waiting: Wachten in de lobby...
     include_computer_sound: Computergeluid opnemen
@@ -540,6 +559,22 @@ calls:
     details: Details
     details_placeholder: Details toevoegen
     teams_link_added: De koppeling naar de Teams-vergadering is toegevoegd
+  gallery:
+  health:
+  hold:
+  layout:
+  mini:
+  model:
+  options:
+    choice:
+  organizer:
+  people:
+  reaction:
+  recap:
+  record:
+  stage:
+  transcript:
+  view:
 calendar:
   peek:
     all_day: Hele dag
@@ -601,6 +636,8 @@ calendar:
     next_month_short: Volgende maand
     add_calendar: Agenda toevoegen
     my_calendars: "Mijn agenda's"
+    outlook_groups: Groepen
+    outlook_no_access: Geen toegang
     show_all: Alles tonen
     show_fewer: Minder tonen
     series: Reeks
@@ -633,6 +670,8 @@ calendar:
     m10: Oktober
     m11: November
     m12: December
+  dialog:
+  forward:
 agents:
   start:
     new_session: Nieuwe sessie
@@ -674,6 +713,7 @@ agents:
   toast:
     open_chat: Chat openen
     review: Bekijken
+  run:
 auth:
   sign_in: Aanmelden
   splash:
@@ -699,8 +739,11 @@ auth:
     personal_account_unsupported: Persoonlijke Microsoft-accounts worden nog niet ondersteund. Meld je aan met een werk- of schoolaccount. De app controleert dit eens per minuut opnieuw.
     live_unavailable: Live-updates niet beschikbaar
     last_synced: "Laatst gesynchroniseerd %{time}"
+    sign_in_page: "Aanmeldpagina: %{host}"
+  email_prompt:
 shell:
   settings_and_more: Instellingen en meer
+  show_apps: Apps weergeven
 status_menu:
   guest_org: "%{name} (Gast)"
   view_account: Account bekijken
@@ -777,13 +820,18 @@ sidebar:
     mentions_empty: "Nog geen vermeldingen. Als iemand je @vermeldt, verschijnt dat hier."
     drafts_empty: Geen concepten. Berichten die je begint en niet verzendt, verschijnen hier.
     saved_empty: Geen opgeslagen berichten. Gebruik Bericht opslaan in het menu ... van een bericht.
+  preview:
 shortcuts:
+  search: "Zoeken op actie of toetsen"
+  empty: "Geen overeenkomende sneltoetsen"
   title: Sneltoetsen
   group:
     general: Algemeen
     navigation: Navigatie
     composer: Berichten en opstelvak
     calls: Gesprekken
+  key:
+  label:
 regional:
   today: Vandaag
   yesterday: Gisteren
@@ -815,3 +863,246 @@ regional:
     pl: Polen
     se: Zweden
     us: Verenigde Staten
+shared_tab:
+  copy_links: "Koppelingen kopiëren (%{count})"
+activity:
+add_people:
+agent_api:
+agent_run:
+announcement:
+attachments:
+base:
+  agent_problem:
+  download:
+  drive:
+  recap:
+  schedule:
+  taskbar:
+card:
+channel_dialog:
+chat_menu:
+chat_pop_out:
+composer:
+  attach:
+  cloud:
+  delivery:
+  draft:
+  format:
+  mention:
+  menu:
+  plus:
+  post:
+  render:
+  rewrite:
+  schedule:
+  slash:
+  spelling:
+  table:
+  table_edit:
+  toolbar:
+  upload:
+conversation:
+  copilot:
+  details:
+  drop:
+  header:
+  notes:
+  notice:
+  pin:
+  recap:
+  shared:
+  tab:
+emoji_popup:
+errors:
+  agent:
+  browser:
+  chatsvc:
+  core:
+  delivery:
+  graph:
+  invocation:
+  session:
+  store:
+  transcript:
+forward:
+fun_picker:
+  category:
+group_name:
+group_picture:
+image_menu:
+image_viewer:
+meeting_proposal:
+members:
+message_menu:
+message_row:
+new_chat:
+notice_toast:
+post_card:
+profile_card:
+proposal:
+quick_view:
+reactions:
+recap:
+rsvp:
+scheduled_toolbar:
+section_dialog:
+share_bar:
+state:
+  absence:
+  activity:
+    bucket:
+    empty:
+    filter:
+    preview:
+  calendar:
+  call:
+  card:
+  channel:
+  chat:
+  corner:
+  delivery:
+  filters:
+  find:
+  forward:
+  importance:
+  label:
+  message:
+  notifications:
+  notify:
+  org:
+  outbox:
+  pause:
+  post_follow:
+  presence:
+  profile:
+  reactions:
+  read_only:
+  receipt:
+  replies:
+  reply_excerpt:
+  roster:
+  scheduled:
+  share:
+  support:
+  team:
+  team_admin:
+  viewer:
+  work_location:
+status:
+switcher:
+team_page:
+text_viewer:
+title_bar:
+transfer:
+translation:
+typing:
+ui:
+  calls:
+    agenda:
+    caption:
+    captions:
+    chrome:
+    consult:
+    end:
+    health:
+    hold:
+    layout:
+    lobby:
+    meeting:
+    mini:
+    notice:
+    options:
+    people:
+    proposal:
+    record:
+    report:
+    ring:
+    role:
+    share:
+    stage:
+    tile:
+    transcript:
+    transfer:
+    view:
+  chat:
+    activity:
+    attach:
+    channel:
+    channel_menu:
+    chat_actions:
+    cloud:
+    composer:
+    conversation:
+    copilot:
+    delete:
+    delivery:
+    detached:
+    details:
+    feed:
+    find:
+    format:
+    forward:
+    group:
+    header:
+    importance:
+    jump:
+    leave:
+    members:
+    menu:
+    message:
+    new:
+    notes:
+    pin:
+    plus:
+    post:
+    post_editor:
+    post_follow:
+    presence:
+    profile:
+    proposal:
+    quick_view:
+    recap:
+    remove_history:
+    rewrite:
+    schedule:
+    scheduled:
+    section:
+    share:
+    shared:
+    shell:
+    sidebar:
+    slash:
+    switcher:
+    table:
+    team:
+    team_admin:
+    title:
+    translation:
+    update:
+  misc:
+  notify:
+    activity:
+  settings:
+    about:
+    account:
+    agents:
+    calendar:
+    calls:
+    chats:
+    common:
+    devices:
+    dialog:
+    downloads:
+    files:
+    mcp:
+    nav:
+    notifications:
+    pill:
+    recap:
+    schedule:
+    status:
+    tabs:
+    toast:
+    tray:
+video_viewer:
+window_zoom:

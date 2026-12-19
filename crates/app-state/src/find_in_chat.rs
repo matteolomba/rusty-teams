@@ -1,4 +1,7 @@
 use std::collections::HashSet;
+
+pub const THIS_MONTH: &str = "ui.chat.find.this_month";
+pub const LAST_MONTH: &str = "ui.chat.find.last_month";
 use std::ops::Range;
 
 use app_base::format::Zone;
@@ -6,6 +9,8 @@ use app_base::ui_locale::{tr, tr_with};
 use chatsvc::substrate_search::{MessageFilter, SearchMessage, split_highlights};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, SearchHit};
+
+use crate::app_state::Selection;
 
 pub const FIND_IN_CHAT: &str = "ui.chat.find.in_chat";
 pub const FIND_IN_CHANNEL: &str = "ui.chat.find.in_channel";
@@ -18,20 +23,56 @@ pub const FROM_LABEL: &str = "ui.chat.find.from";
 pub const DATE_LABEL: &str = "ui.chat.find.date";
 pub const HAS_ATTACHMENT_LABEL: &str = "ui.chat.find.has_attachment";
 pub const MENTIONS_LABEL: &str = "ui.chat.find.mentions";
-pub const THIS_MONTH: &str = "ui.chat.find.this_month";
-pub const LAST_MONTH: &str = "ui.chat.find.last_month";
+
+pub fn find_in_chat() -> String {
+    app_base::ui_locale::tr("state.find.find_in_chat")
+}
+pub fn find_in_channel() -> String {
+    app_base::ui_locale::tr("state.find.find_in_channel")
+}
+pub fn empty_hint() -> String {
+    app_base::ui_locale::tr("state.find.empty_hint")
+}
+pub fn no_results_chat() -> String {
+    app_base::ui_locale::tr("state.find.no_results_chat")
+}
+pub fn no_results_channel() -> String {
+    app_base::ui_locale::tr("state.find.no_results_channel")
+}
+pub fn load_error() -> String {
+    app_base::ui_locale::tr("state.find.load_error")
+}
+pub fn loading() -> String {
+    app_base::ui_locale::tr("state.find.loading")
+}
+pub fn from_label() -> String {
+    app_base::ui_locale::tr("state.find.from")
+}
+pub fn date_label() -> String {
+    app_base::ui_locale::tr("state.find.date")
+}
+pub fn has_attachment_label() -> String {
+    app_base::ui_locale::tr("state.find.has_attachment")
+}
+pub fn mentions_label() -> String {
+    app_base::ui_locale::tr("state.find.mentions")
+}
+pub fn this_month() -> String {
+    app_base::ui_locale::tr("state.find.this_month")
+}
+pub fn last_month() -> String {
+    app_base::ui_locale::tr("state.find.last_month")
+}
 const ORG_PREFIX: &str = "8:orgid:";
 
 pub fn no_results_with_filters(search_term: &str) -> String {
-    tr_with(
-        "ui.chat.find.no_results_with_filters",
-        &[("term", search_term)],
-    )
+    app_base::ui_locale::tr_with("state.find.no_results_filters", &[("term", search_term)])
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindHit {
     pub message_id: String,
+    pub root_message_id: Option<String>,
     pub sent_at: DateTime<Utc>,
     pub sender_name: String,
     pub sender_id: Option<String>,
@@ -57,12 +98,12 @@ impl DateRange {
         DateRange::ThisMonth,
     ];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            DateRange::Today => "ui.chat.find.range_today",
-            DateRange::Yesterday => "ui.chat.find.range_yesterday",
-            DateRange::ThisWeek => "ui.chat.find.range_this_week",
-            DateRange::ThisMonth => "ui.chat.find.range_this_month",
+            DateRange::Today => app_base::ui_locale::tr("regional.today"),
+            DateRange::Yesterday => app_base::ui_locale::tr("regional.yesterday"),
+            DateRange::ThisWeek => app_base::ui_locale::tr("status.duration_this_week"),
+            DateRange::ThisMonth => this_month(),
         }
     }
 
@@ -114,9 +155,14 @@ impl FindFilters {
             && (!self.mentions_me || hit.mentions_me)
     }
 
-    pub fn server_filters(&self, thread_id: &str) -> Vec<MessageFilter> {
-        let mut filters = vec![MessageFilter::InChat {
-            thread_id: thread_id.to_owned(),
+    pub fn server_filters(&self, selection: &Selection) -> Vec<MessageFilter> {
+        let mut filters = vec![match selection {
+            Selection::Chat(thread_id) => MessageFilter::InChat {
+                thread_id: thread_id.clone(),
+            },
+            Selection::Channel(thread_id) => MessageFilter::InChannel {
+                thread_id: thread_id.clone(),
+            },
         }];
         if let Some(sender) = &self.from {
             filters.push(MessageFilter::FromSender {
@@ -174,6 +220,7 @@ pub fn from_local(hit: &SearchHit, record: Option<&MessageRecord>, my_id: Option
     let (text, highlights) = parse_local_snippet(&hit.snippet);
     FindHit {
         message_id: hit.message_id.clone(),
+        root_message_id: record.and_then(|record| record.reply_to_id.clone()),
         sent_at: hit.created_at,
         sender_name: hit.sender_name.clone().unwrap_or_default(),
         sender_id: record.and_then(|record| record.sender_id.clone()),
@@ -187,6 +234,7 @@ pub fn from_local(hit: &SearchHit, record: Option<&MessageRecord>, my_id: Option
 pub fn from_record(record: &MessageRecord, my_id: Option<&str>) -> FindHit {
     FindHit {
         message_id: record.message_id.clone(),
+        root_message_id: record.reply_to_id.clone(),
         sent_at: record.created_at,
         sender_name: record.sender_name.clone().unwrap_or_default(),
         sender_id: record.sender_id.clone(),
@@ -207,6 +255,7 @@ pub fn from_server(message: &SearchMessage) -> Option<FindHit> {
     );
     Some(FindHit {
         message_id: message.message_id.clone(),
+        root_message_id: message.root_message_id.clone(),
         sent_at,
         sender_name: message.sender_name.clone().unwrap_or_default(),
         sender_id: message.sender_mri.clone(),
@@ -310,6 +359,7 @@ mod tests {
     fn hit(message_id: &str, day: u32, month: u32) -> FindHit {
         FindHit {
             message_id: message_id.into(),
+            root_message_id: None,
             sent_at: Utc.with_ymd_and_hms(2026, month, day, 10, 0, 0).unwrap(),
             sender_name: "Lea".into(),
             sender_id: Some("8:orgid:ABC".into()),
@@ -419,7 +469,7 @@ mod tests {
             mentions_me: true,
         };
         assert_eq!(
-            filters.server_filters("19:chat@thread.v2"),
+            filters.server_filters(&Selection::Chat("19:chat@thread.v2".into())),
             [
                 MessageFilter::InChat {
                     thread_id: "19:chat@thread.v2".into()
@@ -429,6 +479,24 @@ mod tests {
                 },
                 MessageFilter::HasAttachment,
                 MessageFilter::MentionsMe,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_channel_search_keeps_posts_and_scopes_the_filter_chips() {
+        let selection = Selection::Channel("19:reviews@thread.tacv2".into());
+        let filters = FindFilters {
+            has_attachment: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            filters.server_filters(&selection),
+            [
+                MessageFilter::InChannel {
+                    thread_id: "19:reviews@thread.tacv2".into()
+                },
+                MessageFilter::HasAttachment,
             ]
         );
     }

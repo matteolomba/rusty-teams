@@ -10,10 +10,14 @@ use super::rows::{
 use crate::active_appearance;
 use crate::active_locale;
 use crate::app_state::AppState;
-use crate::appearance::{AppIcon, ThemeChoice};
+use crate::appearance::ThemeChoice;
 use crate::i18n::tr;
-use crate::theme::{self, AccentPreset, Palette};
+use crate::theme::{self, Palette};
+use app_base::theme::AccentPreset;
+const PREVIEW_ICON_SIZE: f32 = 48.;
+
 use crate::views::title_bar::app_icon_image;
+use app_base::appearance::AppIcon;
 use app_base::ui_locale::LocalePreference;
 
 const TILE_WIDTH: f32 = 168.;
@@ -22,7 +26,6 @@ const TILE_GAP: f32 = 12.;
 const TILE_RADIUS: f32 = 12.;
 const PREVIEW_HEIGHT: f32 = 96.;
 const PREVIEW_RADIUS: f32 = TILE_RADIUS - TILE_PADDING;
-const PREVIEW_ICON_SIZE: f32 = 48.;
 const THEME_SELECT_WIDTH: f32 = 240.;
 const LANGUAGE_SELECT_WIDTH: f32 = 240.;
 const SWATCH_SIZE: f32 = 24.;

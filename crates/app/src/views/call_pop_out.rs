@@ -8,11 +8,11 @@ use crate::call::ZoomStep;
 use crate::i18n::tr;
 use crate::theme;
 use crate::window_corners::WindowCorners as _;
+pub const POP_OUT_TITLE: &str = "Shared content";
 
 pub fn pop_out_title() -> String {
-    tr("ui.calls.share.pop_out_title")
+    tr("calls.stage.shared_content")
 }
-pub const POP_OUT_TITLE: &str = "Shared content";
 pub const POP_OUT_SIZE: (f32, f32) = (960., 600.);
 const KEY_CONTEXT: &str = "SharePopOut";
 

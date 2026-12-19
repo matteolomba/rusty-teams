@@ -31,7 +31,7 @@ use crate::screen::{
     PortalFollowUp, ShareKind, ShareSource, start_portal_capture, start_screen_capture,
 };
 use crate::send_control::{
-    EncoderLimits, KEYFRAME_NUDGE, LayerPlan, SendLimit, encoder_limits, plan_layers,
+    EncoderLimits, LayerPlan, SendLimit, encoder_limits, keyframe_rids, plan_layers,
 };
 use crate::standout::StandoutOverlay;
 use crate::timeline::Timeline;
@@ -154,6 +154,12 @@ fn pack_size(width: u32, height: u32) -> u64 {
 fn unpack_size(packed: u64) -> Option<(u32, u32)> {
     let (width, height) = ((packed >> 32) as u32, packed as u32);
     (width > 0 && height > 0).then_some((width, height))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BitrateCap {
+    Preserve,
+    Set(Option<u64>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,10 +413,13 @@ impl LocalVideo {
             } else {
                 Self::apply_framerate_cap_to_plans(&mut plans, share_fps);
             }
-            if plans.iter().any(|plan| plan.keyframe) {
-                Self::set_layers(&sender, &plans, KEYFRAME_NUDGE)?;
+            Self::set_layers(&sender, &plans)?;
+            let rids = keyframe_rids(&plans);
+            if !rids.is_empty() {
+                sender
+                    .generate_key_frame(&rids)
+                    .map_err(|error| Error::Webrtc(error.to_string()))?;
             }
-            Self::set_layers(&sender, &plans, 1.0)?;
             return Ok(Some(plans));
         }
         let Some(limit) = limits.first() else {
@@ -428,10 +437,12 @@ impl LocalVideo {
                     .map_or(share_fps, |max| max.min(share_fps)),
             );
         }
+        Self::set_limits(&sender, &encoder)?;
         if limit.keyframe {
-            Self::set_limits(&sender, &encoder, KEYFRAME_NUDGE)?;
+            sender
+                .generate_key_frame(&[])
+                .map_err(|error| Error::Webrtc(error.to_string()))?;
         }
-        Self::set_limits(&sender, &encoder, 1.0)?;
         Ok(Some(vec![LayerPlan {
             rid: rids.into_iter().next().unwrap_or_default(),
             active: true,
@@ -497,17 +508,15 @@ impl LocalVideo {
         }
     }
 
-    fn set_layers(sender: &RtpSender, plans: &[LayerPlan], nudge: f64) -> Result<()> {
+    fn set_layers(sender: &RtpSender, plans: &[LayerPlan]) -> Result<()> {
         let mut parameters = sender.parameters();
         for encoding in &mut parameters.encodings {
             let Some(plan) = plans.iter().find(|plan| plan.rid == encoding.rid) else {
                 continue;
             };
-            let nudged = nudge != 1.0 && plan.keyframe;
             encoding.active = plan.active;
             let Some(limits) = &plan.limits else { continue };
-            encoding.scale_resolution_down_by =
-                Some(limits.scale_down_by * if nudged { nudge } else { 1.0 });
+            encoding.scale_resolution_down_by = Some(limits.scale_down_by);
             if let Some(framerate) = limits.max_framerate {
                 encoding.max_framerate = Some(framerate);
             }
@@ -518,10 +527,10 @@ impl LocalVideo {
             .map_err(|error| Error::Webrtc(error.to_string()))
     }
 
-    fn set_limits(sender: &RtpSender, limits: &EncoderLimits, nudge: f64) -> Result<()> {
+    fn set_limits(sender: &RtpSender, limits: &EncoderLimits) -> Result<()> {
         let mut parameters = sender.parameters();
         for encoding in &mut parameters.encodings {
-            encoding.scale_resolution_down_by = Some(limits.scale_down_by * nudge);
+            encoding.scale_resolution_down_by = Some(limits.scale_down_by);
             if let Some(framerate) = limits.max_framerate {
                 encoding.max_framerate = Some(framerate);
             }
@@ -536,9 +545,16 @@ impl LocalVideo {
         unpack_size(self.camera.frame_size.load(Ordering::Relaxed)).filter(|_| self.camera_on())
     }
 
+    pub fn wait_for_background(&self) {
+        self.blur.wait_for_background();
+    }
+
+    pub(crate) fn begin_picture_load(&self) -> crate::blur::PictureLoad {
+        self.blur.begin_picture_load()
+    }
+
     pub fn set_background(&self, enabled: bool, picture: Option<Arc<BackgroundPicture>>) {
-        self.blur.set_picture(picture);
-        self.blur.set_enabled(enabled);
+        self.blur.set_background(enabled, picture);
     }
 
     pub fn set_effects(&self, effects: CameraEffects) {
@@ -591,6 +607,12 @@ impl LocalVideo {
 
     pub fn clear_lines(&mut self) {
         self.share_parameters_pending = false;
+        if let Some(requested) = self.camera.requested.as_mut() {
+            requested.applied_for = None;
+        }
+        if let Some(requested) = self.screen.requested.as_mut() {
+            requested.applied_for = None;
+        }
         if let Some(lines) = self.lines.take() {
             let _ = lines.camera.sender().set_track(None);
             let _ = Self::set_active(&lines.camera.sender(), false);
@@ -631,12 +653,12 @@ impl LocalVideo {
         let Some(kept) = self.share_line().filter(|line| line.mid().is_none()) else {
             return Ok(());
         };
-        let pending = self.share_live()
-            && !Self::begin_share_on(&line, &self.screen.track, self.effective_share_fps_limit())?;
         kept.stop()
             .map_err(|error| Error::Webrtc(error.to_string()))?;
-        self.share_parameters_pending = pending;
-        self.add_share_line(line, None)
+        self.add_share_line(line.clone(), None)?;
+        self.share_parameters_pending = self.share_live()
+            && !Self::begin_share_on(&line, &self.screen.track, self.effective_share_fps_limit())?;
+        Ok(())
     }
 
     pub fn add_share_line(
@@ -676,13 +698,7 @@ impl LocalVideo {
         self.lines
             .as_ref()
             .and_then(|lines| lines.share.as_ref())
-            .and_then(|share| share.current_direction())
-            .is_some_and(|direction| {
-                matches!(
-                    direction,
-                    RtpTransceiverDirection::SendOnly | RtpTransceiverDirection::SendRecv
-                )
-            })
+            .is_some_and(line_sends)
     }
 
     pub fn is_available(&self) -> bool {
@@ -750,7 +766,11 @@ impl LocalVideo {
     pub fn set_lines(&mut self, lines: VideoLines) -> Result<()> {
         self.clear_lines();
         if self.camera_on() {
-            Self::begin_sending_on(&lines.camera, &self.camera.track)?;
+            Self::begin_sending_on(
+                &lines.camera,
+                &self.camera.track,
+                self.camera_cap_for_begin(),
+            )?;
         }
         if self.share_live()
             && let Some(share) = &lines.share
@@ -759,7 +779,16 @@ impl LocalVideo {
                 !Self::begin_share_on(share, &self.screen.track, self.effective_share_fps_limit())?;
         }
         self.lines = Some(lines);
+        self.record_refreshed_send_limits();
         Ok(())
+    }
+
+    fn camera_cap_for_begin(&self) -> BitrateCap {
+        if self.camera.requested.is_none() {
+            BitrateCap::Set(self.camera_bitrate_cap)
+        } else {
+            BitrateCap::Preserve
+        }
     }
 
     fn ensure_send_direction(transceiver: &RtpTransceiver) -> Result<()> {
@@ -772,9 +801,13 @@ impl LocalVideo {
         }
     }
 
-    fn begin_sending_on(transceiver: &RtpTransceiver, track: &RtcVideoTrack) -> Result<()> {
+    fn begin_sending_on(
+        transceiver: &RtpTransceiver,
+        track: &RtcVideoTrack,
+        bitrate_cap: BitrateCap,
+    ) -> Result<()> {
         Self::ensure_send_direction(transceiver)?;
-        Self::begin_sending(&transceiver.sender(), track)
+        Self::begin_sending(&transceiver.sender(), track, bitrate_cap)
     }
 
     /// False when the sender takes its parameters only after the next offer.
@@ -783,7 +816,6 @@ impl LocalVideo {
         track: &RtcVideoTrack,
         framerate_limit: f64,
     ) -> Result<bool> {
-        Self::ensure_send_direction(transceiver)?;
         let sender = transceiver.sender();
         // Configure share parameters before attaching the track so the first
         // frame never encodes under another degradation preference.
@@ -795,6 +827,10 @@ impl LocalVideo {
         sender
             .set_track(Some(MediaStreamTrack::Video(track.clone())))
             .map_err(|error| Error::Webrtc(error.to_string()))?;
+        if let Err(error) = Self::ensure_send_direction(transceiver) {
+            let _ = sender.set_track(None);
+            return Err(error);
+        }
         Ok(configured)
     }
 
@@ -827,23 +863,37 @@ impl LocalVideo {
         Ok(())
     }
 
-    fn begin_sending(sender: &RtpSender, track: &RtcVideoTrack) -> Result<()> {
+    fn begin_sending(
+        sender: &RtpSender,
+        track: &RtcVideoTrack,
+        bitrate_cap: BitrateCap,
+    ) -> Result<()> {
         sender
             .set_track(Some(MediaStreamTrack::Video(track.clone())))
             .map_err(|error| Error::Webrtc(error.to_string()))?;
         // Prefer dropping resolution over framerate when the uplink is tight.
         let mut parameters = sender.parameters();
         parameters.set_degradation_preference(DegradationPreference::MaintainFramerate);
+        if let BitrateCap::Set(cap) = bitrate_cap {
+            for encoding in &mut parameters.encodings {
+                encoding.max_bitrate = cap;
+            }
+        }
         sender
             .set_parameters(parameters)
             .map_err(|error| Error::Webrtc(error.to_string()))?;
         Self::set_active(sender, true)
     }
 
+    pub fn camera_bitrate_cap(&self) -> Option<u64> {
+        self.camera_bitrate_cap
+    }
+
     pub fn cap_camera_bitrate(&mut self, cap: Option<u64>) -> Result<()> {
         if self.camera_bitrate_cap == cap {
             return Ok(());
         }
+        let previous = self.camera_bitrate_cap;
         self.camera_bitrate_cap = cap;
         if let Some(limits) = self
             .camera
@@ -851,7 +901,10 @@ impl LocalVideo {
             .as_ref()
             .map(|requested| requested.limits.clone())
         {
-            let _ = self.apply_send_limit(SendSource::Camera, &limits)?;
+            if let Err(error) = self.apply_send_limit(SendSource::Camera, &limits) {
+                self.camera_bitrate_cap = previous;
+                return Err(error);
+            }
             return Ok(());
         }
         let Some(sender) = self
@@ -862,15 +915,16 @@ impl LocalVideo {
         };
         let mut parameters = sender.parameters();
         for encoding in &mut parameters.encodings {
-            encoding.max_bitrate = match (encoding.max_bitrate, cap) {
-                (Some(max), Some(cap)) => Some(max.min(cap)),
-                (None, Some(cap)) => Some(cap),
-                (max, None) => max,
-            };
+            encoding.max_bitrate = cap;
         }
-        sender
+        if let Err(error) = sender
             .set_parameters(parameters)
             .map_err(|error| Error::Webrtc(error.to_string()))
+        {
+            self.camera_bitrate_cap = previous;
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub(crate) fn set_sender_active(sender: &RtpSender, active: bool) -> Result<()> {
@@ -963,14 +1017,22 @@ impl LocalVideo {
             self.camera.capture = Some(self.capture_camera(choice)?);
         }
         let lines = self.lines.as_ref().expect("checked above");
-        Self::begin_sending_on(&lines.camera, &self.camera.track)?;
+        Self::begin_sending_on(
+            &lines.camera,
+            &self.camera.track,
+            self.camera_cap_for_begin(),
+        )?;
         self.camera_preview = false;
         self.record_refreshed_send_limits();
         Ok(())
     }
 
     pub fn camera_capture_summary(&self) -> Option<String> {
-        self.camera_stats.summary()
+        let mut line = self.camera_stats.summary()?;
+        if let Some(steps) = self.blur.take_steps_summary() {
+            line.push_str(&steps);
+        }
+        Some(line)
     }
 
     /// The camera the running capture resolved to, once it listed the
@@ -1120,7 +1182,11 @@ impl LocalVideo {
         self.camera_preview = preview;
         if !preview {
             if let Some(lines) = self.lines.as_ref() {
-                Self::begin_sending_on(&lines.camera, &self.camera.track)?;
+                Self::begin_sending_on(
+                    &lines.camera,
+                    &self.camera.track,
+                    self.camera_cap_for_begin(),
+                )?;
             }
         }
         Ok(())
@@ -1306,6 +1372,13 @@ fn record_camera_failure(timeline: Option<&Timeline>, reason: &str) {
         Some(timeline) => timeline.record(CAMERA_FAILED_EVENT, reason),
         None => eprintln!("calls: {CAMERA_FAILED_EVENT}: {reason}"),
     }
+}
+
+pub fn line_sends(line: &RtpTransceiver) -> bool {
+    matches!(
+        line.current_direction(),
+        Some(RtpTransceiverDirection::SendOnly | RtpTransceiverDirection::SendRecv)
+    )
 }
 
 #[cfg(test)]
@@ -1856,6 +1929,111 @@ mod tests {
         assert_share_sender(&share_portal, &share_track_id, 10.0);
 
         video.stop_share();
+        peer.close();
+    }
+
+    #[tokio::test]
+    async fn camera_bitrate_cap_raises_and_clears_without_mixer_limits() {
+        let factory = crate::devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer");
+        let camera = peer
+            .add_transceiver_for_media(
+                MediaType::Video,
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec!["camera".into()],
+                    send_encodings: Vec::new(),
+                },
+            )
+            .expect("camera transceiver");
+        let (updates, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        video
+            .set_lines(VideoLines {
+                camera: camera.clone(),
+                share: None,
+            })
+            .expect("set lines");
+        video
+            .start_camera(&DeviceChoice::SystemDefault)
+            .expect("start camera");
+
+        video
+            .cap_camera_bitrate(Some(500_000))
+            .expect("initial cap");
+        assert_eq!(
+            camera.sender().parameters().encodings[0].max_bitrate,
+            Some(500_000)
+        );
+
+        video
+            .cap_camera_bitrate(Some(700_000))
+            .expect("raise cap during recovery");
+        assert_eq!(
+            camera.sender().parameters().encodings[0].max_bitrate,
+            Some(700_000)
+        );
+
+        video.cap_camera_bitrate(None).expect("clear cap");
+        assert_eq!(camera.sender().parameters().encodings[0].max_bitrate, None);
+
+        // Clearing the cap while the camera is stopped takes effect when the camera restarts.
+        video
+            .cap_camera_bitrate(Some(450_000))
+            .expect("cap before stop");
+        assert_eq!(
+            camera.sender().parameters().encodings[0].max_bitrate,
+            Some(450_000)
+        );
+        video.stop_camera();
+        video
+            .cap_camera_bitrate(None)
+            .expect("clear cap while camera off");
+        video
+            .start_camera(&DeviceChoice::SystemDefault)
+            .expect("restart camera after clearing cap");
+        assert_eq!(camera.sender().parameters().encodings[0].max_bitrate, None);
+
+        // With an explicit mixer limit, clearing the governor cap restores the mixer limit.
+        video
+            .apply_send_limit(
+                SendSource::Camera,
+                &[SendLimit {
+                    max_bitrate: Some(1_200_000),
+                    ..SendLimit::default()
+                }],
+            )
+            .expect("apply mixer limit");
+        video
+            .cap_camera_bitrate(Some(500_000))
+            .expect("cap below mixer limit");
+        assert_eq!(
+            camera.sender().parameters().encodings[0].max_bitrate,
+            Some(500_000)
+        );
+        video
+            .cap_camera_bitrate(Some(800_000))
+            .expect("raise cap below mixer limit");
+        assert_eq!(
+            camera.sender().parameters().encodings[0].max_bitrate,
+            Some(800_000)
+        );
+        video
+            .cap_camera_bitrate(None)
+            .expect("clear cap restores mixer limit");
+        assert_eq!(
+            camera.sender().parameters().encodings[0].max_bitrate,
+            Some(1_200_000)
+        );
+
+        video.stop_camera();
         peer.close();
     }
 }

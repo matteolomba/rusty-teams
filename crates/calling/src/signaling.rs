@@ -31,6 +31,9 @@ const TEAMS_HOSTS: [HostRule; 1] = [HostRule::Domain("teams.microsoft.com")];
 const BACKEND_SUFFIX: &str = ".skype.com";
 const AUTHZ_SCOPE_NAME: &str = "authorization.readwrite";
 const FLIGHTPROXY_EP: &str = "https://api.flightproxy.teams.microsoft.com/api/v2/ep";
+/// The parts of a conversation answer Teams applies like a conversationUpdate when the answer
+/// arrives (`processConversationServiceResponse` in the web client).
+const MEETING_STATE_KEYS: [&str; 2] = ["meetingDetails", "meetingStates"];
 const CONVERSATION_LINK_NAMES: [&str; 11] = [
     "conversationEnd",
     "conversationUpdate",
@@ -134,6 +137,9 @@ pub struct Conversation {
     pub links: BTreeMap<String, String>,
     pub chat_thread: Option<String>,
     pub roster: Option<Value>,
+    /// Meeting details and states already set when the conversation answered, such as a
+    /// recording consent that is required from the start.
+    pub meeting_state: Option<Value>,
 }
 
 impl Conversation {
@@ -1040,19 +1046,40 @@ impl Signaling {
         .await
     }
 
+    pub(crate) async fn refresh_call_links(&self, url: &str, links: &CallbackLinks) -> Result<()> {
+        self.post_json("POST callLeg refresh", url, call_links_body(links))
+            .await
+    }
+
     pub async fn keep_conversation_alive(
         &self,
         conversation: &Conversation,
         from: &Participant,
         callbacks: &CallbackLinks,
     ) -> Result<()> {
+        self.refresh_conversation_links(conversation, from, callbacks)
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn refresh_conversation_links(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+        callbacks: &CallbackLinks,
+    ) -> Result<Option<Value>> {
         let url = conversation.link("notificationLinks")?;
-        self.post_json(
-            "POST notificationLinks",
-            url,
-            notification_links_body(from, callbacks),
-        )
-        .await
+        let mut response = self
+            .post_json_body(
+                "POST notificationLinks",
+                url,
+                notification_links_body(from, callbacks),
+            )
+            .await?;
+        Ok(response
+            .get_mut("roster")
+            .filter(|v| v.is_object())
+            .map(Value::take))
     }
 }
 
@@ -1389,6 +1416,40 @@ pub fn escalation_answer_body(
     })
 }
 
+fn call_links_body(callbacks: &CallbackLinks) -> Value {
+    // Teams web updateKeepAliveUrl: replace the call and media controller URLs together.
+    let events = [
+        "mediaAcknowledgement",
+        "rejection",
+        "acknowledgement",
+        "mediaRenegotiation",
+        "replacement",
+        "progress",
+        "mediaAnswer",
+        "newMediaOffer",
+        "redirection",
+        "balanceUpdate",
+        "acceptance",
+        "controlVideoStreaming",
+        "dominantSpeakerInfo",
+        "csrcInfo",
+        "end",
+        "retargetCompletion",
+        "transfer",
+        "transferAcceptance",
+        "transferCompletion",
+        "holdCompletion",
+        "resumeCompletion",
+        "updateMediaDescriptions",
+        "monitorCompletion",
+        "updateCallStateCompletion",
+    ];
+    json!({"callParticipantUpdate": {
+        "links": link_map(&events, |name| callbacks.call(name)),
+        "clientContentForMediaController": media_controller_links(callbacks),
+    }})
+}
+
 pub fn notification_links_body(from: &Participant, callbacks: &CallbackLinks) -> Value {
     json!({
         "participants": {"from": from.wire()},
@@ -1419,7 +1480,32 @@ fn conversation_from(body: &Value) -> Result<Conversation> {
         links,
         chat_thread: chat_thread_id(body),
         roster,
+        meeting_state: meeting_state_from(body),
     })
+}
+
+fn meeting_state_from(body: &Value) -> Option<Value> {
+    let state: serde_json::Map<String, Value> = MEETING_STATE_KEYS
+        .iter()
+        .filter_map(|key| {
+            body.get(*key)
+                .filter(|value| value.is_object())
+                .map(|value| ((*key).to_owned(), value.clone()))
+        })
+        .collect();
+    (!state.is_empty()).then_some(Value::Object(state))
+}
+
+/// Teams applies the subscribe answer, then the join answer, so a key the join answer lacks
+/// keeps the subscribe answer's value.
+fn merged_meeting_state(subscribed: Option<&Value>, joined: Option<Value>) -> Option<Value> {
+    let Some(Value::Object(mut merged)) = subscribed.cloned() else {
+        return joined;
+    };
+    if let Some(Value::Object(joined)) = joined {
+        merged.extend(joined);
+    }
+    Some(Value::Object(merged))
 }
 
 fn joined_conversation(subscribed: &Conversation, answer: &Value) -> Conversation {
@@ -1435,6 +1521,10 @@ fn joined_conversation(subscribed: &Conversation, answer: &Value) -> Conversatio
             .chat_thread
             .or_else(|| subscribed.chat_thread.clone()),
         roster: joined.roster.or_else(|| subscribed.roster.clone()),
+        meeting_state: merged_meeting_state(
+            subscribed.meeting_state.as_ref(),
+            joined.meeting_state,
+        ),
     }
 }
 
@@ -1904,6 +1994,30 @@ mod tests {
     }
 
     #[test]
+    fn reconnect_readdresses_roster_call_and_media_callbacks_on_the_same_route() {
+        let old = callbacks();
+        let new = CallbackLinks::new("https://example.test/new", old.call_id());
+        let conversation = notification_links_body(&from(), &new);
+        let call = call_links_body(&new);
+        let update = &call["callParticipantUpdate"];
+        for url in [
+            &conversation["roster"]["rosterUpdate"],
+            &conversation["links"]["conversationEnd"],
+            &update["links"]["mediaRenegotiation"],
+            &update["links"]["end"],
+            &update["clientContentForMediaController"]["controlVideoStreaming"],
+            &update["clientContentForMediaController"]["csrcInfo"],
+        ] {
+            assert!(
+                url.as_str()
+                    .unwrap()
+                    .starts_with("https://example.test/new/callAgent/call-1/")
+            );
+        }
+        assert_eq!(conversation["participants"]["from"], from().wire());
+    }
+
+    #[test]
     fn meeting_subscribe_is_roster_only() {
         let meeting = MeetingTarget {
             thread_id: "19:meeting_x@thread.v2".into(),
@@ -2048,6 +2162,65 @@ mod tests {
             joined_conversation(&subscribed, &json!({})).controller,
             "https://conv/subscribed"
         );
+    }
+
+    #[test]
+    fn a_meeting_answer_keeps_the_meeting_state_that_is_active_at_join() {
+        let consent = json!({"recordingConsentDetails": {"explicitRecordingConsentEnabled": true, "consentActivelyRequired": true}});
+        let states = json!({"transcription": {"value": {"State": "Active"}, "sequenceNumber": 4}});
+        let subscribed = conversation_from(&json!({
+            "conversationController": "https://conv/subscribed",
+            "links": {},
+            "meetingDetails": {"title": "Standup"},
+        }))
+        .unwrap();
+        assert_eq!(
+            subscribed.meeting_state,
+            Some(json!({"meetingDetails": {"title": "Standup"}}))
+        );
+        let joined = joined_conversation(
+            &subscribed,
+            &json!({
+                "conversationController": "https://conv/joined",
+                "links": {},
+                "meetingDetails": consent,
+                "meetingStates": states,
+            }),
+        );
+        assert_eq!(
+            joined.meeting_state,
+            Some(json!({"meetingDetails": consent, "meetingStates": states}))
+        );
+        let change = crate::recording::RecordingStatus::default()
+            .apply(joined.meeting_state.as_ref().unwrap());
+        assert_eq!(change.consent_required, Some(true));
+        assert_eq!(change.transcription, Some(true));
+        let subscribed_states = conversation_from(&json!({
+            "conversationController": "https://conv/subscribed",
+            "meetingStates": states,
+        }))
+        .unwrap();
+        let details_only = joined_conversation(
+            &subscribed_states,
+            &json!({"conversationController": "https://conv/joined", "meetingDetails": consent}),
+        );
+        assert_eq!(
+            details_only.meeting_state,
+            Some(json!({"meetingDetails": consent, "meetingStates": states}))
+        );
+        let without_state = joined_conversation(
+            &subscribed,
+            &json!({"conversationController": "https://conv/joined", "links": {}}),
+        );
+        assert_eq!(without_state.meeting_state, subscribed.meeting_state);
+        let plain =
+            conversation_from(&json!({"conversationController": "https://conv/c"})).unwrap();
+        assert_eq!(plain.meeting_state, None);
+        let null_details = conversation_from(
+            &json!({"conversationController": "https://conv/c", "meetingDetails": null}),
+        )
+        .unwrap();
+        assert_eq!(null_details.meeting_state, None);
     }
 
     #[test]

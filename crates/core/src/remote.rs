@@ -39,6 +39,11 @@ const URGENT_ACK_EMOTION: &str = "acks";
 pub struct RemotePage {
     pub items: Vec<Message>,
     pub next_link: Option<String>,
+    /// Older items exist behind a link this client does not follow (chat pages): the history
+    /// goes on although `next_link` is `None`.
+    pub older_unfollowed: bool,
+    /// Every message that arrived at or after this is in this page or a newer one. Chat pages
+    /// set it because the chat service lists by last change; `None` means the oldest item.
     pub oldest_at: Option<DateTime<Utc>>,
 }
 
@@ -64,12 +69,11 @@ pub trait Remote {
     async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>>;
     async fn joined_teams(&self) -> Result<Vec<Team>>;
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>>;
-    /// The page before `before`, or the one `older_cursor` (a previous page's `next_link`) points to.
+    /// The newest page of a chat, or with `older_link` the page behind a `next_link` of it.
     async fn chat_messages(
         &self,
         chat_id: &str,
-        before: Option<DateTime<Utc>>,
-        older_cursor: Option<&str>,
+        older_link: Option<&str>,
         top: usize,
     ) -> Result<RemotePage>;
     async fn chat_message(&self, chat_id: &str, message_id: &str) -> Result<Message>;
@@ -497,6 +501,10 @@ pub trait Remote {
         Err(Error::Unsupported("chat apps"))
     }
 
+    async fn user_apps(&self) -> Result<Vec<ChatApp>> {
+        Err(Error::Unsupported("user apps"))
+    }
+
     async fn invoke_card(&self, _invoke: InvokeRequest) -> Result<InvokeResponse> {
         Err(Error::Unsupported("card actions"))
     }
@@ -722,12 +730,11 @@ impl Remote for Graph {
     async fn chat_messages(
         &self,
         chat_id: &str,
-        before: Option<DateTime<Utc>>,
-        older_cursor: Option<&str>,
+        older_link: Option<&str>,
         top: usize,
     ) -> Result<RemotePage> {
         NativeChats::new(self.session())
-            .messages(chat_id, before, older_cursor, top)
+            .messages(chat_id, older_link, top)
             .await
     }
 
@@ -999,18 +1006,6 @@ impl Remote for Graph {
         subject: Option<&str>,
     ) -> Result<()> {
         match chatsvc_conversation(target) {
-            Some(conversation) if mentions.is_empty() => {
-                let html = format!("{}{html}{}", extras.kept_html(), extras.files_html());
-                Ok(Messages::new(self.session())
-                    .edit_message_with_mentions(
-                        &conversation,
-                        target.message_id(),
-                        &html,
-                        None,
-                        subject,
-                    )
-                    .await?)
-            }
             Some(conversation) => {
                 // Team and tag mentions have no chatsvc `mentions` entry;
                 // Graph writes them with their conversation or tag identity.
@@ -1022,19 +1017,29 @@ impl Remote for Graph {
                         Graph::edit_message(self, target, html, mentions, extras, subject).await?,
                     );
                 };
-                let html = format!(
-                    "{}{}{}",
-                    extras.kept_html(),
-                    crate::teams_quote::chatsvc_mention_html(html, mentions),
-                    extras.files_html()
+                let converted;
+                let html = if entries.is_empty() {
+                    html
+                } else {
+                    converted = crate::teams_quote::chatsvc_mention_html(html, mentions);
+                    &converted
+                };
+                let mentions_json =
+                    (!entries.is_empty()).then(|| serde_json::Value::Array(entries).to_string());
+                let (mut content, qtd_msgs) = crate::teams_quote::chatsvc_kept_html(
+                    &extras.kept,
+                    html,
+                    crate::teams_quote::ORGID_PREFIX,
                 );
+                content.push_str(&extras.files_html());
                 Ok(Messages::new(self.session())
                     .edit_message_with_mentions(
                         &conversation,
                         target.message_id(),
-                        &html,
-                        Some(&serde_json::Value::Array(entries).to_string()),
+                        &content,
+                        mentions_json.as_deref(),
                         subject,
+                        qtd_msgs.as_deref(),
                     )
                     .await?)
             }
@@ -1525,6 +1530,10 @@ impl Remote for Graph {
         Ok(CardActions::new(self.session()).chat_apps(chat_id).await?)
     }
 
+    async fn user_apps(&self) -> Result<Vec<ChatApp>> {
+        Ok(CardActions::new(self.session()).user_apps().await?)
+    }
+
     async fn invoke_card(&self, invoke: InvokeRequest) -> Result<InvokeResponse> {
         Ok(CardActions::new(self.session()).invoke(invoke).await?)
     }
@@ -1787,6 +1796,7 @@ impl From<graph::Page<Message>> for RemotePage {
         RemotePage {
             items: page.items,
             next_link: page.next_link,
+            older_unfollowed: false,
             oldest_at: None,
         }
     }

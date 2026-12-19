@@ -131,6 +131,25 @@ pub enum UpdateStatus {
     Failed(String),
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct IdleInputs {
+    pub window_active: bool,
+    pub composer_empty: bool,
+    pub send_in_flight: bool,
+    pub in_call: bool,
+}
+
+pub fn is_idle(inputs: IdleInputs) -> bool {
+    !inputs.window_active && inputs.composer_empty && !inputs.send_in_flight && !inputs.in_call
+}
+
+const DISABLE_VARIABLE: &str = "RUSTY_TEAMS_DISABLE_UPDATES";
+
+/// Set by IT to keep the installed version: no release checks, no downloads, no swaps.
+pub fn updates_disabled() -> bool {
+    std::env::var_os(DISABLE_VARIABLE).is_some_and(|value| !value.is_empty() && value != "0")
+}
+
 pub fn update_is_ready(running: &str, published: Option<&str>, update_exe_exists: bool) -> bool {
     update_exe_exists
         && published.is_some_and(|version| {
@@ -343,7 +362,7 @@ pub fn check(paths: &UpdatePaths) -> bool {
         crate::version::running_release_tag(),
         published.as_deref(),
         paths.update_exe.exists(),
-    )
+    ) && crate::release_signature::verify_file(&paths.update_exe).is_ok()
 }
 
 pub fn current_paths() -> Option<UpdatePaths> {
@@ -447,6 +466,9 @@ fn self_update_allowed_on(os: &str, installed_in_data_directory: bool) -> bool {
 /// swaps its executable: the digest comes from the same untrusted feed as the
 /// binary, so the UI opens the release page instead.
 pub fn self_update_allowed() -> bool {
+    if !crate::release_signature::required() {
+        return false;
+    }
     #[cfg(target_os = "linux")]
     {
         let installed = std::env::current_exe().is_ok_and(|executable| {
@@ -533,6 +555,27 @@ mod tests {
         fs::write(&paths.version_file, "b-2").unwrap();
         fs::write(&paths.digest_file, "sha256:test").unwrap();
         paths
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_keyless_build_installs_a_locally_staged_executable() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        assert!(!crate::release_signature::required());
+        let directory = tempfile::tempdir().unwrap();
+        let paths = install(directory.path());
+        fs::write(&paths.update_exe, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&paths.update_exe, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(check(&paths));
+        install_and_relaunch(&paths).unwrap();
+        assert_eq!(
+            fs::read_to_string(&paths.exe).unwrap(),
+            "#!/bin/sh\nexit 0\n"
+        );
+        assert_eq!(fs::read_to_string(&paths.old_exe).unwrap(), "old");
+        assert!(!paths.update_exe.exists());
+        assert!(!paths.version_file.exists());
     }
 
     #[test]

@@ -35,10 +35,10 @@ pub enum ScheduleError {
 
 impl ScheduleError {
     pub fn message(self) -> String {
-        tr(match self {
-            ScheduleError::Past => "ui.settings.schedule.past",
-            ScheduleError::TooFar => "ui.settings.schedule.too_far",
-        })
+        match self {
+            ScheduleError::Past => crate::ui_locale::tr("base.schedule.past"),
+            ScheduleError::TooFar => crate::ui_locale::tr("base.schedule.too_far"),
+        }
     }
 }
 
@@ -89,8 +89,8 @@ pub fn presets(now: DateTime<Local>) -> Vec<Preset> {
     if let Some(at) = later_today(now) {
         presets.push(Preset {
             kind: PresetKind::LaterToday,
-            label: tr("ui.settings.schedule.later_today"),
-            time_label: at.format(crate::format::clock_format()).to_string(),
+            label: crate::ui_locale::tr("base.schedule.later_today"),
+            time_label: crate::format::clock_label(&at),
             at,
         });
     }
@@ -104,12 +104,12 @@ pub fn presets(now: DateTime<Local>) -> Vec<Preset> {
     for (kind, label, at) in [
         (
             PresetKind::TomorrowMorning,
-            tr("ui.settings.schedule.tomorrow_morning"),
+            crate::ui_locale::tr("base.schedule.tomorrow_morning"),
             tomorrow_morning,
         ),
         (
             PresetKind::MondayMorning,
-            tr("ui.settings.schedule.monday_morning"),
+            crate::ui_locale::tr("base.schedule.monday_morning"),
             monday,
         ),
     ] {
@@ -180,7 +180,7 @@ pub fn format_time(time: NaiveTime) -> String {
 
 pub fn describe(at: DateTime<Local>, now: DateTime<Local>) -> String {
     let days_ahead = (at.date_naive() - now.date_naive()).num_days();
-    let clock = at.format(crate::format::clock_format()).to_string();
+    let clock = crate::format::clock_label(&at);
     match days_ahead {
         0 => tr_with("regional.today_clock", &[("clock", &clock)]),
         1..=6 => weekday_clock(at),
@@ -195,7 +195,7 @@ fn weekday_clock(at: DateTime<Local>) -> String {
     format!(
         "{} {}",
         crate::format::weekday_name(at.weekday(), crate::format::WeekdayWidth::Short),
-        at.format(crate::format::clock_format())
+        crate::format::clock_label(&at)
     )
 }
 
@@ -234,7 +234,7 @@ mod tests {
     fn midweek_offers_tomorrow_and_next_monday() {
         let _guard = crate::ui_locale::locale_test_lock();
         let found = presets(at(8, 9, 0));
-        let labels: Vec<_> = found.iter().map(|preset| preset.label.as_str()).collect();
+        let labels: Vec<_> = found.iter().map(|preset| preset.label.clone()).collect();
         assert_eq!(
             labels,
             [

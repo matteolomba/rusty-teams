@@ -20,8 +20,8 @@ const ROW_HEIGHT: f32 = 32.;
 const HEADER_HEIGHT: f32 = 28.;
 const VISIBLE_ROWS: usize = 8;
 const NAME_WIDTH: f32 = 128.;
-pub const HEADER: &str = "ui.chat.slash.header";
-pub const NO_RESULTS: &str = "ui.chat.slash.no_results";
+pub const HEADER: &str = "composer.slash.header";
+pub const NO_RESULTS: &str = "composer.slash.no_results";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlashCommand {
@@ -82,38 +82,35 @@ impl SlashCommand {
     }
 
     pub fn description(self) -> String {
-        let key = match self {
-            SlashCommand::Presence(ForcedKind::Available) => "ui.chat.slash.available",
-            SlashCommand::Presence(ForcedKind::Away) => "ui.chat.slash.away",
-            SlashCommand::Presence(ForcedKind::BeRightBack) => "ui.chat.slash.brb",
-            SlashCommand::Presence(ForcedKind::Busy) => "ui.chat.slash.busy",
-            SlashCommand::Presence(ForcedKind::DoNotDisturb) => "ui.chat.slash.dnd",
-            SlashCommand::Presence(ForcedKind::Offline) => "ui.chat.slash.offline",
-            SlashCommand::ResetPresence => "ui.chat.slash.reset",
-            SlashCommand::Goto => "ui.chat.slash.goto",
-            SlashCommand::LeaveChat => "ui.chat.slash.leavechat",
-            SlashCommand::Mute => "ui.chat.slash.mute",
-            SlashCommand::Unmute => "ui.chat.slash.unmute",
-            SlashCommand::ScheduleMessage => "ui.chat.slash.schedule",
-            SlashCommand::Settings => "ui.chat.slash.settings",
-            SlashCommand::Shortcuts => "ui.chat.slash.shortcuts",
-        };
-        tr(key)
+        tr(match self {
+            SlashCommand::Presence(ForcedKind::Available) => "composer.slash.desc_available",
+            SlashCommand::Presence(ForcedKind::Away) => "composer.slash.desc_away",
+            SlashCommand::Presence(ForcedKind::BeRightBack) => "composer.slash.desc_brb",
+            SlashCommand::Presence(ForcedKind::Busy) => "composer.slash.desc_busy",
+            SlashCommand::Presence(ForcedKind::DoNotDisturb) => "composer.slash.desc_dnd",
+            SlashCommand::Presence(ForcedKind::Offline) => "composer.slash.desc_offline",
+            SlashCommand::ResetPresence => "composer.slash.desc_reset",
+            SlashCommand::Goto => "composer.slash.desc_goto",
+            SlashCommand::LeaveChat => "composer.slash.desc_leavechat",
+            SlashCommand::Mute => "composer.slash.desc_mute",
+            SlashCommand::Unmute => "composer.slash.desc_unmute",
+            SlashCommand::ScheduleMessage => "composer.slash.desc_schedulemessage",
+            SlashCommand::Settings => "composer.slash.desc_settings",
+            SlashCommand::Shortcuts => "composer.slash.desc_shortcuts",
+        })
     }
 
-    pub fn confirmation(self) -> Option<&'static str> {
-        match self {
-            SlashCommand::Presence(ForcedKind::Available) => {
-                Some("ui.chat.slash.confirm_available")
-            }
-            SlashCommand::Presence(ForcedKind::Away) => Some("ui.chat.slash.confirm_away"),
-            SlashCommand::Presence(ForcedKind::BeRightBack) => Some("ui.chat.slash.confirm_brb"),
-            SlashCommand::Presence(ForcedKind::Busy) => Some("ui.chat.slash.confirm_busy"),
-            SlashCommand::Presence(ForcedKind::DoNotDisturb) => Some("ui.chat.slash.confirm_dnd"),
-            SlashCommand::Presence(ForcedKind::Offline) => Some("ui.chat.slash.confirm_offline"),
-            SlashCommand::ResetPresence => Some("ui.chat.slash.confirm_reset"),
-            _ => None,
-        }
+    pub fn confirmation(self) -> Option<String> {
+        Some(tr(match self {
+            SlashCommand::Presence(ForcedKind::Available) => "composer.slash.done_available",
+            SlashCommand::Presence(ForcedKind::Away) => "composer.slash.done_away",
+            SlashCommand::Presence(ForcedKind::BeRightBack) => "composer.slash.done_brb",
+            SlashCommand::Presence(ForcedKind::Busy) => "composer.slash.done_busy",
+            SlashCommand::Presence(ForcedKind::DoNotDisturb) => "composer.slash.done_dnd",
+            SlashCommand::Presence(ForcedKind::Offline) => "composer.slash.done_offline",
+            SlashCommand::ResetPresence => "composer.slash.done_reset",
+            _ => return None,
+        }))
     }
 
     fn available_in(self, context: SlashContext) -> bool {
@@ -231,7 +228,7 @@ fn row(index: usize, command: SlashCommand, selected: bool) -> Stateful<Div> {
         )
 }
 
-fn label(text: &str) -> Div {
+fn label(text: String) -> Div {
     h_flex()
         .h(px(HEADER_HEIGHT))
         .px(px(8.))
@@ -264,7 +261,7 @@ pub fn render(
         .rounded(px(10.))
         .flyout_surface()
         .occlude()
-        .child(label(&tr(HEADER)))
+        .child(label(tr(HEADER)))
         .when(popup.commands.is_empty(), |panel| {
             panel.child(
                 h_flex()
@@ -400,7 +397,7 @@ impl Composer {
         self.app.update(cx, |state, cx| {
             state.set_own_availability(forced, cx);
             if let Some(text) = command.confirmation() {
-                state.raise_notice(tr(text), None, cx);
+                state.raise_notice(tr(&text), None, cx);
             }
         });
     }

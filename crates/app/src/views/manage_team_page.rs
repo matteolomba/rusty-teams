@@ -1,3 +1,4 @@
+use crate::i18n::{tr, tr_with};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -10,10 +11,8 @@ use super::avatar::{person_avatar, team_avatar};
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::data::Directory;
-use crate::i18n::tr;
 use crate::manage_team::{MembersLoad, TeamMember, member_groups};
 use crate::theme;
-use app_base::ui_locale::tr_with;
 use app_ui_kit::scroll_edge::with_top_edge;
 
 const MANAGE_TEAM_TAG: &str = "shell/islands/main/manage-team";
@@ -41,7 +40,8 @@ pub struct ManageTeamPage {
 
 impl ManageTeamPage {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr(SEARCH_PLACEHOLDER)));
+        let search = cx
+            .new(|cx| InputState::new(window, cx).placeholder(tr("team_page.search_placeholder")));
         let subscriptions = [
             cx.observe(&app, |_, _, cx| cx.notify()),
             cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
@@ -116,7 +116,7 @@ impl ManageTeamPage {
                     .text_size(theme::text_body())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text())
-                    .child(tr("ui.chat.team.members_tab")),
+                    .child(tr("team_page.members")),
             )
             .child(div().flex_1())
             .child(
@@ -132,7 +132,7 @@ impl ManageTeamPage {
                     .text_color(theme::text_soft())
                     .hover(|button| button.bg(theme::row_hover()))
                     .child(icon(IconName::ExternalLink, 14., theme::text_muted()))
-                    .child(tr("ui.chat.team.open_in_browser"))
+                    .child(tr("team_page.open_in_browser"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.app.update(cx, |state, cx| {
                             if let Some(team_id) =
@@ -254,9 +254,9 @@ fn member_row(member: &TeamMember, directory: &Directory) -> Div {
                 .text_size(theme::text_label())
                 .text_color(theme::text_soft())
                 .child(if member.owner {
-                    tr("ui.chat.team.role_owner")
+                    tr("team_page.owner")
                 } else {
-                    tr("ui.chat.team.role_member")
+                    tr("team_page.member")
                 }),
         )
 }
@@ -281,24 +281,21 @@ impl Render for ManageTeamPage {
         let directory = &state.directory;
         let body: Vec<AnyElement> = match &manage_team.members {
             MembersLoad::Loading => {
-                vec![notice(tr("ui.chat.team.loading_members")).into_any_element()]
+                vec![notice(tr("team_page.loading")).into_any_element()]
             }
             MembersLoad::Failed(message) => vec![notice(message.clone()).into_any_element()],
             MembersLoad::Loaded(members) => {
                 let groups = member_groups(members, &query);
                 if groups.owners.is_empty() && groups.others.is_empty() {
                     vec![
-                        notice(tr_with(
-                            "ui.chat.team.no_members_match",
-                            &[("query", query.trim())],
-                        ))
-                        .into_any_element(),
+                        notice(tr_with("team_page.no_match", &[("query", query.trim())]))
+                            .into_any_element(),
                     ]
                 } else {
                     vec![
                         self.section(
                             "manage-team-owners",
-                            &tr("ui.chat.team.owners"),
+                            &tr("team_page.owners"),
                             &groups.owners,
                             self.owners_open,
                             directory,
@@ -307,7 +304,7 @@ impl Render for ManageTeamPage {
                         .into_any_element(),
                         self.section(
                             "manage-team-others",
-                            &tr("ui.chat.team.members_and_guests"),
+                            &tr("team_page.members_and_guests"),
                             &groups.others,
                             self.others_open,
                             directory,

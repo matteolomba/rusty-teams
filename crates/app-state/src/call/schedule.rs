@@ -1,10 +1,8 @@
-use app_base::ui_locale::tr;
-use chatsvc::{Attendee, CalendarEvent, Repeat, Reply, ResponseType};
+use chatsvc::{Attendee, CalendarEvent, Repeat, Reply, ResponseType, ShowAs};
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc};
 use gpui_kit::Context;
 use tokio::sync::oneshot;
 
-use super::actions::NOT_CONNECTED_NOTICE;
 use super::agenda::demo_join_url;
 use crate::app_state::AppState;
 use crate::runtime;
@@ -34,8 +32,11 @@ pub struct MeetingDraft {
     pub local_start: NaiveDateTime,
     pub local_end: NaiveDateTime,
     pub time_zone_name: Option<String>,
+    /// Days the mailbox-zone date is ahead of the picked date, see `chatsvc::NewEvent`.
+    pub day_shift: i64,
     pub repeat: Repeat,
     pub details: String,
+    pub show_as: ShowAs,
     pub people: Vec<Invitee>,
 }
 
@@ -65,6 +66,7 @@ pub struct FormValues {
     pub end: NaiveTime,
     pub repeat: Repeat,
     pub details: String,
+    pub show_as: ShowAs,
     pub people: Vec<Invitee>,
 }
 
@@ -75,37 +77,55 @@ pub fn draft_from_form(
 ) -> Result<MeetingDraft, String> {
     let subject = values.subject.trim();
     if subject.is_empty() {
-        return Err(tr("ui.calls.meeting.title_required"));
+        return Err(app_base::ui_locale::tr("calls.meeting.err_title"));
     }
     let date = values
         .date
-        .ok_or_else(|| tr("ui.calls.meeting.pick_date"))?;
+        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_date"))?;
     let start = utc_of(zone, date, values.start)
-        .ok_or_else(|| tr("ui.calls.meeting.invalid_start_time"))?;
-    let end =
-        utc_of(zone, date, values.end).ok_or_else(|| tr("ui.calls.meeting.invalid_end_time"))?;
+        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_start"))?;
+    let end = utc_of(zone, date, values.end)
+        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_end"))?;
     if end <= start {
-        return Err(tr("ui.calls.meeting.end_after_start"));
+        return Err(app_base::ui_locale::tr("calls.meeting.err_order"));
     }
+    // The event goes out as wall-clock time in the mailbox zone. When the computer is in
+    // another zone, the typed time has to be moved into that zone first, or the meeting
+    // lands hours off (#882).
+    let in_mailbox_zone = |moment: DateTime<Utc>| {
+        let name = time_zone_name.as_deref()?;
+        teams_core::local_time(name, moment)
+            .map(|local| local.naive_local())
+            // IANA names and Windows zones the table above does not list.
+            .or_else(|| {
+                chatsvc::ical::resolve_tzid(name)
+                    .map(|zone| moment.with_timezone(&zone).naive_local())
+            })
+    };
+    let local_start = in_mailbox_zone(start).unwrap_or(date.and_time(values.start));
+    let local_end = in_mailbox_zone(end).unwrap_or(date.and_time(values.end));
     Ok(MeetingDraft {
         subject: subject.to_owned(),
         start,
         end,
-        local_start: date.and_time(values.start),
-        local_end: date.and_time(values.end),
+        local_start,
+        local_end,
+        day_shift: (local_start.date() - date).num_days(),
         time_zone_name,
         repeat: values.repeat,
         details: values.details.trim().to_owned(),
+        show_as: values.show_as,
         people: values.people,
     })
 }
 
 pub fn attendee_for(invitee: &Invitee, looked_up: Option<String>) -> Result<Attendee, String> {
-    let address = invitee
-        .mail
-        .clone()
-        .or(looked_up)
-        .ok_or_else(|| format!("No email address found for {}.", invitee.name))?;
+    let address = invitee.mail.clone().or(looked_up).ok_or_else(|| {
+        app_base::ui_locale::tr_with(
+            "calls.meeting.err_no_email",
+            &[("name", invitee.name.as_str())],
+        )
+    })?;
     Ok(Attendee {
         name: invitee.name.clone(),
         address,
@@ -120,6 +140,20 @@ pub fn response_for(reply: Reply) -> ResponseType {
     }
 }
 
+/// Teams offers Forward on meetings you were invited to; an organizer adds people instead.
+pub fn can_forward(event: &CalendarEvent) -> bool {
+    event.source == chatsvc::CalendarSource::Outlook
+        && event.response != ResponseType::Organizer
+        && !event.cancelled
+}
+
+pub fn forward_target(event: &CalendarEvent, series: bool) -> (String, Option<String>) {
+    match event.series_master_id.as_ref().filter(|_| series) {
+        Some(master) => (master.clone(), None),
+        None => (event.object_id.clone(), event.ical_uid.clone()),
+    }
+}
+
 fn demo_event(draft: &MeetingDraft, serial: u64) -> CalendarEvent {
     CalendarEvent {
         object_id: format!("demo-new-{serial}"),
@@ -131,10 +165,10 @@ fn demo_event(draft: &MeetingDraft, serial: u64) -> CalendarEvent {
         online: true,
         join_url: Some(demo_join_url("demo-new")),
         thread_id: None,
-        organizer_name: Some("You".to_owned()),
+        organizer_name: Some(app_base::ui_locale::tr("common.you")),
         organizer_address: None,
         ical_uid: None,
-        show_as: Default::default(),
+        show_as: draft.show_as,
         dial_in: None,
         response: ResponseType::Organizer,
         ..Default::default()
@@ -178,33 +212,34 @@ impl AppState {
             return receiver;
         }
         if self.mode.read_only {
-            let _ = sender.send(Err(tr(READ_ONLY_MESSAGE)));
+            let _ = sender.send(Err(app_base::ui_locale::tr("calls.meeting.err_read_only")));
             return receiver;
         }
         let Some(launcher) = self.call_launcher.clone() else {
-            let _ = sender.send(Err(tr(NOT_CONNECTED_NOTICE)));
+            let _ = sender.send(Err(app_base::ui_locale::tr("calls.notice.not_connected")));
             return receiver;
         };
         let accounts = store::load_calendar_accounts(&self.store);
-        let store = self.store.clone();
+        let (teams_account, store) = (self.account.clone(), self.store.clone());
         let created = runtime::spawn(async move {
-            super::meeting_create::create_across_targets(launcher, draft, accounts, store).await
+            super::meeting_create::create_across_targets(
+                launcher,
+                draft,
+                accounts,
+                teams_account,
+                store,
+            )
+            .await
         });
         cx.spawn(async move |this, cx| {
-            let created = created
+            let outcome = created
                 .await
-                .unwrap_or_else(|_| Err(tr("ui.calls.notice.request_cancelled")));
-            this.update(cx, |state, cx| match &created {
-                Ok(outcome) => {
-                    if let Some(notice) = &outcome.notice {
-                        state.raise_notice(notice.clone(), None, cx);
-                    }
-                    state.refresh_calendar(cx);
-                }
-                Err(_) => state.refresh_calendar(cx),
-            })
-            .ok();
-            let _ = sender.send(created.map(|_| ()));
+                .unwrap_or_else(|_| Err(app_base::ui_locale::tr("calls.meeting.err_cancelled")))
+                .map(|_| ());
+            if outcome.is_ok() {
+                this.update(cx, |state, cx| state.refresh_calendar(cx)).ok();
+            }
+            let _ = sender.send(outcome);
         })
         .detach();
         receiver
@@ -224,6 +259,7 @@ impl AppState {
         {
             event.response = response;
         }
+        self.meeting_toasts.recheck();
         self.calls_list.invalidate();
         self.save_calendar_cache();
     }
@@ -248,6 +284,7 @@ impl AppState {
                 removed = Some(event);
             }
         }
+        self.meeting_toasts.recheck();
         self.calls_list.invalidate();
         self.save_calendar_cache();
         removed
@@ -275,12 +312,13 @@ impl AppState {
             self.calendar_events
                 .sort_by_key(|item| (item.start, item.end));
         }
+        self.meeting_toasts.recheck();
         self.calls_list.invalidate();
     }
 
     pub fn delete_calendar_event(&mut self, event_key: &str, cx: &mut Context<Self>) {
         if self.mode.read_only {
-            self.raise_notice(DELETE_READ_ONLY_NOTICE.to_owned(), None, cx);
+            self.raise_notice(app_base::ui_locale::tr("calls.notice.read_only"), None, cx);
             return;
         }
         let Some(event) = self
@@ -308,6 +346,7 @@ impl AppState {
         };
         let send_updates = self.rsvp_send_response;
         let store = self.store.clone();
+        let teams_account = self.account.clone();
         let deleted = runtime::spawn({
             let event_id = event_id.clone();
             async move {
@@ -323,6 +362,7 @@ impl AppState {
                             account_id.ok_or_else(|| "Google account missing".to_owned())?;
                         let calendar = calendar_id.unwrap_or_else(|| "primary".to_owned());
                         let result = crate::google_calendar_sync::delete_google_event(
+                            &teams_account,
                             &store,
                             &mut accounts,
                             &account,
@@ -332,7 +372,7 @@ impl AppState {
                         )
                         .await;
                         let _ = store::save_calendar_accounts(&store, &accounts);
-                        result
+                        result.map_err(|error| crate::google_calendar_sync::localize_error(&error))
                     }
                     chatsvc::CalendarSource::CalDav => {
                         let mut accounts = store::load_calendar_accounts(&store);
@@ -349,8 +389,15 @@ impl AppState {
                         let _ = store::save_calendar_accounts(&store, &accounts);
                         result
                     }
-                    chatsvc::CalendarSource::Ics => Err(tr("ui.calls.notice.ics_delete_read_only")),
-                    chatsvc::CalendarSource::Person => Err(tr(PERSON_CALENDAR_READ_ONLY_MESSAGE)),
+                    chatsvc::CalendarSource::Ics => {
+                        Err(app_base::ui_locale::tr("calls.meeting.err_ics_delete"))
+                    }
+                    chatsvc::CalendarSource::OutlookOther => Err(app_base::ui_locale::tr(
+                        "calls.meeting.err_other_outlook_delete",
+                    )),
+                    chatsvc::CalendarSource::Person => {
+                        Err(app_base::ui_locale::tr(PERSON_CALENDAR_READ_ONLY_MESSAGE))
+                    }
                 }
             }
         });
@@ -364,7 +411,11 @@ impl AppState {
                 }
                 state.restore_calendar_event(snapshot);
                 cx.emit(crate::app_state::AppEvent::CallHistory);
-                state.raise_notice(DELETE_FAILED_NOTICE.to_owned(), None, cx);
+                state.raise_notice(
+                    app_base::ui_locale::tr("calls.notice.delete_failed"),
+                    None,
+                    cx,
+                );
             })
             .ok();
         })
@@ -397,6 +448,7 @@ impl AppState {
                 chatsvc::apply_event_details(event, details);
             }
         }
+        self.meeting_toasts.recheck();
         cx.emit(crate::app_state::AppEvent::CallHistory);
         cx.notify();
     }
@@ -516,6 +568,38 @@ impl AppState {
         .detach();
     }
 
+    pub fn forward_event(
+        &mut self,
+        event: &CalendarEvent,
+        series: bool,
+        people: Vec<Invitee>,
+        comment: String,
+    ) -> oneshot::Receiver<Result<(), String>> {
+        let (sender, receiver) = oneshot::channel();
+        if self.mode.demo {
+            let _ = sender.send(Ok(()));
+            return receiver;
+        }
+        if self.mode.read_only {
+            let _ = sender.send(Err(app_base::ui_locale::tr(
+                "calendar.forward.err_read_only",
+            )));
+            return receiver;
+        }
+        let Some(launcher) = self.call_launcher.clone() else {
+            let _ = sender.send(Err(app_base::ui_locale::tr("calls.notice.not_connected")));
+            return receiver;
+        };
+        let (event_id, ical_uid) = forward_target(event, series);
+        runtime::spawn(async move {
+            let outcome = launcher
+                .forward_event(&event_id, ical_uid.as_deref(), &people, &comment)
+                .await;
+            let _ = sender.send(outcome);
+        });
+        receiver
+    }
+
     pub fn respond_to_event(
         &mut self,
         event_key: &str,
@@ -524,7 +608,11 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.mode.read_only {
-            self.raise_notice(RESPONSE_FAILED_NOTICE.to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.response_failed"),
+                None,
+                cx,
+            );
             return;
         }
         let Some(event) = self
@@ -552,6 +640,7 @@ impl AppState {
         let send_response = self.rsvp_send_response;
         let comment = comment.to_owned();
         let store = self.store.clone();
+        let teams_account = self.account.clone();
         let answered = runtime::spawn({
             let event_id = event_id.clone();
             async move {
@@ -573,6 +662,7 @@ impl AppState {
                             account_id.ok_or_else(|| "Google account missing".to_owned())?;
                         let calendar = calendar_id.unwrap_or_else(|| "primary".to_owned());
                         let result = crate::google_calendar_sync::respond_google_event(
+                            &teams_account,
                             &store,
                             &mut accounts,
                             &account,
@@ -583,7 +673,7 @@ impl AppState {
                         )
                         .await;
                         let _ = store::save_calendar_accounts(&store, &accounts);
-                        result
+                        result.map_err(|error| crate::google_calendar_sync::localize_error(&error))
                     }
                     chatsvc::CalendarSource::CalDav => {
                         let mut accounts = store::load_calendar_accounts(&store);
@@ -601,8 +691,15 @@ impl AppState {
                         let _ = store::save_calendar_accounts(&store, &accounts);
                         result
                     }
-                    chatsvc::CalendarSource::Ics => Err(tr("ui.calls.notice.ics_rsvp_read_only")),
-                    chatsvc::CalendarSource::Person => Err(tr(PERSON_CALENDAR_READ_ONLY_MESSAGE)),
+                    chatsvc::CalendarSource::Ics => {
+                        Err(app_base::ui_locale::tr("calls.meeting.err_ics_rsvp"))
+                    }
+                    chatsvc::CalendarSource::OutlookOther => Err(app_base::ui_locale::tr(
+                        "calls.meeting.err_other_outlook_rsvp",
+                    )),
+                    chatsvc::CalendarSource::Person => {
+                        Err(app_base::ui_locale::tr(PERSON_CALENDAR_READ_ONLY_MESSAGE))
+                    }
                 }
             }
         });
@@ -618,7 +715,11 @@ impl AppState {
                 }
                 state.set_event_response(&event_id, previous);
                 cx.emit(crate::app_state::AppEvent::CallHistory);
-                state.raise_notice(RESPONSE_FAILED_NOTICE.to_owned(), None, cx);
+                state.raise_notice(
+                    app_base::ui_locale::tr("calls.notice.response_failed"),
+                    None,
+                    cx,
+                );
             })
             .ok();
         })
@@ -696,6 +797,7 @@ mod tests {
                 end: time(11, 30),
                 repeat: Repeat::Weekly,
                 details: "  Agenda  ".into(),
+                show_as: ShowAs::OutOfOffice,
                 people: Vec::new(),
             },
             &plus_two(),
@@ -713,12 +815,165 @@ mod tests {
             Utc.with_ymd_and_hms(2026, 10, 14, 9, 30, 0).unwrap()
         );
         assert_eq!(draft.repeat, Repeat::Weekly);
+        assert_eq!(draft.show_as, ShowAs::OutOfOffice);
+        assert_eq!(demo_event(&draft, 1).show_as, ShowAs::OutOfOffice);
         assert_eq!(draft.local_start.to_string(), "2026-10-14 11:00:00");
         assert_eq!(draft.local_end.to_string(), "2026-10-14 11:30:00");
         assert_eq!(
             draft.time_zone_name.as_deref(),
             Some("W. Europe Standard Time")
         );
+    }
+
+    #[test]
+    fn a_computer_in_another_zone_than_the_mailbox_keeps_the_typed_moment() {
+        let pacific = FixedOffset::west_opt(7 * 3600).unwrap();
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Planning".into(),
+                date: day(),
+                start: time(11, 0),
+                end: time(11, 30),
+                repeat: Repeat::Never,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &pacific,
+            Some("W. Europe Standard Time".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            draft.start,
+            Utc.with_ymd_and_hms(2026, 10, 14, 18, 0, 0).unwrap()
+        );
+        // 18:00 UTC is 20:00 in Berlin summer time, the wall-clock time sent with that zone.
+        assert_eq!(draft.local_start.to_string(), "2026-10-14 20:00:00");
+        assert_eq!(draft.local_end.to_string(), "2026-10-14 20:30:00");
+    }
+
+    #[test]
+    fn a_weekly_meeting_from_another_zone_repeats_on_the_mailbox_day() {
+        let pacific = FixedOffset::west_opt(7 * 3600).unwrap();
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Planning".into(),
+                date: day(),
+                start: time(20, 0),
+                end: time(20, 30),
+                repeat: Repeat::Weekly,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &pacific,
+            Some("W. Europe Standard Time".into()),
+        )
+        .unwrap();
+        let body = chatsvc::new_event_body(&chatsvc::NewEvent {
+            subject: draft.subject,
+            start: draft.start,
+            end: draft.end,
+            local_start: draft.local_start,
+            local_end: draft.local_end,
+            time_zone_name: draft.time_zone_name,
+            day_shift: draft.day_shift,
+            attendees: Vec::new(),
+            repeat: draft.repeat,
+            details: draft.details,
+            show_as: draft.show_as,
+        });
+        // Wednesday 20:00 in Pacific time is Thursday 05:00 in Berlin.
+        assert_eq!(body["start"]["dateTime"], "2026-10-15T05:00:00");
+        assert_eq!(body["start"]["timeZone"], "W. Europe Standard Time");
+        assert_eq!(body["recurrence"]["range"]["startDate"], "2026-10-15");
+        assert_eq!(
+            body["recurrence"]["pattern"]["daysOfWeek"],
+            serde_json::json!(["thursday"])
+        );
+    }
+
+    #[test]
+    fn a_weekday_meeting_keeps_the_typed_weekdays_when_the_mailbox_date_is_ahead() {
+        let pacific = FixedOffset::west_opt(7 * 3600).unwrap();
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Standup".into(),
+                date: NaiveDate::from_ymd_opt(2026, 10, 16),
+                start: time(20, 0),
+                end: time(20, 15),
+                repeat: Repeat::Weekdays,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &pacific,
+            Some("W. Europe Standard Time".into()),
+        )
+        .unwrap();
+        assert_eq!(draft.day_shift, 1);
+        let body = chatsvc::new_event_body(&chatsvc::NewEvent {
+            subject: draft.subject,
+            start: draft.start,
+            end: draft.end,
+            local_start: draft.local_start,
+            local_end: draft.local_end,
+            time_zone_name: draft.time_zone_name,
+            day_shift: draft.day_shift,
+            attendees: Vec::new(),
+            repeat: draft.repeat,
+            details: draft.details,
+            show_as: draft.show_as,
+        });
+        // Friday 20:00 in Pacific time is Saturday 05:00 in Berlin: Monday to Friday there
+        // are Tuesday to Saturday in Berlin.
+        assert_eq!(body["start"]["dateTime"], "2026-10-17T05:00:00");
+        assert_eq!(
+            body["recurrence"]["pattern"]["daysOfWeek"],
+            serde_json::json!(["tuesday", "wednesday", "thursday", "friday", "saturday"])
+        );
+    }
+
+    #[test]
+    fn an_iana_mailbox_zone_is_converted_too() {
+        let pacific = FixedOffset::west_opt(7 * 3600).unwrap();
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Planning".into(),
+                date: day(),
+                start: time(11, 0),
+                end: time(11, 30),
+                repeat: Repeat::Weekly,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &pacific,
+            Some("Europe/Berlin".into()),
+        )
+        .unwrap();
+        assert_eq!(draft.local_start.to_string(), "2026-10-14 20:00:00");
+        assert_eq!(draft.day_shift, 0);
+    }
+
+    #[test]
+    fn an_unknown_mailbox_zone_keeps_the_typed_wall_clock_time() {
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Planning".into(),
+                date: day(),
+                start: time(11, 0),
+                end: time(11, 30),
+                repeat: Repeat::Never,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &plus_two(),
+            Some("Somewhere Standard Time".into()),
+        )
+        .unwrap();
+        assert_eq!(draft.local_start.to_string(), "2026-10-14 11:00:00");
     }
 
     #[test]
@@ -731,6 +986,7 @@ mod tests {
                 end,
                 repeat: Repeat::Never,
                 details: String::new(),
+                show_as: ShowAs::Busy,
                 people: Vec::new(),
             };
             draft_from_form(values, &plus_two(), None)
@@ -775,12 +1031,40 @@ mod tests {
     }
 
     #[test]
-    fn a_stale_rsvp_response_is_ignored_after_a_newer_choice() {
-        let mut week = super::super::week::CalendarWeek::default();
-        let first = next_response_generation(&mut week);
-        let second = next_response_generation(&mut week);
-        assert_ne!(first, second);
-        assert_eq!(second, week.response_generation);
-        assert!(first != week.response_generation);
+    fn only_an_invited_outlook_meeting_can_be_forwarded() {
+        let invited = CalendarEvent {
+            object_id: "occurrence".into(),
+            response: ResponseType::Accepted,
+            ..Default::default()
+        };
+        assert!(can_forward(&invited));
+        assert!(!can_forward(&CalendarEvent {
+            response: ResponseType::Organizer,
+            ..invited.clone()
+        }));
+        assert!(!can_forward(&CalendarEvent {
+            cancelled: true,
+            ..invited.clone()
+        }));
+        assert!(!can_forward(&CalendarEvent {
+            source: chatsvc::CalendarSource::Google,
+            ..invited
+        }));
+    }
+
+    #[test]
+    fn a_series_is_forwarded_through_its_master() {
+        let event = CalendarEvent {
+            object_id: "occurrence".into(),
+            ical_uid: Some("uid".into()),
+            series: true,
+            series_master_id: Some("master".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            forward_target(&event, false),
+            ("occurrence".to_owned(), Some("uid".to_owned()))
+        );
+        assert_eq!(forward_target(&event, true), ("master".to_owned(), None));
     }
 }

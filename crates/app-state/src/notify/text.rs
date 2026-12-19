@@ -20,7 +20,7 @@ impl ToastText {
 }
 
 pub fn describe(model: &ToastModel, preview_on: bool) -> ToastText {
-    let unknown_sender = tr("ui.notify.unknown_sender");
+    let unknown_sender = app_base::ui_locale::tr("state.message.unknown_author");
     let sender = if model.sender_name.trim().is_empty() {
         unknown_sender.as_str()
     } else {
@@ -37,9 +37,9 @@ pub fn describe(model: &ToastModel, preview_on: bool) -> ToastText {
     };
     let body = match (&model.preview, preview_on) {
         (Preview::Text(text), false) if model.status_change => text.clone(),
-        (_, false) => tr("ui.notify.preview_off"),
+        (_, false) => app_base::ui_locale::tr("state.notify.new_message"),
         (Preview::Text(text), true) => text.clone(),
-        (Preview::Image, true) => tr("ui.notify.image"),
+        (Preview::Image, true) => app_base::ui_locale::tr("state.notify.image"),
     };
     let prefixed = preview_on && model.kind != ChatKind::Direct;
     let preview = if prefixed {
@@ -57,9 +57,9 @@ pub fn describe(model: &ToastModel, preview_on: bool) -> ToastText {
 
 fn subtitle_of(kind: &ChatKind) -> String {
     match kind {
-        ChatKind::Direct => tr("ui.notify.direct"),
-        ChatKind::Group { member_count } => tr_with(
-            "ui.notify.group_people",
+        ChatKind::Direct => app_base::ui_locale::tr("state.notify.direct"),
+        ChatKind::Group { member_count } => app_base::ui_locale::tr_with(
+            "state.notify.group_people",
             &[("count", &member_count.to_string())],
         ),
         ChatKind::Channel { team, channel } => format!("{team} > {channel}"),
@@ -115,6 +115,7 @@ mod tests {
             status_change: false,
             urgent: false,
             org: None,
+            source: None,
         }
     }
 

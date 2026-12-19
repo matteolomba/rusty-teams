@@ -8,6 +8,8 @@ pub(super) struct NextPeer {
     pub(super) remote_audio: Option<RtcAudioTrack>,
     pub(super) reply_tags: Vec<String>,
     pub(super) deadline: Option<Instant>,
+    pub(super) recovery: bool,
+    pub(super) recovery_answer: Option<String>,
     pub(super) connected: bool,
     pub(super) retargeted: bool,
 }
@@ -121,11 +123,12 @@ pub(super) async fn start_escalation(
     links: &CallbackLinks,
     media_leg_id: &str,
     acceptance_links: &BTreeMap<String, String>,
+    with_data_channel: bool,
 ) -> Result<NextPeer> {
     let url = acceptance_links
         .get("mediaRenegotiation")
         .ok_or_else(|| Error::Signaling("acceptance without a mediaRenegotiation link".into()))?;
-    let session = open_peer(factory, grant, &options.relay_host, false)?;
+    let session = open_peer(factory, grant, &options.relay_host, with_data_channel)?;
     let media = create_offer(&session.peer, factory, track, Layout::Conference, None).await?;
     let body = renegotiation_body(
         &remote.participant,
@@ -145,10 +148,14 @@ pub(super) async fn start_escalation(
         session,
         offered: Some(media),
         answered: None,
-        leg_links: acceptance_links.clone(),
+        // Promotion overlays only links assigned to this peer. The live leg
+        // may receive newer controls while the replacement negotiates.
+        leg_links: BTreeMap::new(),
         remote_audio: None,
         reply_tags,
         deadline: Some(Instant::now() + NEXT_PEER_LIMIT),
+        recovery: false,
+        recovery_answer: None,
         connected: false,
         retargeted: false,
     })
@@ -177,10 +184,14 @@ pub(super) async fn escalate(
         links,
         media_leg_id,
         acceptance_links,
+        false,
     )
     .await
     {
-        Ok(pending) => {
+        Ok(mut pending) => {
+            // The mixer may assign callLeg only in its acceptance. Recovery
+            // calls start_escalation directly with the original leg's links.
+            pending.leg_links.clone_from(acceptance_links);
             timeline.record("escalation", "new peer connection, new offer sent");
             if let Some(media) = &pending.offered {
                 timeline.record_sdp("local offer", &media.signaled.sdp);
@@ -244,6 +255,7 @@ pub(super) fn video_lines_from_answer(
 }
 
 pub(super) async fn send_media_answer(
+    session: &mut PeerSession,
     remote: &RemoteCall,
     links: &CallbackLinks,
     reply_links: &BTreeMap<String, String>,
@@ -259,10 +271,15 @@ pub(super) async fn send_media_answer(
         &answered.answer_sdp,
         media_leg_id,
     );
+    let tag = body["mediaAnswer"]["links"]["mediaAcknowledgement"]
+        .as_str()
+        .and_then(callback_tag);
     let response = remote
         .signaling
         .post_json_body("POST mediaAnswer", url, body)
-        .await?;
+        .await;
+    session.note_answer(tag, &response);
+    let response = response?;
     Ok((nested_links(&response), object_keys(&response)))
 }
 
@@ -385,16 +402,37 @@ pub(super) fn tell_bound_share(
     if !local_video.share_live() {
         return;
     }
-    let mid = local_video
-        .share_mid()
-        .unwrap_or_else(|| SHARE_MID.to_owned());
-    tell_media_descriptions(
-        remote,
-        links,
-        MediaDescription::share_line(mid, true),
-        request_id,
-        timeline,
-    );
+    tell_share_update(remote, links, local_video, request_id, timeline);
+}
+
+/// Only a line we send on: Teams ends the call for a receive-only one.
+pub(super) fn tell_share_update(
+    remote: &RemoteCall,
+    links: &BTreeMap<String, String>,
+    local_video: &LocalVideo,
+    request_id: &mut u32,
+    timeline: &Timeline,
+) {
+    match mixer_share_update(local_video) {
+        Some(description) => {
+            tell_media_descriptions(remote, links, description, request_id, timeline)
+        }
+        None => timeline.record(
+            "updateMediaDescriptions skipped",
+            "the share line only receives",
+        ),
+    }
+}
+
+pub(super) fn mixer_share_update(video: &LocalVideo) -> Option<MediaDescription> {
+    video
+        .share_sending()
+        .then(|| mixer_share_description(video))
+}
+
+pub(super) fn mixer_share_description(video: &LocalVideo) -> MediaDescription {
+    let mid = video.share_mid().unwrap_or_else(|| SHARE_MID.to_owned());
+    MediaDescription::share_line(mid, video.share_live())
 }
 
 pub(super) async fn camera_devices(mode: VideoMode) -> Vec<CameraDevice> {
@@ -580,11 +618,21 @@ fn reusable_presentation_line(
     direct_camera_mid: Option<&str>,
     local_camera_mid: Option<&str>,
 ) -> Option<RtpTransceiver> {
-    let [mid] = plan.screen_share_mids.as_slice() else {
-        return None;
-    };
-    if direct_camera_mid == Some(mid.as_str())
-        || local_camera_mid == Some(mid.as_str())
+    let remote_description = peer.current_remote_description()?;
+    let remote = crate::sdp::parse(&remote_description.to_string()).ok()?;
+    // The plan also remembers earlier mids that Teams has since retired.
+    let mut shares = remote.media.iter().filter(|media| {
+        media.kind == "video"
+            && media.port != "0"
+            && media
+                .mid()
+                .is_some_and(|mid| plan.screen_share_mids.iter().any(|known| known == mid))
+    });
+    let media = shares.next()?;
+    let mid = media.mid()?;
+    if shares.next().is_some()
+        || direct_camera_mid == Some(mid)
+        || local_camera_mid == Some(mid)
         || plan
             .fold_groups
             .iter()
@@ -592,21 +640,17 @@ fn reusable_presentation_line(
     {
         return None;
     }
-    let remote_description = peer.current_remote_description()?;
-    let remote = crate::sdp::parse(&remote_description.to_string()).ok()?;
-    if !remote.media.iter().any(|media| {
-        media.kind == "video"
-            && media.mid() == Some(mid.as_str())
-            && media.port != "0"
-            && media.direction() == Some("inactive")
-    }) {
-        return None;
-    }
     let transceiver = peer_transceiver(peer, mid)?;
-    (matches!(
-        transceiver.direction(),
-        RtpTransceiverDirection::Inactive | RtpTransceiverDirection::RecvOnly
-    ) && transceiver.current_direction() == Some(RtpTransceiverDirection::Inactive))
+    use RtpTransceiverDirection::{Inactive, RecvOnly};
+    matches!(
+        (
+            media.direction(),
+            transceiver.direction(),
+            transceiver.current_direction()
+        ),
+        (Some("inactive"), Inactive | RecvOnly, Some(Inactive))
+            | (Some("sendonly"), RecvOnly, Some(RecvOnly))
+    )
     .then_some(transceiver)
 }
 
@@ -787,19 +831,31 @@ pub(super) fn stop_unanswered_share(local_video: &mut LocalVideo) {
     local_video.forget_stopped_share_line();
 }
 
+pub(super) fn stop_removed_share(video: &mut LocalVideo) -> Option<String> {
+    if video.share_live() && !video.has_share_line() {
+        stop_unanswered_share(video);
+        return Some(SHARE_REFUSED_NOTICE.into());
+    }
+    None
+}
+
 pub(super) fn finish_share_answer(
     video: &mut LocalVideo,
-    change: Change,
+    change: &Change,
     from_mixer: bool,
     timeline: &Timeline,
 ) -> Option<String> {
-    let notice = if change == Change::Share(true) && !from_mixer && !video.share_sending() {
+    if !from_mixer && let Some(notice) = stop_removed_share(video) {
+        return Some(notice);
+    }
+    let notice = if *change == Change::Share(true) && !from_mixer && !video.share_sending() {
         SHARE_REFUSED_NOTICE.into()
     } else if let Err(error) = video.apply_pending_share_parameters() {
         timeline.record("share parameters failed", error.to_string());
         if !video.share_live() {
             return None;
         }
+        // The answer was the retry. Meeting shares need not negotiate another offer.
         notice_with_detail(SHARING_START_NOTICE, error)
     } else {
         return None;
@@ -824,11 +880,13 @@ pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control:
             )));
         }
         Change::Share(false) | Change::IceRestart => {}
-        Change::Hold(_) => control.send(CallUpdate::Notice(HOLD_CHANGE_FAILED_NOTICE.into())),
+        Change::Hold { .. } | Change::Resume => {
+            control.send(CallUpdate::Notice(HOLD_CHANGE_FAILED_NOTICE.into()))
+        }
     }
 }
 
-pub(super) async fn apply_background(
+pub(super) fn apply_background(
     choice: BackgroundChoice,
     local_video: &LocalVideo,
     control: &CallControl,
@@ -836,16 +894,24 @@ pub(super) async fn apply_background(
 ) {
     match choice {
         BackgroundChoice::None => local_video.set_background(false, None),
+        BackgroundChoice::Pending => local_video.wait_for_background(),
         BackgroundChoice::Blur => local_video.set_background(true, None),
         BackgroundChoice::Image(path) => {
-            match tokio::task::spawn_blocking(move || BackgroundPicture::load(&path)).await {
-                Ok(Ok(picture)) => local_video.set_background(true, Some(Arc::new(picture))),
-                Ok(Err(error)) => {
+            let request = local_video.begin_picture_load();
+            let updates = control.updates().downgrade();
+            let timeline = timeline.clone();
+            tokio::spawn(async move {
+                let loaded = tokio::task::spawn_blocking(move || BackgroundPicture::load(&path))
+                    .await
+                    .map_err(|error| Error::Webrtc(error.to_string()))
+                    .and_then(|picture| picture);
+                if let Err(error) = request.finish(loaded)
+                    && let Some(updates) = updates.upgrade()
+                {
                     timeline.record("background image failed", error.to_string());
-                    control.send(CallUpdate::Notice(BACKGROUND_IMAGE_FAILED_NOTICE.into()));
+                    let _ = updates.send(CallUpdate::Notice(BACKGROUND_IMAGE_FAILED_NOTICE.into()));
                 }
-                Err(_) => {}
-            }
+            });
         }
     }
 }

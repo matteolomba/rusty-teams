@@ -171,7 +171,7 @@ impl IcsForm {
             }),
             name: cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder(tr("ui.settings.calendar.ics_name_placeholder"))
+                    .placeholder(tr("settings.calendar.ics_name_placeholder"))
             }),
             show_form: false,
         }
@@ -308,8 +308,10 @@ impl Render for PeopleCalendarForm {
 
 #[cfg(test)]
 mod tests {
-    use super::has_mail;
-    use crate::views::new_chat::Pick;
+    use super::{
+        CalDavForm, IcsForm, Input, InputContentType, InputState, NewChatDraft, PeopleCalendarForm,
+        Pick, control_row, h_flex, has_mail, stacked_field, text_button, v_flex,
+    };
 
     fn pick(mail: Option<&str>) -> Pick {
         Pick {

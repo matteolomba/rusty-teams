@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::views::image_memory::preview as scaled_preview;
 use std::rc::Rc;
 
@@ -10,7 +11,6 @@ use teams_core::{LinkPreview, first_public_link};
 use super::widgets::icon;
 use crate::app_state::AppHandle;
 use crate::data::Directory;
-use crate::i18n::tr;
 use crate::theme;
 
 const CARD_WIDTH: f32 = 360.;

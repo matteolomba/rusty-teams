@@ -101,9 +101,9 @@ impl ConversationView {
         let page = match result {
             Ok(Ok(page)) => page,
             Ok(Err(error)) => {
-                self.notice = Some(tr_with(
-                    "ui.chat.detached.load_message_failed",
-                    &[("detail", &short_error(&error))],
+                self.notice = Some(crate::i18n::tr_with(
+                    "conversation.notice.load_message_failed",
+                    &[("error", &short_error(&error))],
                 ));
                 cx.notify();
                 return;
@@ -111,7 +111,7 @@ impl ConversationView {
             Err(_) => return,
         };
         let (Some(oldest), Some(newest)) = (page.oldest, page.newest) else {
-            self.notice = Some(tr("ui.chat.detached.not_found"));
+            self.notice = Some(crate::i18n::tr("conversation.notice.message_not_found"));
             cx.notify();
             return;
         };

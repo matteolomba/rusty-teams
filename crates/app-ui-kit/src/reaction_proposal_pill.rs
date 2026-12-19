@@ -22,12 +22,7 @@ pub struct ReactionPill {
     pub discard: PillAction,
 }
 
-fn pill_link(
-    id: String,
-    label: impl Into<SharedString>,
-    color: Hsla,
-    action: PillAction,
-) -> Stateful<Div> {
+fn pill_link(id: String, label: String, color: Hsla, action: PillAction) -> Stateful<Div> {
     div()
         .id(ElementId::Name(id.into()))
         .flex_none()
@@ -35,7 +30,7 @@ fn pill_link(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color)
         .hover(|link| link.underline())
-        .child(label.into())
+        .child(label)
         .on_click(move |_, _, cx| action(cx))
 }
 
@@ -58,13 +53,13 @@ pub fn reaction_pill(pill: ReactionPill, key: &str) -> Div {
         )
         .child(pill_link(
             format!("reaction-accept-{key}"),
-            tr("ui.settings.pill.accept"),
+            tr("notify.accept"),
             theme::accent_text(),
             pill.accept,
         ))
         .child(pill_link(
             format!("reaction-discard-{key}"),
-            tr("ui.settings.pill.discard"),
+            tr("proposal.discard"),
             theme::text_muted(),
             pill.discard,
         ))

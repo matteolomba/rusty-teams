@@ -1,3 +1,4 @@
+use crate::i18n::{tr, tr_with};
 use crate::views::image_memory::bounded;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -6,7 +7,6 @@ use gpui_kit::*;
 use super::message_row::{AVATAR_GAP, AVATAR_SIZE, RowAction, day_separator, new_marker};
 use super::widgets::symbol;
 use crate::data::Directory;
-use crate::i18n::{tr, tr_with};
 use crate::rows::{CallCard, CallIcon, CallNotice, MessageRow, RecapCard, RecordingCard};
 use crate::theme;
 
@@ -134,7 +134,7 @@ fn recap_header(recap: &RecapCard, index: usize, open: RowAction, share: RowActi
                         .text_size(px(VIEW_RECAP_SIZE))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::white())
-                        .child(tr("ui.calls.notice.view_recap")),
+                        .child(tr("calls.recap.view")),
                 ),
         )
 }
@@ -159,7 +159,7 @@ fn transcript_chip(index: usize, transcript: RowAction) -> Stateful<Div> {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text())
         .child(symbol("description", ICON_SIZE, theme::accent_text()))
-        .child(tr("ui.calls.transcript.title"))
+        .child(tr("calls.transcript.title"))
 }
 
 fn thumbnail_image(recording: &RecordingCard, directory: &Directory) -> AnyElement {
@@ -230,12 +230,9 @@ fn recording_thumbnail(
                 .text_color(theme::text_muted())
                 .child(symbol("schedule", EXPIRY_SIZE, theme::text_muted()))
                 .child(if days == 1 {
-                    tr("ui.calls.notice.expires_one")
+                    tr("calls.recap.expires_one")
                 } else {
-                    tr_with(
-                        "ui.calls.notice.expires_many",
-                        &[("days", &days.to_string())],
-                    )
+                    tr_with("calls.recap.expires_many", &[("count", &days.to_string())])
                 })
         }))
 }
@@ -277,7 +274,7 @@ fn recap_card(
                                 .line_height(px(16.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text_soft())
-                                .child(tr("ui.calls.notice.content")),
+                                .child(tr("calls.recap.content")),
                         )
                         .child(
                             h_flex()

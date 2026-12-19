@@ -20,7 +20,8 @@ use gpui_kit::*;
 use crate::app_state::AppHandle;
 use crate::i18n::{tr, tr_args};
 use crate::theme;
-use crate::updater::{self, UpdateMode};
+use crate::updater;
+use crate::updater::UpdateMode;
 
 /// How often an offer waits for a main window closed into the tray to come back.
 const WINDOW_WAIT: Duration = Duration::from_secs(30);
@@ -161,11 +162,11 @@ pub fn enabled(cx: &App) -> bool {
 /// Starts update handling. `off` and `release-page` do nothing; `manual` only picks up
 /// a staged update from a previous run, while `automatic` also polls the feed.
 pub fn start(cx: &mut App) {
-    let mode = current_mode(cx);
-    if !mode.downloads() || cfg!(windows) || !checks_releases() {
+    if !checks_releases() || (cfg!(windows) && app_base::release_signature::required()) {
         return;
     }
     ensure_state(cx);
+    let mode = current_mode(cx);
     if let Some(running_tag) = installed_release()
         && let Some(tag) = staged_update(running_tag)
     {
@@ -196,6 +197,10 @@ pub fn start(cx: &mut App) {
 /// declined with "Not now" in this run and reports "up to date" and errors.
 pub fn check(manual: bool, cx: &mut App) {
     if !checks_releases() {
+        return;
+    }
+    if !app_base::release_signature::required() {
+        check_notice(manual, cx);
         return;
     }
     if cfg!(windows) {

@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
 use crate::app_state::AppState;
+use crate::delivery_options::delivery_button_title;
 use crate::i18n::tr;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::new_chat::Pick;
@@ -17,7 +18,7 @@ use crate::views::widgets::symbol;
 
 pub const COMPOSER_PLUS_TAG: &str = "composer/actions/plus";
 pub const PLUS_MENU_TAG: &str = "composer-plus-menu";
-const PLUS_TITLE: &str = "ui.chat.plus.title";
+const PLUS_TITLE: &str = "composer.plus.title";
 const MENU_WIDTH: f32 = 260.;
 const ITEM_ICON_SIZE: f32 = 20.;
 
@@ -35,11 +36,11 @@ impl PlusAction {
         PlusAction::ScheduleMeeting,
     ];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            PlusAction::ScheduleMessage => "ui.chat.plus.schedule_message",
-            PlusAction::DeliveryOptions => "ui.chat.plus.delivery_options",
-            PlusAction::ScheduleMeeting => "ui.chat.plus.schedule_meeting",
+            PlusAction::ScheduleMessage => tr("composer.plus.schedule_message"),
+            PlusAction::DeliveryOptions => delivery_button_title(),
+            PlusAction::ScheduleMeeting => tr("composer.plus.schedule_meeting"),
         }
     }
 
@@ -80,7 +81,7 @@ impl Composer {
                 .cursor_pointer()
                 .when(open, |button| button.bg(theme::popup_hover()))
                 .hover(|button| button.bg(theme::popup_hover()))
-                .popup_trigger_tooltip_text(open, &tr(PLUS_TITLE))
+                .popup_trigger_tooltip_text(open, tr(PLUS_TITLE))
                 .child(symbol(
                     "add",
                     COMPOSER_ICON_SIZE,
@@ -136,7 +137,7 @@ impl Composer {
 
     fn render_plus_item(&self, action: PlusAction, cx: &mut Context<Self>) -> Stateful<Div> {
         h_flex()
-            .id(action.label())
+            .id(SharedString::from(action.label()))
             .debug_selector(move || action.tag().into())
             .w_full()
             .h(MENU_ITEM_HEIGHT)
@@ -159,7 +160,7 @@ impl Composer {
                 div()
                     .text_size(theme::text_label())
                     .text_color(theme::text())
-                    .child(tr(action.label())),
+                    .child(tr(&action.label())),
             )
             .on_click(
                 cx.listener(move |this, _, window, cx| this.run_plus_action(action, window, cx)),

@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use crate::i18n::tr;
 use chrono::{Local, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -13,15 +14,23 @@ use store::Store;
 use teams_core::substrate_search::{QueryRequest, QueryResults, QueryScope, SearchSession};
 
 use super::widgets::icon;
-use crate::app_state::{AppState, Selection};
+use crate::app_state::{AppState, MessageJump, Selection};
+use crate::find_in_chat::DATE_LABEL;
+use crate::find_in_chat::EMPTY_HINT;
+use crate::find_in_chat::FIND_IN_CHANNEL;
+use crate::find_in_chat::FIND_IN_CHAT;
+use crate::find_in_chat::FROM_LABEL;
+use crate::find_in_chat::HAS_ATTACHMENT_LABEL;
+use crate::find_in_chat::LOAD_ERROR;
+use crate::find_in_chat::LOADING;
+use crate::find_in_chat::MENTIONS_LABEL;
+use crate::find_in_chat::NO_RESULTS_CHANNEL;
+use crate::find_in_chat::NO_RESULTS_CHAT;
 use crate::find_in_chat::{
-    DATE_LABEL, DateRange, EMPTY_HINT, FIND_IN_CHANNEL, FIND_IN_CHAT, FROM_LABEL, FindFilters,
-    FindHit, HAS_ATTACHMENT_LABEL, LOAD_ERROR, LOADING, MENTIONS_LABEL, NO_RESULTS_CHANNEL,
-    NO_RESULTS_CHAT, Sender, from_local, from_record, from_server, group_by_month, merge,
-    no_results_with_filters, same_user, step_index,
+    DateRange, FindFilters, FindHit, Sender, from_local, from_record, from_server, group_by_month,
+    merge, no_results_with_filters, same_user, step_index,
 };
 use crate::format;
-use crate::i18n::tr;
 use crate::runtime;
 use crate::theme;
 
@@ -39,9 +48,10 @@ const LOCAL_LIMIT: usize = 100;
 const FILTER_SCAN_LIMIT: usize = 500;
 const SENDER_SCAN_LIMIT: usize = 200;
 
+#[derive(Clone)]
 pub enum FindPanelEvent {
     Close,
-    Jump(String),
+    Jump(MessageJump),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,7 +147,11 @@ impl FindPanel {
         };
         self.current_index = Some(index);
         self.scroll.scroll_to_item(index);
-        cx.emit(FindPanelEvent::Jump(hit.message_id.clone()));
+        cx.emit(FindPanelEvent::Jump(MessageJump {
+            selection: self.selection.clone(),
+            message_id: hit.message_id.clone(),
+            root_message_id: hit.root_message_id.clone(),
+        }));
         cx.notify();
     }
 
@@ -188,15 +202,14 @@ impl FindPanel {
                 .collect();
         self.local_hits = local;
         self.hits = merge(self.local_hits.clone(), Vec::new());
-        let server_engine = engine.filter(|_| matches!(self.selection, Selection::Chat(_)));
-        let Some(engine) = server_engine else {
+        let Some(engine) = engine else {
             self.status = Status::Ready;
             cx.notify();
             return;
         };
         self.status = Status::Loading;
         let request = QueryRequest::new(self.query.clone(), QueryScope::Messages)
-            .with_filters(self.filters.server_filters(&conversation_id));
+            .with_filters(self.filters.server_filters(&self.selection));
         let search_session = self.search_session.clone();
         let generation = self.generation;
         let receiver =
@@ -317,14 +330,14 @@ impl FindPanel {
             .child(self.date_chip(panel))
             .child(self.toggle_chip(
                 "find-has-attachment",
-                &tr(HAS_ATTACHMENT_LABEL),
+                tr(HAS_ATTACHMENT_LABEL),
                 self.filters.has_attachment,
                 |filters| filters.has_attachment = !filters.has_attachment,
                 cx,
             ))
             .child(self.toggle_chip(
                 "find-mentions",
-                &tr(MENTIONS_LABEL),
+                tr(MENTIONS_LABEL),
                 self.filters.mentions_me,
                 |filters| filters.mentions_me = !filters.mentions_me,
                 cx,
@@ -361,14 +374,14 @@ impl FindPanel {
 
     fn date_chip(&self, panel: WeakEntity<FindPanel>) -> impl IntoElement {
         let selected = self.filters.date;
-        let label = selected.map_or_else(|| tr(DATE_LABEL), |range| tr(range.label()));
+        let label = selected.map_or_else(|| tr(DATE_LABEL), |range| tr(&range.label()));
         chip_button("find-date", label.to_owned(), selected.is_some()).dropdown_menu(
             move |menu, _, _| {
                 DateRange::ALL.into_iter().fold(menu, |menu, range| {
                     let checked = selected == Some(range);
                     let panel = panel.clone();
                     menu.item(
-                        PopupMenuItem::new(tr(range.label()))
+                        PopupMenuItem::new(tr(&range.label()))
                             .checked(checked)
                             .on_click(move |_, _, cx| {
                                 let pick = (!checked).then_some(range);
@@ -387,7 +400,7 @@ impl FindPanel {
     fn toggle_chip(
         &self,
         id: &'static str,
-        label: &str,
+        label: String,
         selected: bool,
         change: fn(&mut FindFilters),
         cx: &mut Context<Self>,
@@ -672,6 +685,77 @@ fn senders_of(state: &AppState, conversation_id: &str) -> Vec<Sender> {
             push(user_id, name);
         }
     }
-    senders.sort_by_key(|sender| sender.name.to_lowercase());
+    senders.sort_by_cached_key(|sender| store::name_sort_key(&sender.name));
     senders
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
+    use store::Store;
+    use teams_core::substrate_search::{QueryResults, SearchMessage};
+
+    use super::{FindPanel, FindPanelEvent};
+    use crate::app_state::{AppState, Selection};
+
+    #[gpui_kit::test]
+    fn find_in_channel_shows_cached_and_older_server_posts_for_a_number(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let channel = "19:reviews@thread.tacv2";
+        store
+            .upsert_messages(&[store::MessageRecord {
+                conversation_id: channel.into(),
+                message_id: "recent".into(),
+                body_html: "<p>Please review PR #48217</p>".into(),
+                created_at: chrono::Utc::now(),
+                ..Default::default()
+            }])
+            .unwrap();
+        let panel = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store, Default::default()));
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| FindPanel::new(app, Selection::Channel(channel.into()), window, cx))
+            })
+            .unwrap()
+            .1
+        });
+        let mut events = cx.events(&panel);
+        panel.update(cx, |panel, cx| {
+            panel.query = "48217".into();
+            panel.run_search(cx);
+            assert_eq!(panel.hits.len(), 1);
+            let post = |thread: &str, id: &str| SearchMessage {
+                conversation_id: thread.into(),
+                message_id: id.into(),
+                sent_at: Some(chrono::Utc::now() - chrono::Duration::days(60)),
+                highlighted_summary: Some("Opened PR <c0>48217</c0>".into()),
+                ..Default::default()
+            };
+            let mut results = QueryResults::default();
+            results.messages.items = vec![
+                post(channel, "recent"),
+                SearchMessage {
+                    root_message_id: Some("root".into()),
+                    ..post(channel, "older")
+                },
+                post("19:other@thread.tacv2", "unrelated"),
+            ];
+            panel.apply_server(panel.generation, Some(results), cx);
+            assert_eq!(panel.hits.len(), 2);
+            assert_eq!(panel.hits[0].message_id, "recent");
+            assert_eq!(panel.hits[1].message_id, "older");
+            let older = &panel.hits[1];
+            assert_eq!(&older.text[older.highlights[0].clone()], "48217");
+            panel.pick(1, cx);
+        });
+        let FindPanelEvent::Jump(jump) = events.try_recv().unwrap() else {
+            panic!("expected a jump to the older reply");
+        };
+        assert_eq!(jump.selection, Selection::Channel(channel.into()));
+        assert_eq!(jump.message_id, "older");
+        assert_eq!(jump.root_message_id.as_deref(), Some("root"));
+    }
 }

@@ -52,12 +52,9 @@ pub fn shows_recording(details: &Load<RecordingDetails>) -> bool {
 
 pub fn expiry_label(days: i64) -> String {
     match days {
-        0 => tr("ui.settings.recap.expires_today"),
-        1 => tr("ui.settings.recap.expires_in_one_day"),
-        days => tr_with(
-            "ui.settings.recap.expires_in_days",
-            &[("days", &days.to_string())],
-        ),
+        0 => tr("base.recap.expires_today"),
+        1 => tr("base.recap.expires_in_one_day"),
+        days => tr_with("base.recap.expires_in_days", &[("days", &days.to_string())]),
     }
 }
 
@@ -80,14 +77,14 @@ pub fn span_label(seconds: u64) -> String {
     let hours = seconds / SECONDS_PER_HOUR;
     let minutes = seconds % SECONDS_PER_HOUR / SECONDS_PER_MINUTE;
     match (hours, minutes) {
-        (0, 0) => tr("ui.settings.recap.under_one_minute"),
+        (0, 0) => tr("base.recap.span_under_minute"),
         (0, minutes) => tr_with(
-            "ui.settings.recap.minutes",
+            "base.recap.span_minutes",
             &[("minutes", &minutes.to_string())],
         ),
-        (hours, 0) => tr_with("ui.settings.recap.hours", &[("hours", &hours.to_string())]),
+        (hours, 0) => tr_with("base.recap.span_hours", &[("hours", &hours.to_string())]),
         (hours, minutes) => tr_with(
-            "ui.settings.recap.hours_minutes",
+            "base.recap.span_hours_minutes",
             &[
                 ("hours", &hours.to_string()),
                 ("minutes", &minutes.to_string()),
@@ -104,7 +101,7 @@ pub fn occurrence_label(occurrence: &Occurrence, today: NaiveDate, offset: Fixed
             format!(
                 "{}, {}",
                 format::day_label(local.date_naive(), today),
-                local.format(format::clock_format())
+                format::clock_label(&local)
             )
         },
     )
@@ -113,11 +110,7 @@ pub fn occurrence_label(occurrence: &Occurrence, today: NaiveDate, offset: Fixed
 pub fn time_label(time: Option<DateTime<Utc>>, offset: FixedOffset) -> String {
     time.map_or_else(
         || "-".to_owned(),
-        |time| {
-            time.with_timezone(&offset)
-                .format(format::clock_format())
-                .to_string()
-        },
+        |time| format::clock_label(&time.with_timezone(&offset)),
     )
 }
 
@@ -184,11 +177,12 @@ fn matched_len(text: &str, lowered_needle: &str) -> Option<usize> {
 }
 
 pub fn save_name(occurrence: &Occurrence, extension: &str) -> String {
+    let fallback = tr("base.recap.default_file_name");
     let stem = occurrence
         .recording_name
         .as_deref()
         .map(|name| name.rsplit_once('.').map_or(name, |(stem, _)| stem))
-        .unwrap_or("Meeting recording");
+        .unwrap_or(fallback.as_str());
     format!("{stem}.{extension}")
 }
 

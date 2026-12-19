@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::views::image_memory::{bounded, preview};
 use std::rc::Rc;
 
@@ -12,10 +13,10 @@ use super::widgets::{icon, symbol};
 use crate::data::Directory;
 use crate::downloads::{self, DownloadState};
 use crate::format;
-use crate::i18n::tr;
 use crate::inline_video;
 use crate::remote_image;
-use crate::render::{Block, render_blocks, render_table, table_images};
+use crate::render::render_blocks;
+use crate::render::{Block, render_blocks_with_images, render_table, table_images};
 use crate::rows::LocalImage;
 use crate::theme;
 
@@ -36,7 +37,7 @@ const LOCAL_IMAGE_PREFIX: &str = "../hostedContents/";
 const LOCAL_IMAGE_SUFFIX: &str = "/$value";
 
 pub type FileActivate = Rc<dyn Fn(usize, &mut App)>;
-/// Opens the file in the text viewer; false when the file is not opened in the viewer.
+/// Opens the file in the image or text viewer; false when the app has no viewer for it.
 pub type FilePreview = Rc<dyn Fn(usize, &mut Window, &mut App) -> bool>;
 /// Opens the image viewer, or plays the clip for a video thumbnail.
 pub type ImageOpen = Rc<dyn Fn(&ImageRef, &mut App)>;
@@ -159,7 +160,7 @@ fn image_view(
                 div()
                     .text_size(theme::text_caption())
                     .text_color(theme::text_muted())
-                    .child(tr("ui.misc.loading_image")),
+                    .child(tr("attachments.loading_image")),
             )
             .into_any_element();
     };
@@ -202,15 +203,15 @@ struct KindStyle {
 
 fn kind_style(kind: FileKind) -> KindStyle {
     let (label, description, color) = match kind {
-        FileKind::Word => ("DOC", tr("ui.misc.file_kind_word"), 0x2563EB),
-        FileKind::Excel => ("XLS", tr("ui.misc.file_kind_excel"), 0x15803D),
-        FileKind::PowerPoint => ("PPT", "PowerPoint".to_owned(), 0xC2410C),
-        FileKind::Pdf => ("PDF", tr("ui.misc.file_kind_pdf"), 0xB91C1C),
-        FileKind::Image => ("IMG", tr("ui.misc.file_kind_image"), 0x7C3AED),
-        FileKind::Video => ("VID", tr("ui.misc.file_kind_video"), 0xBE185D),
-        FileKind::Archive => ("ZIP", tr("ui.misc.file_kind_archive"), 0xB45309),
-        FileKind::Loop => ("", tr("ui.misc.file_kind_loop"), 0x7C3AED),
-        FileKind::Other => ("", tr("ui.misc.file_kind_other"), 0x525252),
+        FileKind::Word => ("DOC", tr("attachments.kind_word"), 0x2563EB),
+        FileKind::Excel => ("XLS", tr("attachments.kind_excel"), 0x15803D),
+        FileKind::PowerPoint => ("PPT", tr("attachments.kind_powerpoint"), 0xC2410C),
+        FileKind::Pdf => ("PDF", tr("attachments.kind_pdf"), 0xB91C1C),
+        FileKind::Image => ("IMG", tr("attachments.kind_image"), 0x7C3AED),
+        FileKind::Video => ("VID", tr("attachments.kind_video"), 0xBE185D),
+        FileKind::Archive => ("ZIP", tr("attachments.kind_archive"), 0xB45309),
+        FileKind::Loop => ("", tr("attachments.kind_loop"), 0x7C3AED),
+        FileKind::Other => ("", tr("attachments.kind_file"), 0x525252),
     };
     KindStyle {
         label,
@@ -478,14 +479,27 @@ fn placement(url: &str, images: &[ImageRef], local_count: usize) -> Option<Place
 }
 
 fn placements(blocks: &[Block], images: &[ImageRef], local_count: usize) -> Vec<Placement> {
-    blocks
-        .iter()
-        .flat_map(|block| match block {
-            Block::Image { url } => vec![url.as_str()],
-            table => table_images(table),
-        })
-        .filter_map(|url| placement(url, images, local_count))
-        .collect()
+    fn visit(block: &Block, place: &mut impl FnMut(&str)) {
+        match block {
+            Block::Image { url } => place(url),
+            Block::List { items, .. } => {
+                items.iter().flatten().for_each(|child| visit(child, place))
+            }
+            Block::Indent { children, .. } => children.iter().for_each(|child| visit(child, place)),
+            _ => {}
+        }
+    }
+
+    let mut placed = Vec::new();
+    let mut place = |url: &str| placed.extend(placement(url, images, local_count));
+    for block in blocks {
+        visit(block, &mut place);
+        // Only top-level tables use the cell image renderer in message_body.
+        for url in table_images(block) {
+            place(url);
+        }
+    }
+    placed
 }
 
 /// The width an image in a table cell is drawn at, as `message_body` places it.
@@ -520,17 +534,6 @@ pub fn message_body(
     open_image: Option<&ImageActions>,
     cx: &App,
 ) -> Vec<AnyElement> {
-    if !blocks.iter().any(draws_images) {
-        return vec![render_blocks(blocks, id, own, cx)];
-    }
-    let mut elements = Vec::new();
-    let mut run_start = 0;
-    let render_run = |start: usize, end: usize, elements: &mut Vec<AnyElement>| {
-        if end > start {
-            let part_id = format!("{id}-part-{start}");
-            elements.push(render_blocks(&blocks[start..end], &part_id, own, cx));
-        }
-    };
     let placed_view = |url: &str, key: &str| -> Option<AnyElement> {
         match placement(url, images, local_images.len())? {
             Placement::Remote(position) => Some(image_view(
@@ -544,6 +547,23 @@ pub fn message_body(
                 &local_images[position],
                 format!("{key}-local-image-{position}"),
             )),
+        }
+    };
+    if !blocks.iter().any(draws_images) {
+        return vec![render_blocks_with_images(blocks, id, own, cx, &placed_view)];
+    }
+    let mut elements = Vec::new();
+    let mut run_start = 0;
+    let render_run = |start: usize, end: usize, elements: &mut Vec<AnyElement>| {
+        if end > start {
+            let part_id = format!("{id}-part-{start}");
+            elements.push(render_blocks_with_images(
+                &blocks[start..end],
+                &part_id,
+                own,
+                cx,
+                &placed_view,
+            ));
         }
     };
     for (index, block) in blocks.iter().enumerate() {
@@ -690,6 +710,27 @@ mod tests {
     }
 
     #[test]
+    fn nested_list_pictures_do_not_repeat_as_loose_attachments() {
+        let images = [image_ref("loose"), image_ref("listed")];
+        let list = Block::List {
+            ordered: false,
+            start: 1,
+            items: vec![
+                vec![image_block("listed")],
+                vec![Block::List {
+                    ordered: true,
+                    start: 1,
+                    items: vec![vec![image_block("../hostedContents/1/$value")]],
+                }],
+            ],
+        };
+        assert_eq!(
+            placements(&[list], &images, 1),
+            vec![Placement::Remote(1), Placement::Local(0)]
+        );
+    }
+
+    #[test]
     fn an_image_in_a_table_cell_counts_as_placed() {
         let images = [image_ref("a"), image_ref("b")];
         let table = Block::Table {
@@ -736,8 +777,6 @@ mod tests {
 
     #[test]
     fn subtitle_adds_the_size_when_known() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         let card = FileCard {
             name: "a.pdf".into(),
             kind: FileKind::Pdf,

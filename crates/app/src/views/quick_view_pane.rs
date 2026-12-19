@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use app_base::format::Zone;
+use app_ui_kit::render::elements::emoji_text;
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -13,11 +14,11 @@ use super::avatar::person_avatar;
 use super::scroll_edge::with_top_edge;
 use super::widgets::icon;
 use crate::activity::{ActivityCenter, Entry, Kind};
+use crate::i18n::tr;
 use store::Sidebar;
 
 use crate::app_state::{AppEvent, AppState, QuickView, selection_for, selection_title};
 use crate::format;
-use crate::i18n::tr;
 use crate::local_previews::LocalPreview;
 use crate::theme;
 
@@ -71,7 +72,7 @@ pub fn mention_rows(
                 author_id: actor.and_then(|actor| actor.user_id.clone()),
                 author: actor
                     .map(|actor| actor.name.clone())
-                    .unwrap_or_else(|| tr(UNKNOWN_AUTHOR)),
+                    .unwrap_or_else(|| tr("quick_view.unknown_author")),
                 place: place_of(sidebar, &entry.conversation_id)
                     .or_else(|| entry.source_label.clone())
                     .unwrap_or_default(),
@@ -103,7 +104,7 @@ pub fn draft_rows(previews: &HashMap<String, LocalPreview>, sidebar: &Sidebar) -
             })
         })
         .collect();
-    rows.sort_by(|left, right| left.author.to_lowercase().cmp(&right.author.to_lowercase()));
+    rows.sort_by_cached_key(|row| store::name_sort_key(&row.author));
     rows
 }
 
@@ -122,7 +123,7 @@ pub fn saved_rows(
             author: item
                 .author_name
                 .clone()
-                .unwrap_or_else(|| tr(UNKNOWN_AUTHOR)),
+                .unwrap_or_else(|| tr("quick_view.unknown_author")),
             place: place_of(sidebar, &item.conversation_id)
                 .or_else(|| item.topic.clone())
                 .unwrap_or_default(),
@@ -245,9 +246,7 @@ impl QuickViewPane {
                 .group_hover(group.clone(), |button| button.visible())
                 .hover(|button| button.bg(theme::popup_hover()))
                 .child(icon(IconName::BookmarkOff, 14., theme::text_muted()))
-                .tooltip(|window, cx| {
-                    Tooltip::new(tr("ui.chat.quick_view.unsave")).build(window, cx)
-                })
+                .tooltip(|window, cx| Tooltip::new(tr("quick_view.unsave")).build(window, cx))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let entry = item.clone();
@@ -314,7 +313,7 @@ impl QuickViewPane {
                             .text_size(theme::text_body())
                             .line_height(relative(1.4))
                             .text_color(theme::text_soft())
-                            .child(row.preview.clone()),
+                            .child(emoji_text(row.preview.clone())),
                     ),
             )
             .children(unsave)

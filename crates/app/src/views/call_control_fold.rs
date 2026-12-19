@@ -141,11 +141,21 @@ fn view_submenu(
     let model = model.clone();
     popup.submenu_with_icon(
         Some(Icon::new(IconName::LayoutGrid)),
-        tr("ui.calls.chrome.view"),
+        tr("calls.chrome.view"),
         window,
         cx,
         move |menu, _, _| view_items(menu, &app, &model, fullscreen),
     )
+}
+
+/// Call reactions travel under their wire names; unknown ones show as they are.
+pub(super) fn reaction_text(name: &str) -> String {
+    match name {
+        "like" | "heart" | "applause" | "laugh" | "surprised" => {
+            tr(&format!("calls.reaction.{name}"))
+        }
+        other => other.to_owned(),
+    }
 }
 
 fn reactions_submenu(
@@ -159,7 +169,7 @@ fn reactions_submenu(
     let can_react = model.can_react();
     popup.submenu_with_icon(
         Some(Icon::new(IconName::FaceSlightlySmiling)),
-        tr("ui.calls.chrome.reactions"),
+        tr("calls.chrome.reactions"),
         window,
         cx,
         move |mut menu, _, _| {
@@ -169,7 +179,7 @@ fn reactions_submenu(
                     PopupMenuItem::new(format!(
                         "{} {}",
                         reaction_glyph(&reaction),
-                        reaction.name()
+                        reaction_text(reaction.name())
                     ))
                     .disabled(!can_react)
                     .on_click(move |_, _, cx| {
@@ -203,9 +213,9 @@ fn people_item(popup: PopupMenu, app: &Entity<AppState>, open: bool) -> PopupMen
     let app = app.clone();
     popup.item(
         PopupMenuItem::new(if open {
-            tr("ui.calls.people.close_list")
+            tr("calls.people.close_list")
         } else {
-            tr("ui.calls.people.show")
+            tr("calls.people.show")
         })
         .icon(IconName::Users)
         .on_click(move |_, _, cx| app.update(cx, |state, cx| state.toggle_call_people(cx))),
@@ -218,7 +228,7 @@ fn chat_item(popup: PopupMenu, app: &Entity<AppState>, folded: &FoldedControls) 
         (true, _) => tr("calls.chrome.close_chat"),
         (false, 0) => tr("calls.chrome.open_chat"),
         (false, unread) => tr_with(
-            "ui.calls.chrome.open_chat_unread",
+            "calls.chrome.open_chat_unread",
             &[("count", &unread.to_string())],
         ),
     };

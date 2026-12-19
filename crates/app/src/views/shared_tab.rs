@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use app_base::ui_locale::tr_with;
@@ -5,7 +6,9 @@ use chrono::{Local, Offset as _};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
+    Disableable as _,
     button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
     h_flex,
     input::{Input, InputState},
     menu::{ContextMenuExt as _, PopupMenuItem},
@@ -52,6 +55,9 @@ pub enum SharedCommand {
     OpenInBrowser(usize),
     Download(usize),
     CopyLink(usize),
+    SelectFile(usize, bool),
+    SelectAllFiles(bool),
+    CopySelectedLinks,
     Retry,
     ToggleNewFolder,
     Upload,
@@ -71,6 +77,7 @@ pub enum Listing {
 pub struct LibraryView<'a> {
     pub path: Option<&'a LibraryPath>,
     pub listing: &'a Listing,
+    pub selected: &'a BTreeSet<usize>,
     pub new_folder: Option<&'a Entity<InputState>>,
     pub status: Option<&'a str>,
     pub download_states: Vec<Option<DownloadState>>,
@@ -86,14 +93,14 @@ pub struct MessagesView<'a> {
 pub fn download_label(state: Option<&DownloadState>) -> Option<String> {
     match state? {
         DownloadState::Saving(percent) => Some(percent_label(*percent)),
-        DownloadState::Saved(_) => Some(tr("ui.misc.saved")),
-        DownloadState::Failed(_) => Some(tr("ui.misc.download_failed_retry")),
+        DownloadState::Saved(_) => Some(tr("shared_tab.saved")),
+        DownloadState::Failed(_) => Some(tr("shared_tab.failed_retry")),
     }
 }
 
 fn segment(
     id: &'static str,
-    label: &str,
+    label: String,
     active: bool,
     command: SharedCommand,
     run: &SharedRun,
@@ -118,7 +125,7 @@ fn segment(
         })
         .when(active, |segment| segment.bg(theme::border_strong()))
         .on_click(move |_, window, cx| run(command, window, cx))
-        .child(tr(label))
+        .child(tr(&label))
 }
 
 fn switch(scope: SharedScope, run: &SharedRun) -> Div {
@@ -129,14 +136,14 @@ fn switch(scope: SharedScope, run: &SharedRun) -> Div {
         .bg(theme::surface_raised())
         .child(segment(
             "shared-in-library",
-            "ui.misc.in_library",
+            tr("shared_tab.in_library"),
             scope == SharedScope::Library,
             SharedCommand::Scope(SharedScope::Library),
             run,
         ))
         .child(segment(
             "shared-in-messages",
-            "ui.misc.in_messages",
+            tr("shared_tab.in_messages"),
             scope == SharedScope::Messages,
             SharedCommand::Scope(SharedScope::Messages),
             run,
@@ -145,7 +152,7 @@ fn switch(scope: SharedScope, run: &SharedRun) -> Div {
 
 fn tool_button(
     id: &'static str,
-    label: &str,
+    label: String,
     glyph: IconName,
     command: SharedCommand,
     run: &SharedRun,
@@ -155,7 +162,7 @@ fn tool_button(
         .ghost()
         .compact()
         .icon(glyph)
-        .label(tr(label))
+        .label(tr(&label))
         .on_click(move |_, window, cx| run(command, window, cx))
 }
 
@@ -225,7 +232,8 @@ fn column(width: Option<f32>) -> Div {
     }
 }
 
-fn column_header() -> Div {
+fn column_header(files: usize, selected: usize, run: &SharedRun) -> Div {
+    let run = run.clone();
     h_flex()
         .w_full()
         .flex_none()
@@ -237,13 +245,22 @@ fn column_header() -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_faint())
         .child(
+            Checkbox::new("library-select-all")
+                .accessibility_label(tr("app_menu.select_all"))
+                .checked(files > 0 && selected == files)
+                .disabled(files == 0)
+                .on_change(move |checked, window, cx| {
+                    run(SharedCommand::SelectAllFiles(*checked), window, cx)
+                }),
+        )
+        .child(
             column(None)
                 .pl(px(BADGE_SIZE + 8.))
-                .child(tr("ui.misc.column_name")),
+                .child(tr("shared_tab.name")),
         )
-        .child(column(Some(MODIFIED_WIDTH)).child(tr("ui.misc.column_modified")))
-        .child(column(Some(MODIFIED_BY_WIDTH)).child(tr("ui.misc.column_modified_by")))
-        .child(column(Some(SIZE_WIDTH)).child(tr("ui.misc.column_size")))
+        .child(column(Some(MODIFIED_WIDTH)).child(tr("shared_tab.modified")))
+        .child(column(Some(MODIFIED_BY_WIDTH)).child(tr("shared_tab.modified_by")))
+        .child(column(Some(SIZE_WIDTH)).child(tr("shared_tab.size")))
 }
 
 pub(crate) fn entry_badge(entry: &DriveEntry) -> Div {
@@ -269,10 +286,12 @@ pub(crate) fn modified_text(entry: &DriveEntry) -> String {
 fn entry_row(
     index: usize,
     entry: &DriveEntry,
+    selected: bool,
     download: Option<String>,
     run: &SharedRun,
 ) -> impl IntoElement {
     let folder = entry.is_folder();
+    let select = run.clone();
     let (open_run, menu_run) = (run.clone(), run.clone());
     let name = h_flex()
         .flex_1()
@@ -305,21 +324,33 @@ fn entry_row(
         .cursor_pointer()
         .text_size(theme::text_small())
         .text_color(theme::text_muted())
+        .when(selected, |row| row.bg(theme::selection()))
         .hover(|row| row.bg(theme::row_hover()))
         .on_click(move |_, window, cx| open_run(SharedCommand::Open(index), window, cx))
+        .child(div().w_4().flex_none().when(!folder, |cell| {
+            cell.child(
+                Checkbox::new(("library-check", index))
+                    .accessibility_label(entry.name.clone())
+                    .checked(selected)
+                    .on_change(move |checked, window, cx| {
+                        cx.stop_propagation();
+                        select(SharedCommand::SelectFile(index, *checked), window, cx);
+                    }),
+            )
+        }))
         .child(name)
         .child(column(Some(MODIFIED_WIDTH)).child(modified_text(entry)))
         .child(column(Some(MODIFIED_BY_WIDTH)).child(entry.modified_by.clone().unwrap_or_default()))
         .child(column(Some(SIZE_WIDTH)).child(size_label(entry)))
         .context_menu(move |popup, _, _| {
-            let item = |label: &str, glyph: IconName, command: SharedCommand| {
+            let item = |label: String, glyph: IconName, command: SharedCommand| {
                 let run = menu_run.clone();
-                PopupMenuItem::new(tr(label))
+                PopupMenuItem::new(tr(&label))
                     .icon(menu_icon(glyph))
                     .on_click(move |_, window, cx| run(command, window, cx))
             };
             let popup = popup.item(item(
-                "ui.misc.open_in_browser",
+                tr("text_viewer.open_in_browser"),
                 IconName::ExternalLink,
                 SharedCommand::OpenInBrowser(index),
             ));
@@ -327,13 +358,13 @@ fn entry_row(
                 popup
             } else {
                 popup.item(item(
-                    "ui.misc.download",
+                    tr("text_viewer.download"),
                     IconName::Download,
                     SharedCommand::Download(index),
                 ))
             };
             popup.item(item(
-                "ui.misc.copy_link",
+                tr("common.copy_link"),
                 IconName::Link,
                 SharedCommand::CopyLink(index),
             ))
@@ -420,12 +451,49 @@ fn new_folder_row(input: &Entity<InputState>) -> Div {
             div()
                 .text_size(theme::text_caption())
                 .text_color(theme::text_faint())
-                .child(tr("ui.misc.new_folder_hint")),
+                .child(tr("shared_tab.create_hint")),
         )
 }
 
 pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
+    let entries = match view.listing {
+        Listing::Ready(entries) => entries.as_slice(),
+        _ => &[],
+    };
+    let files = entries.iter().filter(|entry| !entry.is_folder()).count();
     let toolbar = view.path.map(|path| {
+        if !view.selected.is_empty() {
+            let copy = run.clone();
+            let can_copy = view.selected.iter().all(|&index| {
+                entries
+                    .get(index)
+                    .is_some_and(|entry| !entry.web_url.trim().is_empty())
+            });
+            return h_flex()
+                .gap(px(4.))
+                .child(
+                    Button::new("library-copy-links")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Link)
+                        .label(tr_with(
+                            "shared_tab.copy_links",
+                            &[("count", &view.selected.len().to_string())],
+                        ))
+                        .disabled(!can_copy)
+                        .on_click(move |_, window, cx| {
+                            copy(SharedCommand::CopySelectedLinks, window, cx)
+                        }),
+                )
+                .child(tool_button(
+                    "library-clear",
+                    tr("common.cancel"),
+                    IconName::X,
+                    SharedCommand::SelectAllFiles(false),
+                    run,
+                ))
+                .into_any_element();
+        }
         h_flex()
             .flex_1()
             .min_w_0()
@@ -434,21 +502,21 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
             .child(crumb_trail(path, run))
             .child(tool_button(
                 "library-new-folder",
-                "ui.misc.new_folder",
+                tr("shared_tab.new_folder"),
                 IconName::Plus,
                 SharedCommand::ToggleNewFolder,
                 run,
             ))
             .child(tool_button(
                 "library-upload",
-                "ui.misc.upload",
+                tr("common.upload"),
                 IconName::Upload,
                 SharedCommand::Upload,
                 run,
             ))
             .child(tool_button(
                 "library-open-sharepoint",
-                "ui.misc.open_in_sharepoint",
+                tr("shared_tab.open_sharepoint"),
                 IconName::ExternalLink,
                 SharedCommand::OpenSharePoint,
                 run,
@@ -465,7 +533,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                 .child(
                     div()
                         .text_color(theme::red_soft())
-                        .child(tr_with("ui.misc.files_load_failed", &[("reason", reason)])),
+                        .child(tr_with("shared_tab.load_failed", &[("reason", &reason)])),
                 )
                 .child(
                     Button::new("library-retry")
@@ -477,7 +545,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                 .into_any_element()
         }
         Listing::Ready(entries) if entries.is_empty() => {
-            centered_note(EMPTY_LIBRARY).into_any_element()
+            centered_note(&tr("shared_tab.empty_library")).into_any_element()
         }
         Listing::Ready(entries) => v_flex()
             .id("library-rows")
@@ -490,7 +558,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                     .download_states
                     .get(index)
                     .and_then(|state| download_label(state.as_ref()));
-                entry_row(index, entry, download, run)
+                entry_row(index, entry, view.selected.contains(&index), download, run)
             }))
             .into_any_element(),
     };
@@ -506,14 +574,14 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                 .text_color(theme::accent_text())
                 .child(status.to_owned())
         }))
-        .child(column_header())
+        .child(column_header(files, view.selected.len(), run))
         .child(body)
         .into_any_element()
 }
 
 fn chip(
     id: &'static str,
-    label: &str,
+    label: String,
     active: bool,
     command: SharedCommand,
     run: &SharedRun,
@@ -537,7 +605,7 @@ fn chip(
             theme::text_soft()
         })
         .on_click(move |_, window, cx| run(command, window, cx))
-        .child(tr(label))
+        .child(tr(&label))
 }
 
 fn chips(filter: MessageFilter, run: &SharedRun) -> AnyElement {
@@ -545,21 +613,21 @@ fn chips(filter: MessageFilter, run: &SharedRun) -> AnyElement {
         .gap(px(8.))
         .child(chip(
             "shared-filter-all",
-            "ui.misc.filter_all",
+            tr("shared_tab.filter_all"),
             filter == MessageFilter::All,
             SharedCommand::Filter(MessageFilter::All),
             run,
         ))
         .child(chip(
             "shared-filter-files",
-            "ui.misc.filter_files",
+            tr("shared_tab.filter_files"),
             filter == MessageFilter::Files,
             SharedCommand::Filter(MessageFilter::Files),
             run,
         ))
         .child(chip(
             "shared-filter-links",
-            "ui.misc.filter_links",
+            tr("shared_tab.filter_links"),
             filter == MessageFilter::Links,
             SharedCommand::Filter(MessageFilter::Links),
             run,
@@ -651,7 +719,7 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
         now.offset().fix(),
     );
     let body = if groups.is_empty() {
-        centered_note(EMPTY_MESSAGES).into_any_element()
+        centered_note(&tr("shared_tab.empty_messages")).into_any_element()
     } else {
         v_flex()
             .id("shared-messages")

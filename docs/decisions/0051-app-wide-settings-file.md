@@ -4,7 +4,7 @@ date: 2026-12-12
 superseded-by:
 ---
 
-# ADR 0040: UI preferences of the computer live in app-settings.json
+# ADR 0051: UI preferences of the computer live in app-settings.json
 
 ## Context
 

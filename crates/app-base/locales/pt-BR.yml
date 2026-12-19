@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Português (Brasil)
 common:
+  copied: Copiado
   cancel: Cancelar
   save: Salvar
   upload: Carregar
@@ -101,7 +102,6 @@ settings:
     language: IDIOMA
     regional_format: FORMATO REGIONAL
     theme: TEMA
-    app_icon: ÍCONE DO APP
     appearance_and_sound: APARÊNCIA E SOM
     sound: SOM
   calendar:
@@ -223,6 +223,15 @@ settings:
     behavior_never: Nunca traduzir
     never_translate: Nunca traduzir mensagens nestes idiomas
   notifications:
+    weekly_pause: "Pausa semanal"
+    pause_detail: "Pausar notificações neste dispositivo nos horários locais selecionados."
+    pause_days: "Dias em que a pausa começa"
+    pause_start: "Hora de início"
+    pause_end: "Hora de término"
+    next_day: "Termina no dia seguinte"
+    scheduled_now: "Pausa agendada ativa"
+    end_manual: "Encerrar pausa manual"
+    schedule_error: "Não foi possível salvar a pausa semanal."
     flash_taskbar: Piscar a barra de tarefas ao receber notificações
     flash_taskbar_detail: "Em novas mensagens, até você abrir a janela"
     play_sounds: Reproduzir sons com notificações
@@ -252,9 +261,6 @@ settings:
     theme_light: Claro
     theme_dark: Escuro
     theme_high_contrast: Alto contraste
-    app_icon: Ícone do app
-    app_icon_detail_windows: "Mostrado na barra de título, barra de tarefas e bandeja. Atalhos fixados mantêm o ícone do .exe"
-    app_icon_detail: "Mostrado na barra de título, barra de tarefas e bandeja"
     language:
       title: Idioma
       detail: Idioma do Rusty Teams e dos controles
@@ -273,6 +279,7 @@ settings:
       title: Primeiro dia da semana
       detail: "Semanas, meses e seletores de data do calendário começam neste dia"
       auto: "Automático (%{day})"
+    accent_preset:
   chats:
     density: Densidade das mensagens
     read_receipts: Confirmações de leitura
@@ -283,11 +290,18 @@ settings:
     markdown_detail: "Use a linguagem Markdown para definir a estrutura e a aparência das mensagens. Sua formatação será aplicada quando você enviar a mensagem. Quando isso estiver ativado, o menu de opções de formatação não ficará visível."
   calls:
     ringtones: Toques
+  about:
+  account:
+  mcp:
+  ringtone_type:
+  sound_choice:
 rail:
   activity: Atividade
   chat: Chat
+  chat_short: Chat
   teams: Equipes
   calendar: Calendário
+  calendar_short: Calendário
   calls: Chamadas
   agents: Agentes
   shortcut_activity: Abrir Atividade
@@ -391,6 +405,7 @@ install:
 calls:
   notice:
     not_connected: Ainda não conectado ao Teams
+    call_elsewhere: "Você já está em uma chamada em outra organização"
     read_only: Chamadas desativadas no modo somente leitura
     not_callable: Não é possível ligar para este chat
     meeting_unavailable: Não é possível entrar nesta reunião
@@ -445,8 +460,10 @@ calls:
     hold_change_failed: A espera não foi concluída
     recording_stop_failed: Não foi possível parar a gravação
     background_image_failed: Não foi possível usar essa imagem de fundo
+    camera_effects_failed: Não foi possível iniciar os efeitos da câmera. Seu vídeo ficará oculto enquanto um plano de fundo estiver selecionado.
     camera_stopped: "Câmera parou: %{detail}"
     screen_share_stopped: "Compartilhamento de tela parou: %{detail}"
+    share_stopped_group_call: "O compartilhamento de tela parou quando a chamada passou a ser em grupo"
     admit_failed: Não foi possível admitir essa pessoa
     admit_all_failed: Não foi possível admitir todos
     deny_failed: Não foi possível recusar essa pessoa
@@ -491,6 +508,7 @@ calls:
     audio_off_meeting: O áudio está desativado para esta reunião
     no_camera: Nenhuma câmera encontrada
     sharing_when_connected: O compartilhamento começa quando a chamada estiver conectada
+    no_share_sources: Não há telas ou janelas disponíveis para compartilhar
     no_windows: Nenhuma janela encontrada
     lobby_waiting: Aguardando na sala de espera...
     include_computer_sound: Incluir som do computador
@@ -554,6 +572,22 @@ calls:
     details: Detalhes
     details_placeholder: Adicionar detalhes
     teams_link_added: O link de reunião do Teams foi adicionado
+  gallery:
+  health:
+  hold:
+  layout:
+  mini:
+  model:
+  options:
+    choice:
+  organizer:
+  people:
+  reaction:
+  recap:
+  record:
+  stage:
+  transcript:
+  view:
 calendar:
   peek:
     all_day: Dia inteiro
@@ -620,6 +654,8 @@ calendar:
     next_month_short: Próximo mês
     add_calendar: Adicionar calendário
     my_calendars: Meus calendários
+    outlook_groups: Grupos
+    outlook_no_access: Sem acesso
     show_all: Mostrar todos
     show_fewer: Mostrar menos
     series: Série
@@ -652,6 +688,8 @@ calendar:
     m10: Outubro
     m11: Novembro
     m12: Dezembro
+  dialog:
+  forward:
 agents:
   start:
     new_session: Nova sessão
@@ -693,6 +731,7 @@ agents:
   toast:
     open_chat: Abrir chat
     review: Revisar
+  run:
 auth:
   sign_in: Entrar
   splash:
@@ -718,6 +757,7 @@ auth:
     personal_account_unsupported: Contas pessoais da Microsoft ainda não são compatíveis. Entre com uma conta corporativa ou de estudante. O app verifica novamente a cada minuto.
     live_unavailable: Atualizações em tempo real indisponíveis
     last_synced: "Última sincronização %{time}"
+    sign_in_page: "Página de login: %{host}"
   email_prompt:
     title: Entrar no Teams
     hint: Digite seu e-mail para que o app diferencie uma conta corporativa ou de estudante de uma conta pessoal.
@@ -726,6 +766,7 @@ auth:
     checking: Verificando…
 shell:
   settings_and_more: Configurações e mais
+  show_apps: Mostrar aplicativos
 status_menu:
   guest_org: "%{name} (Convidado)"
   view_account: Ver conta
@@ -802,13 +843,18 @@ sidebar:
     mentions_empty: "Nenhuma menção ainda. Quando alguém @mencionar você, aparecerá aqui."
     drafts_empty: Nenhum rascunho. Mensagens que você começar e não enviar aparecerão aqui.
     saved_empty: Nenhuma mensagem salva. Use Salvar mensagem no menu ... de uma mensagem.
+  preview:
 shortcuts:
+  search: "Pesquisar por ação ou teclas"
+  empty: "Nenhum atalho encontrado"
   title: Atalhos de teclado
   group:
     general: Geral
     navigation: Navegação
     composer: Mensagens e composição
     calls: Chamadas
+  key:
+  label:
 regional:
   today: Hoje
   yesterday: Ontem
@@ -846,3 +892,245 @@ text_viewer:
   open_in_browser: Abrir no navegador
   cant_preview: Não é possível visualizar este arquivo.
   failed: "Não foi possível carregar o arquivo: %{detail}"
+shared_tab:
+  copy_links: "Copiar links (%{count})"
+activity:
+add_people:
+agent_api:
+agent_run:
+announcement:
+attachments:
+base:
+  agent_problem:
+  download:
+  drive:
+  recap:
+  schedule:
+  taskbar:
+card:
+channel_dialog:
+chat_menu:
+chat_pop_out:
+composer:
+  attach:
+  cloud:
+  delivery:
+  draft:
+  format:
+  mention:
+  menu:
+  plus:
+  post:
+  render:
+  rewrite:
+  schedule:
+  slash:
+  spelling:
+  table:
+  table_edit:
+  toolbar:
+  upload:
+conversation:
+  copilot:
+  details:
+  drop:
+  header:
+  notes:
+  notice:
+  pin:
+  recap:
+  shared:
+  tab:
+emoji_popup:
+errors:
+  agent:
+  browser:
+  chatsvc:
+  core:
+  delivery:
+  graph:
+  invocation:
+  session:
+  store:
+  transcript:
+forward:
+fun_picker:
+  category:
+group_name:
+group_picture:
+image_menu:
+image_viewer:
+meeting_proposal:
+members:
+message_menu:
+message_row:
+new_chat:
+notice_toast:
+post_card:
+profile_card:
+proposal:
+quick_view:
+reactions:
+recap:
+rsvp:
+scheduled_toolbar:
+section_dialog:
+share_bar:
+state:
+  absence:
+  activity:
+    bucket:
+    empty:
+    filter:
+    preview:
+  calendar:
+  call:
+  card:
+  channel:
+  chat:
+  corner:
+  delivery:
+  filters:
+  find:
+  forward:
+  importance:
+  label:
+  message:
+  notifications:
+  notify:
+  org:
+  outbox:
+  pause:
+  post_follow:
+  presence:
+  profile:
+  reactions:
+  read_only:
+  receipt:
+  replies:
+  reply_excerpt:
+  roster:
+  scheduled:
+  share:
+  support:
+  team:
+  team_admin:
+  viewer:
+  work_location:
+status:
+switcher:
+team_page:
+title_bar:
+transfer:
+translation:
+typing:
+ui:
+  calls:
+    agenda:
+    caption:
+    captions:
+    chrome:
+    consult:
+    end:
+    health:
+    hold:
+    layout:
+    lobby:
+    meeting:
+    mini:
+    notice:
+    options:
+    people:
+    proposal:
+    record:
+    report:
+    ring:
+    role:
+    share:
+    stage:
+    tile:
+    transcript:
+    transfer:
+    view:
+  chat:
+    activity:
+    attach:
+    channel:
+    channel_menu:
+    chat_actions:
+    cloud:
+    composer:
+    conversation:
+    copilot:
+    delete:
+    delivery:
+    detached:
+    details:
+    feed:
+    find:
+    format:
+    forward:
+    group:
+    header:
+    importance:
+    jump:
+    leave:
+    members:
+    menu:
+    message:
+    new:
+    notes:
+    pin:
+    plus:
+    post:
+    post_editor:
+    post_follow:
+    presence:
+    profile:
+    proposal:
+    quick_view:
+    recap:
+    remove_history:
+    rewrite:
+    schedule:
+    scheduled:
+    section:
+    share:
+    shared:
+    shell:
+    sidebar:
+    slash:
+    switcher:
+    table:
+    team:
+    team_admin:
+    title:
+    translation:
+    update:
+  misc:
+  notify:
+    activity:
+  settings:
+    about:
+    account:
+    agents:
+    calendar:
+    calls:
+    chats:
+    common:
+    devices:
+    dialog:
+    downloads:
+    files:
+    mcp:
+    nav:
+    notifications:
+    pill:
+    recap:
+    schedule:
+    status:
+    tabs:
+    toast:
+    tray:
+video_viewer:
+window_zoom:

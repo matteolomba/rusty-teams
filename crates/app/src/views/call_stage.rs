@@ -7,6 +7,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::i18n::tr;
 use crate::window_corners::WindowCorners as _;
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -14,7 +15,6 @@ use gpui_kit::component::tooltip::Tooltip;
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::{ShareStage, ZoomStep};
-use crate::i18n::tr;
 use crate::theme;
 
 pub const POP_OUT_TOOLTIP: &str = "Pop out";
@@ -83,7 +83,7 @@ fn picture(image: Option<Arc<RenderImage>>, stage: &ShareStage) -> AnyElement {
             .justify_center()
             .text_size(theme::text_body())
             .text_color(theme::text_muted())
-            .child(waiting_text())
+            .child(tr("calls.stage.waiting"))
             .into_any_element();
     };
     let size = stage.size();
@@ -172,7 +172,7 @@ fn zoom_chip(app: &Entity<AppState>, stage: &ShareStage) -> Option<AnyElement> {
                     .cursor_pointer()
                     .hover(|chip| chip.opacity(0.85))
                     .tooltip(|window, cx| {
-                        Tooltip::new(tr("ui.calls.stage.reset_zoom")).build(window, cx)
+                        Tooltip::new(tr("calls.stage.reset_zoom")).build(window, cx)
                     })
                     .child(icon(IconName::Search, 15., theme::white()))
                     .child(format!("{}%", stage.view.percent()))
@@ -199,7 +199,7 @@ pub fn popped_placeholder(app: &Entity<AppState>) -> AnyElement {
         .bg(stage_black())
         .text_size(theme::text_body())
         .text_color(theme::text_muted())
-        .child(popped_text())
+        .child(tr("calls.stage.popped"))
         .child(
             h_flex()
                 .id("call-stage-bring-back")
@@ -212,7 +212,7 @@ pub fn popped_placeholder(app: &Entity<AppState>) -> AnyElement {
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .hover(|button| button.opacity(0.9))
-                .child(tr("ui.calls.stage.bring_back"))
+                .child(tr("calls.stage.bring_back"))
                 .on_click(move |_, _, cx| {
                     app.update(cx, |state, cx| state.return_stage_from_pop_out(cx))
                 }),
@@ -323,7 +323,7 @@ pub fn render_stage(
                                 .bg(hsla(0., 0., 0., LABEL_BACKGROUND))
                                 .text_size(theme::text_small())
                                 .text_color(theme::white())
-                                .child(full_window_hint()),
+                                .child(tr("calls.stage.full_window_hint")),
                         ),
                 )
             })

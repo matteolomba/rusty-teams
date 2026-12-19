@@ -19,10 +19,9 @@ use crate::app_state::AppState;
 use crate::chat_actions::TITLE_LIMIT;
 use crate::chat_members::{MemberRow, can_leave, member_rows};
 use crate::data::Directory;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
 use crate::theme;
-use app_base::ui_locale::tr_with;
 
 const POPUP_WIDTH: f32 = 246.;
 const LIST_MAX_HEIGHT: f32 = 300.;
@@ -46,7 +45,7 @@ pub fn members_popover(app: &Entity<AppState>, chat_id: &str, trigger: Div) -> A
             Button::new("chat-members-button")
                 .ghost()
                 .compact()
-                .tooltip(tr("ui.chat.members.tooltip"))
+                .tooltip(tr("members.view_and_add"))
                 .child(trigger),
         )
         .content(move |_, _, cx| members_panel(&app, &chat_id, cx))
@@ -90,7 +89,7 @@ fn members_panel(
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_muted())
                     .child(tr_with(
-                        "ui.chat.members.people_count",
+                        "members.people_count",
                         &[("count", &rows.len().to_string())],
                     )),
             )
@@ -121,7 +120,7 @@ fn members_panel(
                             action_row(
                                 "chat-members-add",
                                 IconName::UserPlus,
-                                "ui.chat.members.add_people",
+                                tr("members.add_people"),
                             )
                             .cursor_pointer()
                             .hover(|row| row.bg(theme::popup_hover()))
@@ -137,7 +136,7 @@ fn members_panel(
                                 action_row(
                                     "chat-members-leave",
                                     IconName::LogOut,
-                                    "ui.chat.members.leave",
+                                    tr("common.leave"),
                                 )
                                 .cursor_pointer()
                                 .hover(|row| row.bg(theme::popup_hover()))
@@ -209,7 +208,7 @@ fn member_row(
                         div()
                             .text_size(theme::text_small())
                             .text_color(theme::text_muted())
-                            .child(tr("ui.chat.members.you")),
+                            .child(tr("common.you")),
                     )
                 }),
         )
@@ -249,7 +248,7 @@ fn remove_button(
                 .ghost()
                 .xsmall()
                 .size(px(REMOVE_BUTTON))
-                .tooltip(tr("ui.chat.members.remove_tooltip"))
+                .tooltip(tr("members.remove_from_chat"))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     popover.update(cx, |state, cx| state.dismiss(window, cx));
@@ -258,7 +257,7 @@ fn remove_button(
         )
 }
 
-fn action_row(id: &'static str, icon_name: IconName, label: &'static str) -> Stateful<Div> {
+fn action_row(id: &'static str, icon_name: IconName, label: String) -> Stateful<Div> {
     h_flex()
         .id(id)
         .h(MENU_ITEM_HEIGHT)
@@ -281,7 +280,7 @@ fn action_row(id: &'static str, icon_name: IconName, label: &'static str) -> Sta
                     theme::text_soft(),
                 )),
         )
-        .child(tr(label))
+        .child(tr(&label))
 }
 
 fn confirm_remove(
@@ -294,7 +293,7 @@ fn confirm_remove(
 ) {
     let (app, chat_id, user_id) = (app.clone(), chat_id.to_owned(), user_id.to_owned());
     let heading = tr_with(
-        "ui.chat.members.remove_title",
+        "members.remove_title",
         &[("name", &truncated(name, TITLE_LIMIT))],
     );
     window.open_alert_dialog(cx, move |alert, _, _| {
@@ -313,7 +312,7 @@ fn confirm_remove(
             });
         alert
             .title(heading.clone())
-            .description(tr("ui.chat.members.remove_description"))
+            .description(tr("members.remove_detail"))
             .footer(DialogFooter::new().child(cancel).child(remove))
             .on_ok(|_, _, _| false)
     });

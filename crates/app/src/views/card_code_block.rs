@@ -72,7 +72,7 @@ pub(super) fn code_block_view(
                         .p(px(2.))
                         .rounded(px(4.))
                         .hover(|button| button.bg(theme::row_hover()))
-                        .tooltip(|window, cx| Tooltip::new(tr(COPY_TOOLTIP)).build(window, cx))
+                        .tooltip(|window, cx| Tooltip::new(tr("card.copy_code")).build(window, cx))
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
@@ -132,12 +132,9 @@ pub(super) fn code_block_view(
                         toggle(cx)
                     })
                     .child(if expanded {
-                        tr("ui.misc.collapse")
+                        tr("card.collapse")
                     } else {
-                        tr_with(
-                            "ui.misc.expand_more_lines",
-                            &[("count", &hidden.to_string())],
-                        )
+                        tr_with("card.expand_lines", &[("hidden", &hidden.to_string())])
                     }),
             )
         })

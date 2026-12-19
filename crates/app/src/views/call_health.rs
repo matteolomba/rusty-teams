@@ -68,12 +68,12 @@ fn section_title(title: String) -> Div {
         .child(title)
 }
 
-fn row(label: String, value: String) -> Div {
+fn row(label: impl Into<SharedString>, value: String) -> Div {
     h_flex()
         .w_full()
         .justify_between()
-        .text_size(theme::text_label())
-        .child(div().text_color(theme::text_muted()).child(label))
+        .text_size(px(13.))
+        .child(div().text_color(theme::text_muted()).child(label.into()))
         .child(value)
 }
 
@@ -83,15 +83,18 @@ fn health_popover(model: &CallModel) -> Div {
     let network = match &health {
         Some(health) => v_flex()
             .gap(px(4.))
-            .child(row(tr("ui.calls.health.quality"), level_text(level)))
+            .child(row(
+                tr("calls.health.quality"),
+                level_text(level).to_owned(),
+            ))
             .children(
                 network_rows(&health.sample)
                     .into_iter()
                     .map(|(label, value)| row(label, value)),
             ),
         None => v_flex().child(row(
-            tr("ui.calls.health.quality"),
-            tr("ui.calls.health.measuring"),
+            tr("calls.health.quality"),
+            tr("calls.health.measuring"),
         )),
     };
     let transport = health.iter().flat_map(|health| {
@@ -111,23 +114,23 @@ fn health_popover(model: &CallModel) -> Div {
             div()
                 .text_size(px(15.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(tr("ui.calls.health.title")),
+                .child(tr("calls.health.title")),
         )
         .child(
             v_flex()
                 .gap(px(6.))
-                .child(section_title(tr("ui.calls.health.network")))
+                .child(section_title(tr("calls.health.network")))
                 .child(network),
         )
         .child(
             v_flex()
                 .gap(px(6.))
-                .child(section_title(tr("ui.calls.health.encryption")))
+                .child(section_title(tr("calls.health.encryption")))
                 .child(
                     div()
                         .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr("ui.calls.health.secured")),
+                        .child(tr("calls.health.secured")),
                 )
                 .children(transport.map(|line| {
                     div()
@@ -170,12 +173,12 @@ pub fn health_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEle
     let banner = model.health_banner()?;
     let (text, action_label) = match banner {
         HealthBanner::Network => (
-            tr("ui.calls.health.network_hint"),
-            tr("ui.calls.health.turn_off_incoming_video"),
+            tr("calls.health.network_banner"),
+            tr("calls.health.turn_off_incoming"),
         ),
         HealthBanner::Cpu => (
-            tr("ui.calls.health.cpu_hint"),
-            tr("ui.calls.health.turn_off_effects"),
+            tr("calls.health.cpu_banner"),
+            tr("calls.health.turn_off_effects"),
         ),
     };
     let (action_app, close_app) = (app.clone(), app.clone());

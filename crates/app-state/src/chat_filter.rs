@@ -5,6 +5,8 @@ use store::ChatRecord;
 use crate::activity::{Entry, Kind};
 use crate::app_state::chat_title;
 use crate::sidebar_model::{MUTED_ID, OTHERS_ID, Section, SectionInput, build_sections};
+pub const FEWER_FILTERS: &str = "ui.chat.activity.fewer_filters";
+pub const MORE_FILTERS: &str = "ui.chat.activity.more_filters";
 
 pub fn filter_placeholder() -> String {
     app_base::ui_locale::tr("sidebar.filter.placeholder")
@@ -30,8 +32,12 @@ pub fn filter_close_box() -> String {
     app_base::ui_locale::tr("sidebar.filter.close_box")
 }
 
-pub const MORE_FILTERS: &str = "ui.chat.activity.more_filters";
-pub const FEWER_FILTERS: &str = "ui.chat.activity.fewer_filters";
+pub fn more_filters() -> String {
+    app_base::ui_locale::tr("state.filters.more")
+}
+pub fn fewer_filters() -> String {
+    app_base::ui_locale::tr("state.filters.fewer")
+}
 const MEETING_KIND: &str = "meeting";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -198,8 +204,10 @@ pub fn filtered_sections(
         .map(|folder| folder.id.clone())
         .chain([MUTED_ID.to_owned(), OTHERS_ID.to_owned()])
         .collect();
+    // A filter matches chats only, so favorite channels leave the filtered list.
     let unpaged = SectionInput {
         chats: &chats,
+        teams: &[],
         expanded_lists: &every_list,
         ..*input
     };
@@ -364,6 +372,7 @@ mod tests {
         let expanded = HashSet::new();
         let input = SectionInput {
             chats: &chats,
+            teams: &[],
             directory: &directory,
             collapsed: &collapsed,
             expanded_lists: &expanded,

@@ -41,15 +41,15 @@ impl WindowZoom {
 
 pub fn toast_text(previous_percent: u32, percent: u32) -> String {
     let state = if percent == DEFAULT_PERCENT {
-        tr("ui.misc.zoom_default_size")
+        tr("window_zoom.default_size")
     } else if percent <= MINIMUM_TOAST_PERCENT {
-        tr("ui.misc.zoom_minimum")
+        tr("window_zoom.minimum")
     } else if percent >= MAXIMUM_TOAST_PERCENT {
-        tr("ui.misc.zoom_maximum")
+        tr("window_zoom.maximum")
     } else if percent > previous_percent {
-        tr("ui.misc.zoomed_in")
+        tr("window_zoom.zoomed_in")
     } else {
-        tr("ui.misc.zoomed_out")
+        tr("window_zoom.zoomed_out")
     };
     format!("{percent}% \u{b7} {state}")
 }
@@ -78,7 +78,7 @@ fn zoom_button(
     app: &Entity<AppState>,
     id: &'static str,
     glyph: &'static str,
-    label: &'static str,
+    label: String,
     change: WindowZoom,
     enabled: bool,
 ) -> Stateful<Div> {
@@ -92,7 +92,7 @@ fn zoom_button(
         .justify_center()
         .rounded(px(BUTTON_RADIUS))
         .child(symbol(glyph, BUTTON_ICON, theme::text()))
-        .tooltip(move |window, cx| Tooltip::new(tr(label)).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(tr(&label)).build(window, cx))
         .when(!enabled, |button| button.opacity(DISABLED_OPACITY))
         .when(enabled, |button| {
             button
@@ -115,7 +115,11 @@ pub fn menu_row(app: &Entity<AppState>, cx: &App) -> Div {
         .gap(px(8.))
         .items_center()
         .justify_between()
-        .child(div().text_color(theme::text()).child(tr(ZOOM_LABEL)))
+        .child(
+            div()
+                .text_color(theme::text())
+                .child(tr("window_zoom.zoom")),
+        )
         .child(
             h_flex()
                 .flex_none()
@@ -125,7 +129,7 @@ pub fn menu_row(app: &Entity<AppState>, cx: &App) -> Div {
                     app,
                     "window-zoom-out",
                     "zoom_out",
-                    ZOOM_OUT_LABEL,
+                    tr("window_zoom.zoom_out"),
                     WindowZoom::Out,
                     true,
                 ))
@@ -139,7 +143,7 @@ pub fn menu_row(app: &Entity<AppState>, cx: &App) -> Div {
                     app,
                     "window-zoom-in",
                     "zoom_in",
-                    ZOOM_IN_LABEL,
+                    tr("window_zoom.zoom_in"),
                     WindowZoom::In,
                     true,
                 ))
@@ -147,7 +151,7 @@ pub fn menu_row(app: &Entity<AppState>, cx: &App) -> Div {
                     app,
                     "window-zoom-reset",
                     "refresh",
-                    ZOOM_RESET_LABEL,
+                    tr("window_zoom.reset"),
                     WindowZoom::Reset,
                     zoomed,
                 )),
@@ -160,8 +164,6 @@ mod tests {
 
     #[test]
     fn toast_texts_follow_the_teams_zoom_toast() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         assert_eq!(toast_text(100, 110), "110% \u{b7} Zoomed in");
         assert_eq!(toast_text(110, 100), "100% \u{b7} Default size");
         assert_eq!(toast_text(90, 80), "80% \u{b7} Zoomed out");

@@ -4,8 +4,8 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 
 use crate::app_state::AppState;
+use crate::i18n::tr_with;
 use crate::notice::Notice;
-use app_base::ui_locale::tr_with;
 
 struct NoticeToast;
 struct UpdateFailedToast;
@@ -84,9 +84,12 @@ impl NoticeToasts {
         let Some(message) = message else {
             return;
         };
-        let toast = Notification::error(tr_with("ui.chat.update.failed", &[("detail", message)]))
-            .id::<UpdateFailedToast>()
-            .placement(toast_placement());
+        let toast = Notification::error(tr_with(
+            "notice_toast.update_failed",
+            &[("message", message)],
+        ))
+        .id::<UpdateFailedToast>()
+        .placement(toast_placement());
         window.defer(cx, move |window, cx| window.push_notification(toast, cx));
     }
 }

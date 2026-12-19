@@ -8,125 +8,107 @@ use super::rows::{Choice, control_row, select};
 use crate::app_state::AppState;
 use crate::i18n::tr;
 
-/// A catalog key and the Teams value it sets. Resolve the key with [`tr`] where it is shown.
 pub struct Labeled<T: 'static> {
-    pub key: &'static str,
+    pub label: &'static str,
     pub value: T,
 }
 
-const fn option<T>(key: &'static str, value: T) -> Labeled<T> {
-    Labeled { key, value }
+const fn option<T>(label: &'static str, value: T) -> Labeled<T> {
+    Labeled { label, value }
 }
 
 pub const DENSITY: [Labeled<MessageDensity>; 2] = [
-    option("ui.settings.account.density_comfy", MessageDensity::Comfy),
-    option(
-        "ui.settings.account.density_compact",
-        MessageDensity::Compact,
-    ),
+    option("settings.account.density_comfy", MessageDensity::Comfy),
+    option("settings.account.density_compact", MessageDensity::Compact),
 ];
 
 pub const ENTER_KEY: [Labeled<EnterKeyBehavior>; 2] = [
-    option("ui.settings.account.enter_send", EnterKeyBehavior::Send),
-    option(
-        "ui.settings.account.enter_newline",
-        EnterKeyBehavior::NewLine,
-    ),
+    option("settings.account.enter_send", EnterKeyBehavior::Send),
+    option("settings.account.enter_new_line", EnterKeyBehavior::NewLine),
 ];
 
 pub const UP_ARROW: [Labeled<UpArrowBehavior>; 3] = [
     option(
-        "ui.settings.account.up_navigate",
+        "settings.account.up_navigate",
         UpArrowBehavior::NavigateToMessages,
     ),
-    option(
-        "ui.settings.account.up_edit_last",
-        UpArrowBehavior::EditLastMessage,
-    ),
-    option(
-        "ui.settings.account.up_stay",
-        UpArrowBehavior::StayInCompose,
-    ),
+    option("settings.account.up_edit", UpArrowBehavior::EditLastMessage),
+    option("settings.account.up_stay", UpArrowBehavior::StayInCompose),
 ];
 
 pub const PRESETS: [Labeled<NotificationPreset>; 3] = [
     option(
-        "ui.settings.account.preset_all",
+        "settings.account.preset_all",
         NotificationPreset::AllActivity,
     ),
     option(
-        "ui.settings.account.preset_mentions",
+        "settings.account.preset_mentions",
         NotificationPreset::MentionsAndReplies,
     ),
     option(
-        "ui.settings.account.preset_custom",
+        "settings.account.preset_custom",
         NotificationPreset::Customised,
     ),
 ];
 
 pub const CHAT_MESSAGES: [Labeled<ActivityAlert>; 2] = [
-    option("ui.settings.account.banner_only", ActivityAlert::OnlyBanner),
-    option("ui.settings.account.off", ActivityAlert::Off),
+    option("settings.account.alert_banner", ActivityAlert::OnlyBanner),
+    option("sidebar.notify_off", ActivityAlert::Off),
 ];
 
 pub const MENTIONS: [Labeled<ActivityAlert>; 2] = [
     option(
-        "ui.settings.account.activity_and_banner",
+        "settings.account.alert_feed_banner",
         ActivityAlert::BannerAndFeed,
     ),
-    option("ui.settings.account.activity_only", ActivityAlert::OnlyFeed),
+    option("settings.account.alert_feed", ActivityAlert::OnlyFeed),
 ];
 
 pub const ACTIVITY_OR_OFF: [Labeled<ActivityAlert>; 3] = [
     option(
-        "ui.settings.account.activity_and_banner",
+        "settings.account.alert_feed_banner",
         ActivityAlert::BannerAndFeed,
     ),
-    option("ui.settings.account.activity_only", ActivityAlert::OnlyFeed),
-    option("ui.settings.account.off", ActivityAlert::Off),
+    option("settings.account.alert_feed", ActivityAlert::OnlyFeed),
+    option("sidebar.notify_off", ActivityAlert::Off),
 ];
 
 pub const MEETING_CHATS: [Labeled<MeetingChatNotifications>; 3] = [
     option(
-        "ui.settings.account.meeting_mute",
+        "settings.account.meeting_mute",
         MeetingChatNotifications::Mute,
     ),
     option(
-        "ui.settings.account.meeting_unmute",
+        "settings.account.meeting_unmute",
         MeetingChatNotifications::Unmute,
     ),
     option(
-        "ui.settings.account.meeting_mute_until_join",
+        "settings.account.meeting_mute_until_join",
         MeetingChatNotifications::MuteUntilJoin,
     ),
 ];
 
-/// Catalog key for the short description under the preset selector.
-pub fn preset_detail(preset: NotificationPreset) -> &'static str {
-    match preset {
-        NotificationPreset::AllActivity => "ui.settings.account.preset_all_detail",
-        NotificationPreset::MentionsAndReplies => "ui.settings.account.preset_mentions_detail",
-        NotificationPreset::Customised => "ui.settings.account.preset_custom_detail",
-    }
+pub fn preset_detail(preset: NotificationPreset) -> String {
+    tr(match preset {
+        NotificationPreset::AllActivity => "settings.account.preset_all_detail",
+        NotificationPreset::MentionsAndReplies => "settings.account.preset_mentions_detail",
+        NotificationPreset::Customised => "settings.account.preset_custom_detail",
+    })
 }
 
-/// Catalog key for the short description under the meeting chat selector.
-pub fn meeting_chats_detail(setting: MeetingChatNotifications) -> &'static str {
-    match setting {
-        MeetingChatNotifications::Mute => "ui.settings.account.meeting_mute_detail",
-        MeetingChatNotifications::Unmute => "ui.settings.account.meeting_unmute_detail",
-        MeetingChatNotifications::MuteUntilJoin => {
-            "ui.settings.account.meeting_mute_until_join_detail"
-        }
-    }
+pub fn meeting_chats_detail(setting: MeetingChatNotifications) -> String {
+    tr(match setting {
+        MeetingChatNotifications::Mute => "settings.account.meeting_mute_detail",
+        MeetingChatNotifications::Unmute => "settings.account.meeting_unmute_detail",
+        MeetingChatNotifications::MuteUntilJoin => "settings.account.meeting_until_join_detail",
+    })
 }
 
-/// The catalog key of the selected option; empty when the value has no option.
-pub fn label_of<T: PartialEq + Copy>(options: &[Labeled<T>], current: T) -> &'static str {
+pub fn label_of<T: PartialEq + Copy>(options: &[Labeled<T>], current: T) -> String {
     options
         .iter()
         .find(|option| option.value == current)
-        .map(|option| option.key)
+        .map(|option| tr(option.label))
         .unwrap_or_default()
 }
 
@@ -145,18 +127,16 @@ pub fn account_select<T: PartialEq + Copy + 'static>(
         .iter()
         .map(|option| {
             let (app, value) = (app.clone(), option.value);
-            Choice::new(tr(option.key), value == current, move |cx| {
+            Choice::new(tr(option.label), value == current, move |cx| {
                 app.update(cx, |state, cx| state.save_chat_setting(change(value), cx))
             })
         })
         .collect();
-    let current_key = label_of(options, current);
-    let current_label: SharedString = if current_key.is_empty() {
-        "".into()
-    } else {
-        tr(current_key).into()
-    };
-    control_row(title, detail, select(id, current_label, false, choices))
+    control_row(
+        title,
+        detail,
+        select(id, label_of(options, current), false, choices),
+    )
 }
 
 #[cfg(test)]
@@ -166,22 +146,20 @@ mod tests {
     use super::{CHAT_MESSAGES, DENSITY, MEETING_CHATS, MENTIONS, UP_ARROW, label_of};
 
     #[test]
-    fn every_value_has_a_catalog_key() {
-        assert_eq!(
-            label_of(&DENSITY, MessageDensity::Compact),
-            "ui.settings.account.density_compact"
-        );
+    fn every_value_has_a_teams_label() {
+        let _guard = crate::i18n::locale_test_lock();
+        assert_eq!(label_of(&DENSITY, MessageDensity::Compact), "Compact");
         assert_eq!(
             label_of(&UP_ARROW, UpArrowBehavior::default()),
-            "ui.settings.account.up_edit_last"
+            "Edit last message"
         );
         assert_eq!(
             label_of(&MEETING_CHATS, MeetingChatNotifications::default()),
-            "ui.settings.account.meeting_mute_until_join"
+            "Mute until I join or send a message"
         );
         assert_eq!(
             label_of(&CHAT_MESSAGES, ActivityAlert::OnlyBanner),
-            "ui.settings.account.banner_only"
+            "Show in banner"
         );
         assert_eq!(label_of(&MENTIONS, ActivityAlert::Off), "");
     }

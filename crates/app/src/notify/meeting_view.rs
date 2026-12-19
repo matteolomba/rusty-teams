@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use chrono::{Local, Offset, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
@@ -10,7 +11,6 @@ use super::ring_view::{RING_AVATAR, answer_button, toast_radius};
 use crate::app_state::AppState;
 use crate::call::ReminderPhase;
 use crate::call::meeting_subtitle;
-use crate::i18n::tr;
 use crate::theme;
 use crate::views::widgets::icon;
 

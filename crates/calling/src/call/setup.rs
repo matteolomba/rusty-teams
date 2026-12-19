@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
+use super::mic_start::MicStart;
 use super::*;
+use crate::mic_warm::WarmMicrophone;
 
 pub(super) enum DriveStep {
     Stay,
@@ -25,6 +27,8 @@ pub(super) struct DriveState {
     pub(super) device_debounce: Debounce,
     pub(super) mic_settings: MicSettings,
     pub(super) track: RtcAudioTrack,
+    pub(super) mic: MicStart,
+    pub(super) remote_audio_received: bool,
     pub(super) local_video: LocalVideo,
     pub(super) camera_choice: DeviceChoice,
     pub(super) media_description_request: u32,
@@ -58,6 +62,8 @@ pub(super) struct DriveState {
     pub(super) leave_at: Option<Instant>,
     pub(super) restart_requested: bool,
     pub(super) restart_attempted: bool,
+    /// When the next ICE restart is due.
+    pub(super) restart_at: Option<Instant>,
     pub(super) reconnect_deadline: Option<Instant>,
     pub(super) next: Option<NextPeer>,
     pub(super) roster: Roster,
@@ -99,6 +105,7 @@ pub(super) struct DriveState {
     pub(super) send_requests: RequestFilter,
     pub(super) send_capabilities: SendCapabilityReporter,
     pub(super) bitrate_governor: BitrateGovernor,
+    pub(super) last_bitrate_cap_error: Option<String>,
     pub(super) same_peer_deadline: Option<Instant>,
     pub(super) same_peer_grace_until: Option<Instant>,
     pub(super) meeting_chat: Option<String>,
@@ -106,12 +113,27 @@ pub(super) struct DriveState {
     pub(super) share_pending: Option<ShareSource>,
     pub(super) portal_pending: Option<ShareKind>,
     pub(super) glare_resend: Option<GlareResend>,
+    pub(super) share_carry: ShareCarry,
     pub(super) deferred_changes: Vec<Change>,
     pub(super) remote_direct_share: Option<String>,
     pub(super) sent_replacement: Option<Replacement>,
     pub(super) echo_add_tx: mpsc::UnboundedSender<Result<()>>,
     pub(super) echo_add_rx: mpsc::UnboundedReceiver<Result<()>>,
     pub(super) echo_add_pending: bool,
+}
+
+impl DriveState {
+    /// A hold is on its way to the other side.
+    pub(super) fn hold_asked(&self) -> bool {
+        let is_hold = |change: &Change| matches!(change, Change::Hold { .. });
+        self.same_peer
+            .as_ref()
+            .is_some_and(|pending| is_hold(&pending.change))
+            || self
+                .glare_resend
+                .as_ref()
+                .is_some_and(|resend| is_hold(&resend.change))
+    }
 }
 
 #[allow(clippy::too_many_arguments, unused_mut)]
@@ -134,8 +156,9 @@ pub(super) async fn prepare(
     let accept_mode = incoming
         .as_ref()
         .map_or(AcceptMode::Audio, |incoming| incoming.accept);
-    let (links, participant, mut callbacks, incoming_media) = match incoming {
+    let (mut links, participant, mut callbacks, incoming_media) = match incoming {
         Some(IncomingCall {
+            callback_changes: _,
             accept: _,
             notification,
             attached,
@@ -165,6 +188,12 @@ pub(super) async fn prepare(
         timeline.record("Trouter connected", "callback socket ready");
     }
 
+    // The user has accepted or placed the call by now. Nothing below waits for this. A meeting
+    // starts muted, so it opens no microphone unless the user already asked to be heard.
+    let starts_muted = spec.as_ref().is_some_and(CallSpec::is_meeting) && !control.unmute_waits();
+    let warm_microphone = (options.audio == AudioMode::Platform && !starts_muted)
+        .then(|| WarmMicrophone::start(&options.input));
+
     let thread_id = if matches!(spec, Some(CallSpec::Echo)) {
         let thread_id = control
             .until_hangup(ensure_echo_bot_thread(
@@ -193,11 +222,27 @@ pub(super) async fn prepare(
         format!("relay grant, expires in {} s", grant.expires_in_seconds),
     );
 
-    let factory = devices::shared_factory();
+    let factory = control
+        .until_hangup(devices::shared_factory_async())
+        .await?;
     let mut input = options.input.clone();
     let mut output = options.output.clone();
-    let audio = AudioSetup::start(&factory, options.audio, options.tone_hz, &input, &output);
-    audio.set_device_tracks_enabled(false);
+    let audio = AudioSetup::start(
+        &factory,
+        options.audio,
+        options.tone_hz,
+        &input,
+        &output,
+        options.mic,
+    );
+    audio.set_track_enabled(false);
+    let mic = match warm_microphone {
+        _ if !audio.microphone_pending => MicStart::settled(),
+        Some(warm) => MicStart::opening(warm),
+        // The unmute of the join dialog can arrive during the requests above.
+        None if control.unmute_waits() => MicStart::opening(WarmMicrophone::start(&options.input)),
+        None => MicStart::released(),
+    };
     control.send(CallUpdate::ListenOnly(audio.listen_only));
     let mut device_lists = devices::list_devices(&factory);
     let mut applied_input = devices::applied_device(
@@ -240,7 +285,7 @@ pub(super) async fn prepare(
         output: output.clone(),
     });
     let mut mic_settings = options.mic;
-    let mut track = audio.device_track(mic_settings).clone();
+    let track = audio.track.clone();
     live.audio = Some(audio);
     let mut local_video = LocalVideo::new(
         &factory,
@@ -250,6 +295,14 @@ pub(super) async fn prepare(
     );
     local_video.attach_timeline(timeline.clone());
     local_video.attach_commands(control.command_sender());
+    if inner.config.wait_for_background
+        && (options.start_camera || accept_mode == AcceptMode::Video)
+    {
+        let background = control
+            .take_background()?
+            .unwrap_or(BackgroundChoice::Pending);
+        apply_background(background, &local_video, control, timeline);
+    }
     let mut camera_choice = options.camera.clone();
     if options.start_camera {
         match local_video.preview_camera(&camera_choice) {
@@ -258,9 +311,6 @@ pub(super) async fn prepare(
         }
     }
     let mut media_description_request = 1u32;
-    refresh_cameras(control.updates(), options.video, timeline.clone());
-    control.send(CallUpdate::SharePicker(current_share_picker()));
-    refresh_share_sources(control.updates(), options.video, false);
 
     let wants_data_channel =
         options.data_channel && spec.as_ref().is_some_and(CallSpec::is_meeting);
@@ -318,6 +368,9 @@ pub(super) async fn prepare(
     let mut layout_plan: OfferPlan;
     let mut direct_video_mid: Option<String> = None;
     let mut initial_share_mid: Option<String> = None;
+    // An incoming group call's mixer offer: its video lines are negotiated once the receive
+    // side exists, like an escalation's (offer, signaled lines, from the mixer).
+    let mut group_offer: Option<(String, Vec<crate::sdp::SignaledLine>, bool)> = None;
     let mut sending_camera = false;
     let mut media_links: BTreeMap<String, String> = BTreeMap::new();
 
@@ -373,6 +426,9 @@ pub(super) async fn prepare(
             if spec.is_people() || matches!(spec, CallSpec::Echo) {
                 control.send(CallUpdate::Progress(Progress::Calling));
             }
+            if let Some(audio) = live.audio.as_ref() {
+                audio.open_playout();
+            }
             if spec.is_people() {
                 if threadless {
                     outgoing_limit = DIRECT_OUTGOING_TIMEOUT;
@@ -414,24 +470,40 @@ pub(super) async fn prepare(
             };
             let camera_track = local_video.camera_track();
             let video_answer = match accept_mode {
-                _ if !one_to_one => AnswerVideo::Reject,
                 AcceptMode::Video if local_video.is_available() => AnswerVideo::Send(&camera_track),
                 _ => AnswerVideo::Receive,
             };
             dump_sdp(options, "3-teams-offer.sdp", &teams_offer);
-            let answered = answer_offer(
+            // A group call's mixer offer is answered like an escalation's: every video mid stays
+            // (gallery, screen share). Rejecting them stops their transceivers for good, so no
+            // later renegotiation brings cameras or a shared screen back.
+            let answered = answer_offer_with(
                 &current.peer,
                 Some(&track),
                 &teams_offer,
                 video_answer,
                 None,
+                None,
                 false,
                 one_to_one.then_some(&current.gathered),
+                !one_to_one,
+                !one_to_one && attached.from_mixer,
+                false,
             )
             .await?;
             layout_plan = answered.remote.plan();
-            direct_video_mid = answered.camera_mid.clone();
-            initial_share_mid = answered.receiving_share_mid.clone();
+            // The direct camera and share routing is one-to-one only; a group call routes its
+            // video through the slot table that negotiate_video_lines builds.
+            if one_to_one {
+                direct_video_mid = answered.camera_mid.clone();
+                initial_share_mid = answered.receiving_share_mid.clone();
+            } else {
+                group_offer = Some((
+                    answered.offer_sdp.clone(),
+                    answered.remote.lines.clone(),
+                    attached.from_mixer,
+                ));
+            }
             timeline.record(
                 "setRemoteDescription",
                 format!(
@@ -451,6 +523,8 @@ pub(super) async fn prepare(
             let modalities = accepted_modalities(
                 matches!(video_answer, AnswerVideo::Send(_)) && answered.camera_mid.is_some(),
             );
+            // The socket used for attach can change while ringing or gathering ICE.
+            links = inner.refresh_route(links.call_id());
             let acknowledged = setup_step(
                 control,
                 signaling.accept(
@@ -469,29 +543,48 @@ pub(super) async fn prepare(
             remote_set = true;
             media_links.extend(attached.links.clone());
             media_links.extend(acknowledged);
-            if let (AnswerVideo::Send(_), Some(mid)) = (video_answer, &answered.camera_mid) {
-                let camera = peer_transceiver(&current.peer, mid);
-                match camera.map(|camera| {
-                    local_video.set_lines(VideoLines {
-                        camera,
-                        share: None,
-                    })
-                }) {
-                    Some(Ok(())) => match local_video.start_camera(&camera_choice) {
-                        Ok(()) => sending_camera = true,
-                        Err(error) => control.send(CallUpdate::Notice(notice_with_detail(
-                            CAMERA_START_NOTICE,
-                            error,
-                        ))),
-                    },
-                    Some(Err(error)) => {
-                        timeline.record("video lines not attached", error.to_string())
-                    }
-                    None => timeline.record(
-                        "video lines not attached",
-                        "no transceiver for the camera line",
+            // A group call binds the camera and share lines like an escalation, so a camera
+            // or a share started later finds its line; a one-to-one call binds the camera only
+            // when it is sent.
+            let lines = if one_to_one {
+                match (video_answer, &answered.camera_mid) {
+                    (AnswerVideo::Send(_), Some(mid)) => Some(
+                        peer_transceiver(&current.peer, mid)
+                            .map(|camera| VideoLines {
+                                camera,
+                                share: None,
+                            })
+                            .ok_or("no transceiver for the camera line"),
                     ),
+                    _ => None,
                 }
+            } else {
+                Some(
+                    video_lines_from_answer(&current.peer, &answered)
+                        .ok_or("no transceiver for the answered camera line"),
+                )
+            };
+            match lines {
+                Some(Ok(lines)) => match local_video.set_lines(lines) {
+                    Ok(()) if matches!(video_answer, AnswerVideo::Send(_)) => {
+                        // Acceptance can take seconds. Keep the preview choice unless
+                        // another one arrived while we were answering the offer.
+                        if let Some(background) = control.take_background()? {
+                            apply_background(background, &local_video, control, timeline);
+                        }
+                        match local_video.start_camera(&camera_choice) {
+                            Ok(()) => sending_camera = true,
+                            Err(error) => control.send(CallUpdate::Notice(notice_with_detail(
+                                CAMERA_START_NOTICE,
+                                error,
+                            ))),
+                        }
+                    }
+                    Ok(()) => {}
+                    Err(error) => timeline.record("video lines not attached", error.to_string()),
+                },
+                Some(Err(reason)) => timeline.record("video lines not attached", reason),
+                None => {}
             }
             keep_alive_link = media_links.get("callLeg").cloned();
             remember_call_leg(live, keep_alive_link.as_deref());
@@ -512,13 +605,19 @@ pub(super) async fn prepare(
         live.broker_running.clone(),
     )));
 
+    if mic.pending() {
+        // Opens nothing yet. WebRTC clears a mute set in Windows on the selected device when the
+        // track is enabled, so that has to be the user's device, not the default one.
+        devices::select_input(&factory, &input);
+    }
     let initial = MuteEffect::initial(is_meeting);
+    let silence_waits = control.silence_waits(initial.muted);
     let mut muted = initial.muted;
     let mut server_mute_cleared = false;
     live.audio
         .as_ref()
         .expect("audio set above")
-        .set_device_tracks_enabled(initial.track_enabled);
+        .set_track_enabled(initial.track_enabled && !silence_waits);
     if muted {
         control.send(CallUpdate::Muted(true));
     }
@@ -532,6 +631,11 @@ pub(super) async fn prepare(
         Err(error) => timeline.record("updateEndpointState failed", error.to_string()),
         Ok(()) => {}
     }
+
+    // Only the menus need these lists, so they wait until the voice is signaled.
+    refresh_cameras(control.updates(), options.video, timeline.clone());
+    control.send(CallUpdate::SharePicker(current_share_picker()));
+    refresh_share_sources(control.updates(), options.video, false);
 
     let mut stats_tick = interval(STATS_PERIOD);
     let mut speaking_sources: Vec<u32> = Vec::new();
@@ -575,6 +679,19 @@ pub(super) async fn prepare(
         video.router().set(mid, Some(VideoKey::Screen));
         control.send(CallUpdate::ScreenShare(peer_mri.clone()));
     }
+    if let Some((offer_sdp, lines, from_mixer)) = &group_offer {
+        negotiate_video_lines(
+            &mut video,
+            &signaling,
+            control,
+            timeline,
+            offer_sdp,
+            lines,
+            *from_mixer,
+            &media_links,
+            &roster,
+        );
+    }
     if sending_camera {
         control.send(CallUpdate::Camera(true));
     }
@@ -582,26 +699,28 @@ pub(super) async fn prepare(
     let mut share_sound_wanted = false;
     let mut audio_disabled = false;
     let mut remote_audio: Option<RtcAudioTrack> = None;
-    sync_software_audio(
-        &factory,
-        options,
-        &input,
-        muted,
-        None,
-        &current.peer,
-        &track,
-        software_wanted(
-            mic_settings,
-            share_sound_wanted,
-            &local_video,
-            live.audio.as_ref(),
-        ),
-        false,
-        &mut software_audio,
-        mic_settings,
-        control,
-        timeline,
-    );
+    // Music mode opens its own capture once the device is open, see `settle_microphone`.
+    if !mic.pending() {
+        sync_software_audio(
+            &factory,
+            options,
+            &input,
+            muted,
+            None,
+            &current.peer,
+            &track,
+            software_wanted(
+                mic_settings,
+                share_sound_wanted,
+                &local_video,
+                live.audio.as_ref(),
+            ),
+            false,
+            &mut software_audio,
+            control,
+            timeline,
+        );
+    }
     let mut own_hand: Option<String> = None;
     let mut depacketizer = Depacketizer::default();
     let mut caption_flow = CaptionFlow::default();
@@ -645,7 +764,7 @@ pub(super) async fn prepare(
     let (echo_add_tx, mut echo_add_rx) = mpsc::unbounded_channel::<Result<()>>();
     let mut echo_add_pending = false;
 
-    Ok(DriveState {
+    let mut drive_state = DriveState {
         _device_watcher,
         own_mri,
         links,
@@ -662,6 +781,8 @@ pub(super) async fn prepare(
         device_debounce,
         mic_settings,
         track,
+        mic,
+        remote_audio_received: false,
         local_video,
         camera_choice,
         media_description_request,
@@ -695,6 +816,7 @@ pub(super) async fn prepare(
         leave_at,
         restart_requested: false,
         restart_attempted: false,
+        restart_at: None,
         reconnect_deadline,
         next,
         roster,
@@ -736,6 +858,7 @@ pub(super) async fn prepare(
         send_requests,
         send_capabilities,
         bitrate_governor,
+        last_bitrate_cap_error: None,
         same_peer_deadline,
         same_peer_grace_until,
         meeting_chat,
@@ -743,11 +866,31 @@ pub(super) async fn prepare(
         share_pending,
         portal_pending,
         glare_resend,
+        share_carry: ShareCarry::Idle,
         deferred_changes,
         remote_direct_share,
         sent_replacement,
         echo_add_tx,
         echo_add_rx,
         echo_add_pending,
-    })
+    };
+    if let Some(meeting_state) = conversation.meeting_state.as_ref() {
+        super::signaling_loop::apply_conversation_update(
+            &mut drive_state,
+            live,
+            control,
+            meeting_state,
+        );
+        let status = &drive_state.recording_status;
+        timeline.record(
+            "meeting state from the conversation answer",
+            format!(
+                "consent required: {}, recording: {}, transcribing: {}",
+                status.consent_required(),
+                status.active(),
+                status.transcribing()
+            ),
+        );
+    }
+    Ok(drive_state)
 }

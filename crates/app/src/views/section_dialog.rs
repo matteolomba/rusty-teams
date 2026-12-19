@@ -16,17 +16,17 @@ pub enum SectionNameTarget {
 }
 
 impl SectionNameTarget {
-    fn title(&self) -> &'static str {
+    fn title(&self) -> String {
         match self {
-            SectionNameTarget::New => "ui.chat.section.new_title",
-            SectionNameTarget::Rename { .. } => "ui.chat.section.rename_title",
+            SectionNameTarget::New => tr("sidebar.new_section"),
+            SectionNameTarget::Rename { .. } => tr("sidebar.rename_section"),
         }
     }
 
-    fn confirm_label(&self) -> &'static str {
+    fn confirm_label(&self) -> String {
         match self {
-            SectionNameTarget::New => "ui.chat.section.create",
-            SectionNameTarget::Rename { .. } => "ui.chat.section.rename",
+            SectionNameTarget::New => tr("common.create"),
+            SectionNameTarget::Rename { .. } => tr("section_dialog.rename"),
         }
     }
 }
@@ -56,7 +56,7 @@ impl SectionNameForm {
         };
         let name = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(tr("ui.chat.section.name_placeholder"))
+                .placeholder(tr("section_dialog.name_placeholder"))
                 .default_value(current)
         });
         let subscription = cx.subscribe_in(&name, window, Self::on_enter);
@@ -107,7 +107,7 @@ pub fn open_section_name_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (title, confirm_label) = (tr(target.title()), tr(target.confirm_label()));
+    let (title, confirm_label) = (tr(&target.title()), tr(&target.confirm_label()));
     let form = cx.new(|cx| SectionNameForm::new(state, target, window, cx));
     let field = form.read(cx).name.clone();
     window.open_dialog(cx, move |dialog: Dialog, _, _| {

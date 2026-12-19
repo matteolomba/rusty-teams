@@ -46,12 +46,22 @@ fn command_for(invocation: &Invocation) -> Command {
     let mut command = Command::new(program);
     command.args(&invocation.args);
     if let Some(cwd) = &invocation.cwd {
-        if cwd.ends_with(crate::ANSWER_WORKING_DIR.trim_start_matches("~/")) {
+        if [crate::ANSWER_WORKING_DIR, crate::BUILD_WORKING_DIR]
+            .iter()
+            .any(|own| cwd.ends_with(own.trim_start_matches("~/")))
+        {
             let _ = std::fs::create_dir_all(cwd);
         }
         command.current_dir(cwd);
     }
     prepend_user_bin(&mut command);
+    // The graphics drivers the app leaves out for itself (`app_base::linux_gpu`).
+    #[cfg(target_os = "linux")]
+    if std::env::var("VK_LOADER_DRIVERS_DISABLE")
+        .is_ok_and(|value| value.ends_with("rusty-teams-sleeping-gpu"))
+    {
+        command.env_remove("VK_LOADER_DRIVERS_DISABLE");
+    }
     command.kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);

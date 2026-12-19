@@ -8,6 +8,7 @@ mod native;
 mod page_script;
 pub mod personal_account;
 mod request;
+mod request_count;
 mod scope;
 mod session;
 #[cfg(test)]
@@ -24,10 +25,13 @@ pub use events::{TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
 pub use host_check::{TOKEN_DOMAINS, host_in_domain, https_url, may_carry_token};
 pub use native::ensure_crypto_provider;
 pub use page_script::token_acquirer_script;
-pub use personal_account::is_consumer_token_refused;
+pub use personal_account::{
+    OS_SSO_TOOK_PERSONAL_ACCOUNT, is_consumer_token_refused, is_personal_terms_page,
+};
 pub use request::{
     ApiResponse, AugloopExchange, AugloopStage, BodyToken, Method, Request, SignalrExchange,
 };
+pub use request_count::take_request_counts;
 pub use scope::{GRAPH, IC3, NestedApp, PRESENCE, SPACES, Scope};
 pub use session::{DEFAULT_ENDPOINT, Session, SessionConfig, TabHold, UNSEAL_SCRIPT};
 pub use token_plane::{CONSUMER_TENANT_ID, CONSUMERS_AUTHORITY, TokenPlane, TokenTransport};

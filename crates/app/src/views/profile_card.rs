@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use app_base::ui_locale::tr_with;
+use crate::i18n::{tr, tr_with};
 use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{ElementExt as _, SelectableText, TextSelectionScopeId};
@@ -16,8 +16,8 @@ use super::new_meeting_dialog::open_new_meeting_with;
 use super::widgets::icon;
 use crate::app_state::{AppHandle, AppState};
 use crate::data::{Presence, PresenceKind, presence_kind_of};
-use crate::i18n::tr;
 use crate::people::resolve_names;
+use crate::presence_follow::{notify_when_available, turn_off_notifications};
 use crate::profile_model::{
     ContactKind, ContactRow, StatusBox, contact_rows, has_organization, local_time_label,
     mailto_url, status_box, status_line, work_location_label,
@@ -196,7 +196,7 @@ impl ProfileCard {
                 resolve_names(self.app.read(cx), std::slice::from_ref(&self.user_id))
                     .remove(&self.user_id)
             })
-            .unwrap_or_else(|| tr("ui.misc.unknown_person"))
+            .unwrap_or_else(|| tr("profile_card.unknown_person"))
     }
 
     fn presence(&self, profile: Option<&PersonProfile>, cx: &App) -> Presence {
@@ -220,7 +220,7 @@ impl ProfileCard {
         );
         let availability = directory.status_label(&self.user_id, presence);
         let local_time = profile.and_then(|profile| local_time_label(profile, Utc::now()));
-        let subline = status_line(availability, local_time.as_deref());
+        let subline = status_line(&availability, local_time.as_deref());
         let details = v_flex()
             .gap(px(1.))
             .children(profile.into_iter().flat_map(|profile| {
@@ -334,7 +334,7 @@ impl ProfileCard {
                 row.child(
                     action_button(
                         "profile-chat",
-                        tr("ui.misc.chat"),
+                        tr("common.chat"),
                         IconName::MessageSquare,
                         true,
                     )
@@ -375,7 +375,7 @@ impl ProfileCard {
                     icon_action(
                         "profile-schedule-meeting",
                         IconName::Calendar,
-                        tr(SCHEDULE_MEETING),
+                        tr("profile_card.schedule_meeting"),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         open_new_meeting_with(this.app.clone(), vec![invitee.clone()], window, cx);
@@ -406,23 +406,25 @@ impl ProfileCard {
             })
             .when_some(mail_email, |row, address| {
                 row.child(
-                    icon_action("profile-email", IconName::Mail, tr(EMAIL)).on_click(cx.listener(
-                        move |_, _, _, cx| {
+                    icon_action("profile-email", IconName::Mail, tr("profile_card.email"))
+                        .on_click(cx.listener(move |_, _, _, cx| {
                             app_base::open_link::open_url(cx, &mailto_url(&address));
                             cx.emit(ProfileCardEvent::Close);
-                        },
-                    )),
+                        })),
                 )
             })
             .when_some(copy_email, |row, address| {
                 row.child(
-                    icon_action("profile-copy-email", IconName::Copy, tr(COPY_EMAIL)).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.app
-                                .update(cx, |state, cx| state.copy_profile_email(&address, cx));
-                            cx.emit(ProfileCardEvent::Close);
-                        }),
-                    ),
+                    icon_action(
+                        "profile-copy-email",
+                        IconName::Copy,
+                        tr("profile_card.copy_email"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.app
+                            .update(cx, |state, cx| state.copy_profile_email(&address, cx));
+                        cx.emit(ProfileCardEvent::Close);
+                    })),
                 )
             })
     }
@@ -430,7 +432,7 @@ impl ProfileCard {
     fn section_header(
         &self,
         id: &'static str,
-        label: &str,
+        label: String,
         open: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -451,7 +453,7 @@ impl ProfileCard {
                 14.,
                 theme::text_muted(),
             ))
-            .child(tr(label))
+            .child(tr(&label))
             .on_click(cx.listener(move |this, _, _, cx| {
                 match id {
                     "profile-contact-header" => this.contact_open = !this.contact_open,
@@ -465,7 +467,12 @@ impl ProfileCard {
         let open = self.contact_open;
         v_flex()
             .gap(px(6.))
-            .child(self.section_header("profile-contact-header", "ui.misc.contact", open, cx))
+            .child(self.section_header(
+                "profile-contact-header",
+                tr("profile_card.contact"),
+                open,
+                cx,
+            ))
             .when(open, |section| {
                 section.children(
                     rows.into_iter()
@@ -547,12 +554,12 @@ impl ProfileCard {
         &self,
         id: String,
         person: &OrgPerson,
-        caption: Option<&str>,
+        caption: Option<String>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let name = person.display_name.clone().unwrap_or_default();
         let subtitle = caption
-            .map(tr)
+            .map(|caption| tr(&caption))
             .or_else(|| person.job_title.clone())
             .filter(|text| !text.is_empty());
         let target = person.id.clone();
@@ -591,7 +598,7 @@ impl ProfileCard {
         let open = self.organization_open;
         let mut section = v_flex().gap(px(4.)).child(self.section_header(
             "profile-organization-header",
-            "ui.misc.organization",
+            tr("profile_card.organization"),
             open,
             cx,
         ));
@@ -602,16 +609,18 @@ impl ProfileCard {
             section = section.child(self.person_row(
                 "profile-manager".to_owned(),
                 manager,
-                Some("ui.misc.manager"),
+                Some(tr("profile_card.manager")),
                 cx,
             ));
         }
         let count = profile.direct_reports.len();
         if count > 0 {
-            let label = if count == 1 {
-                tr("ui.misc.one_direct_report")
-            } else {
-                tr_with("ui.misc.direct_reports", &[("count", &count.to_string())])
+            let label = match count {
+                1 => tr("profile_card.one_direct_report"),
+                count => tr_with(
+                    "profile_card.direct_reports",
+                    &[("count", &count.to_string())],
+                ),
             };
             let reports_open = self.reports_open;
             section = section.child(
@@ -673,14 +682,14 @@ impl ProfileCard {
             .gap(px(6.))
             .text_size(theme::text_small())
             .text_color(theme::red_soft())
-            .child(tr("ui.misc.profile_load_failed"))
+            .child(tr("profile_card.load_failed"))
             .child(
                 div()
                     .id("profile-retry")
                     .cursor_pointer()
                     .underline()
                     .text_color(theme::red_tint())
-                    .child(tr("ui.misc.retry"))
+                    .child(tr("common.retry"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let id = this.user_id.clone();
                         this.app
@@ -744,11 +753,11 @@ fn skeleton(width_ratio: f32) -> Div {
 }
 
 pub fn video_call_tooltip(name: &str) -> String {
-    tr_with("ui.misc.start_video_call_with", &[("name", name)])
+    tr_with("profile_card.video_call_with", &[("name", name)])
 }
 
 pub fn audio_call_tooltip(name: &str) -> String {
-    tr_with("ui.misc.start_audio_call_with", &[("name", name)])
+    tr_with("profile_card.audio_call_with", &[("name", name)])
 }
 
 fn icon_action(id: &'static str, glyph: IconName, tooltip: String) -> Stateful<Div> {
@@ -819,7 +828,7 @@ impl Render for ProfileCard {
                 .text_color(theme::text_muted())
                 .hover(|button| button.text_color(theme::text()))
                 .child(icon(IconName::ArrowLeft, 14., theme::text_muted()))
-                .child(tr("ui.misc.back"))
+                .child(tr("conversation.details.back"))
                 .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
         });
         let card = v_flex()
@@ -875,8 +884,6 @@ mod tests {
 
     #[test]
     fn call_tooltips_use_the_teams_wording() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         assert_eq!(video_call_tooltip("Ann"), "Start a video call with Ann");
         assert_eq!(audio_call_tooltip("Ann"), "Start an audio call with Ann");
     }

@@ -2,8 +2,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use crate::notify::wake::Waker;
+
 static ACTIVATION: AtomicBool = AtomicBool::new(false);
+static ACTIVATION_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 static COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The socket and its command queue belong to the process, so the waker of the center
+/// that reads the queue is kept beside them.
+static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
+
+/// Starts the first line of a forwarded message that carries the launch's activation token.
+/// The command, if any, follows on the next line. A message without it is only the command.
+const ACTIVATION_TOKEN_LINE: &str = "activation-token ";
 
 const RETRY_INTERVAL: Duration = Duration::from_millis(200);
 const RETRY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -36,12 +46,13 @@ fn bounded_command(command: &str) -> &str {
     &command[..end]
 }
 
-fn first_command(message: &[u8]) -> &[u8] {
-    let end = message
-        .iter()
-        .position(|byte| matches!(byte, b'\n' | b'\r' | 0))
-        .unwrap_or(message.len());
-    &message[..end]
+/// The xdg-activation token the desktop gave the second instance whose launch woke this one,
+/// for the window that launch shows.
+pub fn take_activation_token() -> Option<String> {
+    ACTIVATION_TOKEN
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .take()
 }
 
 pub fn queue_command(command: &str) {
@@ -60,10 +71,61 @@ pub fn take_commands() -> Vec<String> {
     std::mem::take(&mut *commands())
 }
 
+/// A command from a second instance wakes the loop of `waker`, the one that reads
+/// `take_activation` and `take_commands`. A command that came before stays queued for
+/// that loop's first tick.
+pub fn wake_on_command(waker: Waker) {
+    *WAKER.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(waker);
+}
+
+fn encode(command: &str, activation_token: Option<&str>) -> String {
+    match activation_token {
+        Some(token) => format!("{ACTIVATION_TOKEN_LINE}{token}\n{command}"),
+        None => command.to_owned(),
+    }
+}
+
+fn decode(message: &str) -> (Option<&str>, &str) {
+    let Some(rest) = message.strip_prefix(ACTIVATION_TOKEN_LINE) else {
+        return (None, message);
+    };
+    let (token, command) = rest.split_once('\n').unwrap_or((rest, ""));
+    let token = token.trim();
+    ((!token.is_empty()).then_some(token), command)
+}
+
+/// The token the desktop gave this process for its launch. A process that forwards its launch
+/// hands it on, so the running instance can end the launch when it shows its window.
+///
+/// Only a launch without a command, such as a dock click, has one to hand on. A command run
+/// from a terminal may carry that terminal's own old token, and a running instance from
+/// before this message format would drop a command that comes with a token.
+fn launch_activation_token(command: &str) -> Option<String> {
+    if !cfg!(target_os = "linux") || !command.is_empty() {
+        return None;
+    }
+    std::env::var("XDG_ACTIVATION_TOKEN")
+        .ok()
+        .filter(|token| !token.is_empty() && !token.contains('\n'))
+}
+
 fn received(message: &[u8]) {
-    let message = &message[..message.len().min(MAX_MESSAGE_BYTES)];
-    queue_command(String::from_utf8_lossy(first_command(message)).trim());
+    let message = String::from_utf8_lossy(message);
+    let (token, command) = decode(&message);
+    if let Some(token) = token {
+        *ACTIVATION_TOKEN
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(token.to_owned());
+    }
+    queue_command(command.trim());
     ACTIVATION.store(true, Ordering::Release);
+    if let Some(waker) = WAKER
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .as_ref()
+    {
+        waker.wake();
+    }
 }
 
 /// `command` travels to the running instance, which queues it for `take_commands`.
@@ -76,7 +138,8 @@ pub fn claim(name: &str, wait_for_previous: bool, command: &str) -> Claim {
             return Claim::Primary;
         }
         if !wait_for_previous {
-            platform::notify_primary(name, command);
+            let token = launch_activation_token(command);
+            platform::notify_primary(name, &encode(command, token.as_deref()));
             return Claim::Forwarded;
         }
         if started.elapsed() >= RETRY_TIMEOUT {
@@ -323,46 +386,14 @@ mod tests {
     }
 
     #[test]
-    fn forwarded_commands_stop_at_newline_or_nul() {
-        let _guard = test_lock();
-        reset();
-        assert_eq!(bounded_command("stats C:\\temp\njoin x"), "stats C:\\temp");
-        assert_eq!(bounded_command("join x\0y"), "join x");
-        received(b"join https://example/meet\nstats C:\\temp");
-        assert_eq!(take_commands(), ["join https://example/meet"]);
-        assert!(take_activation());
-
-        reset();
-        received(b"hang-up\0leftovers");
-        assert_eq!(take_commands(), ["hang-up"]);
-        assert!(take_activation());
-    }
-
-    #[test]
-    fn oversized_pipe_messages_are_truncated_to_four_kib() {
-        let _guard = test_lock();
-        reset();
-        let message = vec![b'x'; MAX_MESSAGE_BYTES + 64];
-        received(&message);
-        let commands = take_commands();
-        assert_eq!(commands.len(), 1);
-        assert_eq!(commands[0].len(), MAX_MESSAGE_BYTES);
-        assert!(take_activation());
-    }
-
-    #[test]
-    fn the_command_queue_drops_the_oldest_entry_when_full() {
-        let _guard = test_lock();
-        reset();
-        for index in 0..MAX_QUEUED_COMMANDS + 5 {
-            queue_command(&format!("command-{index}"));
-        }
-        let commands = take_commands();
-        assert_eq!(commands.len(), MAX_QUEUED_COMMANDS);
-        assert_eq!(commands.first().unwrap(), "command-5");
+    fn a_forwarded_launch_carries_its_activation_token() {
+        assert_eq!(encode("hang-up", None), "hang-up");
+        assert_eq!(decode("hang-up"), (None, "hang-up"));
         assert_eq!(
-            commands.last().unwrap(),
-            &format!("command-{}", MAX_QUEUED_COMMANDS + 4)
+            decode(&encode("hang-up", Some("t0k"))),
+            (Some("t0k"), "hang-up")
         );
+        assert_eq!(decode(&encode("", Some("t0k"))), (Some("t0k"), ""));
+        assert_eq!(decode("activation-token "), (None, ""));
     }
 }

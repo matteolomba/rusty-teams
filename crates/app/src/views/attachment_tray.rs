@@ -115,16 +115,12 @@ pub fn inline_image(name: String, bytes: Vec<u8>) -> Option<InlineImage> {
 
 pub fn limit_notice(dropped: usize) -> String {
     let max = MAX_ATTACHMENTS.to_string();
-    let dropped = dropped.to_string();
-    if dropped == "1" {
-        tr_with(
-            "ui.misc.limit_notice_one",
-            &[("max", &max), ("count", &dropped)],
-        )
+    if dropped == 1 {
+        tr_with("attachments.limit_one", &[("max", &max)])
     } else {
         tr_with(
-            "ui.misc.limit_notice_other",
-            &[("max", &max), ("count", &dropped)],
+            "attachments.limit_many",
+            &[("max", &max), ("dropped", &dropped.to_string())],
         )
     }
 }
@@ -425,7 +421,7 @@ impl AttachmentTray {
             }
             Classification::File { .. } if destination == Destination::NewChat => {
                 self.items.remove(position);
-                self.notice = Some(tr(FILES_LATER_NOTICE));
+                self.notice = Some(tr("calls.notice.files_later"));
                 None
             }
             Classification::File { sent_as_file } => {
@@ -497,7 +493,7 @@ impl AttachmentTray {
                 UploadResult::Failed => UploadState::Failed,
             };
             if not_shared {
-                self.notice = Some(tr(NOT_SHARED_NOTICE));
+                self.notice = Some(tr("attachments.not_shared"));
             }
         }
         None
@@ -680,21 +676,23 @@ pub fn names_of(paths: &[PathBuf]) -> Vec<String> {
 
 pub fn read_attachment(path: &Path) -> Result<LoadedFile, String> {
     let name = display_name(path);
-    let unreadable = || tr_with("ui.misc.could_not_read_file", &[("name", &name)]);
+    let unreadable = || tr_with("attachments.read_failed", &[("name", &name)]);
     let metadata = std::fs::metadata(path).map_err(|_| unreadable())?;
     if !metadata.is_file() {
         return Err(unreadable());
     }
     if metadata.len() > MAX_FILE_BYTES {
-        let max = (MAX_FILE_BYTES / (1024 * 1024)).to_string();
         return Err(tr_with(
-            "ui.misc.file_too_large",
-            &[("name", &name), ("max", &max)],
+            "attachments.too_large",
+            &[
+                ("name", &name),
+                ("size", &(MAX_FILE_BYTES / (1024 * 1024)).to_string()),
+            ],
         ));
     }
     let bytes = std::fs::read(path).map_err(|_| unreadable())?;
     if bytes.is_empty() {
-        return Err(tr_with("ui.misc.file_is_empty", &[("name", &name)]));
+        return Err(tr_with("attachments.empty_file", &[("name", &name)]));
     }
     Ok(LoadedFile::new(bytes))
 }
@@ -706,7 +704,7 @@ pub fn pasted_image_name() -> String {
 /// Formats the app cannot send inline (bitmaps from the Windows clipboard) become PNG.
 /// A channel keeps the picture as pasted: over the Graph limits it goes as the original file.
 pub fn prepare_pasted_image(pasted: Image, destination: Destination) -> Result<LoadedFile, String> {
-    let unreadable = || format!("Could not read {}.", pasted_image_name());
+    let unreadable = || tr_with("attachments.read_failed", &[("name", &pasted_image_name())]);
     let bytes = match pasted.format {
         ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::Webp => pasted.bytes,
         ImageFormat::Bmp => {
@@ -864,7 +862,12 @@ pub fn prepare_fetched_image(
         Ok(image::ImageFormat::Gif) => ImageFormat::Gif,
         Ok(image::ImageFormat::WebP) => ImageFormat::Webp,
         Ok(image::ImageFormat::Bmp) => ImageFormat::Bmp,
-        _ => return Err(format!("Could not read {}.", pasted_image_name())),
+        _ => {
+            return Err(tr_with(
+                "attachments.read_failed",
+                &[("name", &pasted_image_name())],
+            ));
+        }
     };
     prepare_pasted_image(Image::from_bytes(format, bytes), destination)
 }
@@ -908,7 +911,7 @@ pub struct ChipState {
 
 pub fn chip_state(item: &TrayItem) -> ChipState {
     let size = if item.size == 0 {
-        kind_description(FileKind::from_name(&item.name)).to_owned()
+        kind_description(FileKind::from_name(&item.name))
     } else {
         format::file_size_label(item.size)
     };
@@ -919,7 +922,7 @@ pub fn chip_state(item: &TrayItem) -> ChipState {
         failed: false,
     };
     match &item.kind {
-        ItemKind::Reading => muted(tr("ui.misc.reading_file")),
+        ItemKind::Reading => muted(tr("attachments.reading")),
         ItemKind::Image { .. } | ItemKind::Remote(_) => muted(size),
         ItemKind::File {
             upload,
@@ -929,27 +932,27 @@ pub fn chip_state(item: &TrayItem) -> ChipState {
             UploadState::Uploading(percent) => ChipState {
                 progress: Some(*percent),
                 ..muted(tr_with(
-                    "ui.misc.uploading_percent",
+                    "attachments.uploading",
                     &[("percent", &percent.to_string())],
                 ))
             },
             UploadState::Sharing(_) => ChipState {
                 progress: Some(100),
-                ..muted(tr_with("ui.misc.uploading_percent", &[("percent", "100")]))
+                ..muted(tr_with("attachments.uploading", &[("percent", "100")]))
             },
             UploadState::Done(_) if *sent_as_file => {
-                muted(tr_with("ui.misc.sent_as_file", &[("size", &size)]))
+                muted(tr_with("attachments.sent_as_file", &[("size", &size)]))
             }
             UploadState::Done(_) => muted(size),
             UploadState::Failed => ChipState {
                 tone: Tone::Danger,
                 failed: true,
-                ..muted(tr("ui.misc.upload_failed"))
+                ..muted(tr("attachments.upload_failed"))
             },
             UploadState::ShareFailed(_) => ChipState {
                 tone: Tone::Danger,
                 failed: true,
-                ..muted(tr("ui.misc.sharing_failed"))
+                ..muted(tr("attachments.share_failed"))
             },
         },
     }
@@ -1126,7 +1129,7 @@ fn chip<T: 'static>(
                     .text_color(theme::accent_text())
                     .cursor_pointer()
                     .hover(|button| button.underline())
-                    .child(tr("ui.misc.retry"))
+                    .child(tr("common.retry"))
                     .on_click(cx.listener(move |this, _, window, cx| retry(this, id, window, cx))),
             )
         })
@@ -1183,13 +1186,12 @@ pub(crate) mod tests {
 
     use super::{
         AttachmentTray, CHANNEL_INLINE_IMAGE_MAX_BYTES, CHANNEL_INLINE_TOTAL_MAX_BYTES,
-        CHAT_INLINE_IMAGE_MAX_BYTES, Classification, Destination, DoneFile, FILES_LATER_NOTICE,
-        InlineFormat, ItemKind, LoadedFile, MAX_ATTACHMENTS, NOT_SHARED_NOTICE, OutgoingImage,
-        PasteAction, PreviewImage, RemoteImage, ShareEnd, Tone, UploadResult, chip_state, classify,
-        limit_notice, paste_action, pasted_image_name, prepare_fetched_image, prepare_pasted_image,
-        preview_size, read_attachment, result_of_share, sniff_inline_format, teams_scale,
+        CHAT_INLINE_IMAGE_MAX_BYTES, Classification, Destination, DoneFile, InlineFormat, ItemKind,
+        LoadedFile, MAX_ATTACHMENTS, OutgoingImage, PasteAction, PreviewImage, RemoteImage,
+        ShareEnd, Tone, UploadResult, chip_state, classify, limit_notice, paste_action,
+        pasted_image_name, prepare_fetched_image, prepare_pasted_image, preview_size,
+        read_attachment, result_of_share, sniff_inline_format, teams_scale,
     };
-    use crate::i18n::tr;
     use crate::remote_image::RemoteKind;
 
     const PNG_HEADER: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -1392,8 +1394,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_failed_share_retries_only_the_share_and_keeps_the_upload() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         let (mut tray, id) = tray_with_file();
         let uploaded = sample_upload();
         tray.finish_upload(id, UploadResult::ShareFailed(uploaded.clone()));
@@ -1413,8 +1413,6 @@ pub(crate) mod tests {
 
     #[test]
     fn an_item_being_shared_can_be_deleted_by_remove_or_clear() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         let (mut tray, id) = tray_with_file();
         tray.mark_uploaded(id, sample_upload());
         assert_eq!(chip_state(&tray.items()[0]).subtitle, "Uploading 100 %");
@@ -1502,8 +1500,6 @@ pub(crate) mod tests {
 
     #[test]
     fn the_tenth_attachment_fits_and_the_rest_are_dropped() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         let mut tray = AttachmentTray::default();
         assert_eq!(tray.add_pending(&names(4)).len(), 4);
         let ids = tray.add_pending(&names(9));
@@ -1517,8 +1513,6 @@ pub(crate) mod tests {
 
     #[test]
     fn one_dropped_file_reads_in_the_singular() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         assert_eq!(
             limit_notice(1),
             "Up to 10 attachments per message. 1 file was not added."
@@ -1527,8 +1521,6 @@ pub(crate) mod tests {
 
     #[test]
     fn the_limit_notice_clears_on_the_next_change() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         let mut tray = AttachmentTray::default();
         let ids = tray.add_pending(&names(12));
         assert!(tray.notice().is_some());
@@ -1568,8 +1560,6 @@ pub(crate) mod tests {
 
     #[test]
     fn files_are_refused_while_the_chat_does_not_exist() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         let mut tray = AttachmentTray::default();
         let ids = tray.add_pending(&["a.pdf".to_owned(), "b.png".to_owned()]);
         assert!(
@@ -1578,14 +1568,15 @@ pub(crate) mod tests {
         );
         tray.finish_reading(ids[1], LoadedFile::new(png(2, 2)), Destination::NewChat);
         assert_eq!(tray.items().len(), 1);
-        assert_eq!(tray.notice(), Some(tr(FILES_LATER_NOTICE).as_str()));
+        assert_eq!(
+            tray.notice(),
+            Some(crate::i18n::tr("calls.notice.files_later").as_str())
+        );
         assert!(!tray.blocks_send());
     }
 
     #[test]
     fn upload_progress_then_done_unblocks_sending() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         let (mut tray, id) = tray_with_file();
         tray.set_progress(id, 42);
         assert_eq!(chip_state(&tray.items()[0]).subtitle, "Uploading 42 %");
@@ -1611,8 +1602,6 @@ pub(crate) mod tests {
 
     #[test]
     fn only_a_denied_share_sends_the_file_with_the_notice() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         let uploaded = sample_upload();
         let reference = reference("plan.pdf");
         let denied = result_of_share(uploaded.clone(), reference.clone(), ShareEnd::Denied);
@@ -1631,8 +1620,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_file_that_could_not_be_shared_still_goes_out_with_a_notice() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         let (mut tray, id) = tray_with_file();
         let UploadResult::Done(done) = done("plan.pdf") else {
             unreachable!()
@@ -1640,13 +1627,14 @@ pub(crate) mod tests {
         tray.finish_upload(id, UploadResult::NotShared(done));
         assert!(!tray.blocks_send());
         assert_eq!(tray.outgoing_files().len(), 1);
-        assert_eq!(tray.notice(), Some(tr(NOT_SHARED_NOTICE).as_str()));
+        assert_eq!(
+            tray.notice(),
+            Some(crate::i18n::tr("attachments.not_shared").as_str())
+        );
     }
 
     #[test]
     fn a_failed_upload_blocks_sending_until_it_is_retried_or_removed() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         let (mut tray, id) = tray_with_file();
         tray.finish_upload(id, UploadResult::Failed);
         let state = chip_state(&tray.items()[0]);
@@ -1676,8 +1664,6 @@ pub(crate) mod tests {
 
     #[test]
     fn done_chips_show_the_size_and_the_file_note() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         let mut tray = AttachmentTray::default();
         let id = tray.add_pending(&["scan.bmp".to_owned()])[0];
         tray.finish_reading(id, LoadedFile::new(b"BM....".to_vec()), Destination::Chat);
@@ -1786,8 +1772,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_failed_read_removes_the_item_and_says_why() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         let mut tray = AttachmentTray::default();
         let id = tray.add_pending(&["gone.txt".to_owned()])[0];
         tray.fail_reading(id, "Could not read gone.txt.".to_owned());
@@ -1797,8 +1781,6 @@ pub(crate) mod tests {
 
     #[test]
     fn reading_items_block_sending() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         let mut tray = AttachmentTray::default();
         tray.add_pending(&["a.pdf".to_owned()]);
         assert!(tray.blocks_send());
@@ -1807,8 +1789,6 @@ pub(crate) mod tests {
 
     #[test]
     fn files_are_read_from_disk_with_their_limits() {
-        let _guard = crate::i18n::locale_test_lock();
-        app_base::ui_locale::apply_locale("en");
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("note.txt");
         std::fs::write(&file, b"hello").unwrap();

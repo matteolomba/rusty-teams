@@ -1,23 +1,17 @@
 use calling::MeetingTarget;
 use gpui_kit::*;
 use teams_core::{
-    MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
+    ChatMeeting, MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
     parse_meeting_link,
 };
 
-use super::actions::{MEETING_UNAVAILABLE_NOTICE, NOT_CONNECTED_NOTICE};
-use super::launcher::NOT_READY;
+use super::launcher::{not_ready, sign_in_needed};
 use super::prejoin::{DemoMeeting, MeetingJoin};
 use crate::app_state::{AppState, selection_for, selection_title};
 use crate::runtime;
 
-const NOT_FOUND_NOTICE: &str = "Could not find that meeting";
-const BAD_ID_MESSAGE: &str = "Enter the meeting ID from the invitation.";
 const DEMO_GUEST_COUNT: usize = 4;
 const DEMO_CODE_THREAD: &str = "19:meeting_demo@thread.v2";
-const MEETING_TITLE: &str = "Meeting";
-const MEET_NOW_SUBJECT: &str = "Meet now";
-const MEET_NOW_FAILED_NOTICE: &str = "Could not start the meeting";
 
 pub fn meeting_target(meeting: &ThreadMeeting) -> MeetingTarget {
     MeetingTarget {
@@ -48,7 +42,7 @@ impl AppState {
         }
         let title = selection_for(&self.sidebar, &target.thread_id)
             .map(|selection| selection_title(&self.sidebar, &selection))
-            .unwrap_or_else(|| MEETING_TITLE.to_owned());
+            .unwrap_or_else(|| app_base::ui_locale::tr("calls.model.meeting"));
         let organizer = self
             .directory
             .me
@@ -92,7 +86,11 @@ impl AppState {
             return;
         }
         let Some(launcher) = self.call_launcher.clone() else {
-            self.raise_notice(NOT_CONNECTED_NOTICE.to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.not_connected"),
+                None,
+                cx,
+            );
             return;
         };
         let receiver = runtime::spawn(async move { launcher.resolve_meeting(&meeting_data).await });
@@ -100,8 +98,11 @@ impl AppState {
             let resolved = receiver.await.ok().unwrap_or_else(|| Err(String::new()));
             this.update(cx, |state, cx| match resolved {
                 Ok(target) => state.join_resolved_meeting(target, mode, cx),
-                Err(message) if message == NOT_READY => state.raise_notice(message, None, cx),
-                Err(_) => state.raise_notice(NOT_FOUND_NOTICE.to_owned(), None, cx),
+                Err(message) if message == sign_in_needed() => state.raise_sign_in_notice(cx),
+                Err(message) if message == not_ready() => state.raise_notice(message, None, cx),
+                Err(_) => {
+                    state.raise_notice(app_base::ui_locale::tr("calls.notice.not_found"), None, cx)
+                }
             })
             .ok();
         })
@@ -115,16 +116,30 @@ impl AppState {
             return;
         }
         let Some(engine) = self.engine.clone() else {
-            self.raise_notice(NOT_CONNECTED_NOTICE.to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.not_connected"),
+                None,
+                cx,
+            );
             return;
         };
         let chat_id = chat_id.to_owned();
-        let receiver = runtime::spawn(async move { engine.meeting_join_url(&chat_id).await });
+        let receiver = runtime::spawn(async move { engine.meeting_join(&chat_id).await });
         cx.spawn(async move |this, cx| {
-            let url = receiver.await.ok().and_then(Result::ok).flatten();
-            this.update(cx, |state, cx| match url {
-                Some(url) => state.join_link(&url, JoinMode::Prejoin, cx),
-                None => state.raise_notice(MEETING_UNAVAILABLE_NOTICE.to_owned(), None, cx),
+            let join = receiver.await.ok().and_then(Result::ok).flatten();
+            this.update(cx, |state, cx| match join {
+                Some(ChatMeeting { url: Some(url), .. }) => {
+                    state.join_link(&url, JoinMode::Prejoin, cx)
+                }
+                Some(ChatMeeting {
+                    target: Some(target),
+                    ..
+                }) => state.join_resolved_meeting(meeting_target(&target), JoinMode::Prejoin, cx),
+                _ => state.raise_notice(
+                    app_base::ui_locale::tr("calls.notice.meeting_unavailable"),
+                    None,
+                    cx,
+                ),
             })
             .ok();
         })
@@ -141,7 +156,11 @@ impl AppState {
                 self.join_resolved_meeting(meeting_target(&meeting), mode, cx)
             }
             Some(MeetingLink::Code(code)) => self.join_meeting_code(code, mode, cx),
-            None => self.raise_notice(MEETING_UNAVAILABLE_NOTICE.to_owned(), None, cx),
+            None => self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.meeting_unavailable"),
+                None,
+                cx,
+            ),
         }
     }
 
@@ -165,20 +184,30 @@ impl AppState {
             return;
         }
         let Some(launcher) = self.call_launcher.clone() else {
-            self.raise_notice(NOT_CONNECTED_NOTICE.to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.not_connected"),
+                None,
+                cx,
+            );
             return;
         };
         self.meet_now_pending = true;
         cx.notify();
+        let meet_now_subject = app_base::ui_locale::tr("calls.chrome.meet_now");
         let receiver =
-            runtime::spawn(async move { launcher.create_meet_now(MEET_NOW_SUBJECT).await });
+            runtime::spawn(async move { launcher.create_meet_now(&meet_now_subject).await });
         cx.spawn(async move |this, cx| {
-            let created = receiver.await.ok().and_then(Result::ok);
+            let created = receiver.await.unwrap_or_else(|_| Err(String::new()));
             this.update(cx, |state, cx| {
                 state.meet_now_pending = false;
                 match created {
-                    Some(url) => state.join_link(&url, JoinMode::Prejoin, cx),
-                    None => state.raise_notice(MEET_NOW_FAILED_NOTICE.to_owned(), None, cx),
+                    Ok(url) => state.join_link(&url, JoinMode::Prejoin, cx),
+                    Err(message) if message == sign_in_needed() => state.raise_sign_in_notice(cx),
+                    Err(_) => state.raise_notice(
+                        app_base::ui_locale::tr("calls.notice.meet_now_failed"),
+                        None,
+                        cx,
+                    ),
                 }
                 cx.notify();
             })
@@ -197,8 +226,8 @@ impl AppState {
             self.join_meeting_link(&url, cx);
             return Ok(());
         }
-        let code =
-            meeting_code_from_id(meeting_id, passcode).ok_or_else(|| BAD_ID_MESSAGE.to_owned())?;
+        let code = meeting_code_from_id(meeting_id, passcode)
+            .ok_or_else(|| app_base::ui_locale::tr("calls.notice.bad_meeting_id"))?;
         self.join_meeting_code(code, JoinMode::Prejoin, cx);
         Ok(())
     }
@@ -225,6 +254,25 @@ mod tests {
         app.update(cx, |state, cx| state.start_meet_now(cx));
         app.read_with(cx, |state, _| {
             assert!(state.prejoin.is_some());
+            assert!(state.call.is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_call_in_another_org_keeps_a_second_one_from_starting(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        app.update(cx, |state, cx| {
+            state.call_elsewhere = true;
+            state.start_meet_now(cx);
+        });
+        app.read_with(cx, |state, _| {
+            assert!(state.prejoin.is_none());
             assert!(state.call.is_none());
         });
     }

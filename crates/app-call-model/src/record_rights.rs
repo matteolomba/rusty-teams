@@ -26,30 +26,34 @@ impl RecordBlock {
         self != RecordBlock::Busy
     }
 
-    pub fn reason(self, feature: RecordFeature) -> String {
-        app_base::ui_locale::tr(match (self, feature) {
+    pub fn reason(self, feature: RecordFeature) -> &'static str {
+        match (self, feature) {
             (RecordBlock::Role, RecordFeature::Recording) => {
-                "ui.calls.record.reason_role_recording"
+                crate::i18n::tr_static("calls.model.rr_role_recording")
             }
             (RecordBlock::Role, RecordFeature::Transcription) => {
-                "ui.calls.record.reason_role_transcription"
+                crate::i18n::tr_static("calls.model.rr_role_transcription")
             }
-            (RecordBlock::OrganizerOff, _) => "ui.calls.record.reason_organizer_off",
-            (RecordBlock::OrganizerOnly, _) => "ui.calls.record.reason_organizer_only",
-            (RecordBlock::Busy, _) => "ui.calls.record.starting",
-            (RecordBlock::External, _) => "ui.calls.record.reason_external",
+            (RecordBlock::OrganizerOff, _) => {
+                crate::i18n::tr_static("calls.model.rr_organizer_off")
+            }
+            (RecordBlock::OrganizerOnly, _) => {
+                crate::i18n::tr_static("calls.model.rr_organizer_only")
+            }
+            (RecordBlock::Busy, _) => crate::i18n::tr_static("calls.model.rr_starting"),
+            (RecordBlock::External, _) => crate::i18n::tr_static("calls.model.rr_external"),
             (RecordBlock::CallPolicy, RecordFeature::Recording) => {
-                "ui.calls.record.reason_call_policy"
+                crate::i18n::tr_static("calls.model.rr_call_policy")
             }
             (RecordBlock::MeetingPolicy, RecordFeature::Recording) => {
-                "ui.calls.record.reason_meeting_policy"
+                crate::i18n::tr_static("calls.model.rr_meeting_policy")
             }
             (
                 RecordBlock::CallPolicy | RecordBlock::MeetingPolicy,
                 RecordFeature::Transcription,
-            ) => "ui.calls.record.reason_org_policy",
-            (RecordBlock::Capability, _) => "ui.calls.record.reason_capability",
-        })
+            ) => crate::i18n::tr_static("calls.model.rr_org_policy"),
+            (RecordBlock::Capability, _) => crate::i18n::tr_static("calls.model.rr_capability"),
+        }
     }
 }
 

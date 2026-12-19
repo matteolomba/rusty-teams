@@ -119,7 +119,7 @@ pub struct DeliveryActions {
 
 pub struct RowSelect {
     pub checked: bool,
-    pub blocked: Option<&'static str>,
+    pub blocked: Option<String>,
     pub toggle: std::rc::Rc<dyn Fn(&mut App)>,
 }
 
@@ -289,7 +289,7 @@ pub(super) fn day_separator(label: impl Into<SharedString>) -> Div {
 
 pub(super) fn new_marker() -> Div {
     separator_pill(
-        tr("ui.chat.post.new"),
+        &tr("message_row.new"),
         theme::mention_background(false),
         theme::accent_text(),
     )
@@ -460,7 +460,16 @@ fn bubble(
         extras.files.as_ref(),
         extras.open_image.as_ref(),
     );
-    let cards = cards_view(&row.adaptive_cards, &row.conversation_id, &row.key, cx);
+    let cards = cards_view(
+        &row.adaptive_cards,
+        &row.conversation_id,
+        &row.key,
+        extras
+            .open_image
+            .as_ref()
+            .and_then(|actions| actions.share.clone()),
+        cx,
+    );
     let trailing_content = attachments.is_some()
         || row.meeting_link.is_some()
         || row.link_preview.is_some()
@@ -471,8 +480,13 @@ fn bubble(
         with_meta_room(&row.blocks, meta_room(row, own, saved))
     };
     let meta_inline = has_text(row) && padded_blocks.is_some();
+    // The trailing room sits at the logical end of the text, which is the visual left of a right-to-left
+    // line, so the time goes to the bottom left there instead of over the first letters. A list keeps
+    // the right: its marker column sits at the left.
+    let meta_left = meta_inline
+        && matches!(row.blocks.last(), Some(Block::Paragraph(inline)) if inline.is_rtl());
     if let Some(jumbo) = jumbo {
-        content = content.child(jumbo_row(&row.key, jumbo, own, cx));
+        content = content.child(jumbo_row(&row.key, jumbo, own, directory, cx));
     } else if has_text(row) {
         content = content.children(message_body(
             padded_blocks.as_deref().unwrap_or(&row.blocks),
@@ -539,13 +553,13 @@ fn bubble(
     }
     element = element.child(content);
     if meta_inline {
-        element = element.child(
-            div()
-                .absolute()
-                .right(px(META_RIGHT_INSET))
-                .bottom(px(META_BOTTOM_INSET))
-                .child(bubble_meta(row, index, own, saved)),
-        );
+        let placed = div().absolute().bottom(px(META_BOTTOM_INSET));
+        let placed = if meta_left {
+            placed.left(px(META_RIGHT_INSET))
+        } else {
+            placed.right(px(META_RIGHT_INSET))
+        };
+        element = element.child(placed.child(bubble_meta(row, index, own, saved)));
     }
     if let Some(menu) = extras.menu {
         element = element.child(placed_toolbar(
@@ -612,7 +626,7 @@ pub(super) fn forwarded_header() -> Div {
         .text_size(px(FORWARDED_SIZE))
         .text_color(theme::text_muted())
         .child(icon(IconName::Forward, FORWARDED_SIZE, theme::text_muted()))
-        .child(tr("ui.chat.message.forwarded"))
+        .child(tr("message_row.forwarded"))
 }
 
 /// Every time and tick ends `META_RIGHT_INSET` from the bubble edge, inside a padded bubble or under a big emoji.
@@ -651,7 +665,7 @@ fn bubble_meta(row: &MessageRow, index: usize, own: bool, saved: bool) -> Div {
         .line_height(px(14.))
         .italic()
         .text_color(tint)
-        .when(row.edited, |meta| meta.child(tr("ui.chat.message.edited")))
+        .when(row.edited, |meta| meta.child(tr("message_row.edited")))
         .when(saved, |meta| {
             meta.child(icon(
                 IconName::Bookmark,
@@ -797,18 +811,13 @@ pub(super) fn has_text(row: &MessageRow) -> bool {
             && row.adaptive_cards.is_empty())
 }
 
-fn delivery_link(
-    index: usize,
-    name: &str,
-    label: &'static str,
-    action: RowAction,
-) -> Stateful<Div> {
+fn delivery_link(index: usize, name: &str, label: String, action: RowAction) -> Stateful<Div> {
     div()
         .id(ElementId::Name(format!("{name}-{index}").into()))
         .cursor_pointer()
         .text_color(theme::red_tint())
         .underline()
-        .child(tr(label))
+        .child(tr(&label))
         .when_some(action, |link, action| {
             link.on_click(move |_, _, cx| action(cx))
         })
@@ -824,57 +833,37 @@ pub(super) fn delivery_note(
         delete,
         send_now,
     } = delivery;
-    let note = |text: &'static str| {
+    let note = |text: String| {
         h_flex()
             .gap(px(4.))
             .text_size(theme::text_caption())
             .text_color(theme::red_soft())
-            .child(tr(text))
+            .child(tr(&text))
     };
     match &row.delivery {
         Delivery::Delivered | Delivery::Sending | Delivery::Scheduled(ScheduledState::Waiting) => {
             None
         }
         Delivery::Failed(_) => Some(
-            note("ui.chat.message.failed_to_send")
-                .child(delivery_link(
-                    index,
-                    "retry",
-                    "ui.chat.message.retry",
-                    retry,
-                ))
-                .child(delivery_link(
-                    index,
-                    "delete",
-                    "ui.chat.message.delete",
-                    delete,
-                ))
+            note(tr("message_row.send_failed"))
+                .child(delivery_link(index, "retry", tr("common.retry"), retry))
+                .child(delivery_link(index, "delete", tr("common.delete"), delete))
                 .into_any_element(),
         ),
         Delivery::Scheduled(ScheduledState::DeliveryFailed) => Some(
-            note("ui.chat.message.scheduled_failed")
+            note(tr("message_row.scheduled_failed"))
                 .child(delivery_link(
                     index,
                     "send-now",
-                    "ui.chat.message.send_now",
+                    tr("message_row.send_now"),
                     send_now,
                 ))
-                .child(delivery_link(
-                    index,
-                    "delete",
-                    "ui.chat.message.delete",
-                    delete,
-                ))
+                .child(delivery_link(index, "delete", tr("common.delete"), delete))
                 .into_any_element(),
         ),
         Delivery::Scheduled(ScheduledState::ChangeFailed) => Some(
-            note("ui.chat.message.scheduled_change_failed")
-                .child(delivery_link(
-                    index,
-                    "retry",
-                    "ui.chat.message.retry",
-                    retry,
-                ))
+            note(tr("message_row.scheduled_change_failed"))
+                .child(delivery_link(index, "retry", tr("common.retry"), retry))
                 .into_any_element(),
         ),
     }
@@ -929,15 +918,10 @@ fn others_row(
     if let Some(note) = delivery_note(row, delivery, index) {
         column = column.child(note);
     }
-    let lead = if let Some(bot) = bot.filter(|_| first) {
+    let lead = if let Some(bot) = bot.filter(|bot| first && bot.icon_url.is_some()) {
         bot_avatar(bot, AVATAR_SIZE)
     } else if first {
-        let avatar = person_avatar(
-            directory,
-            row.sender_id.as_deref(),
-            &row.author,
-            AVATAR_SIZE,
-        );
+        let avatar = person_avatar(directory, row.avatar_id().as_deref(), &author, AVATAR_SIZE);
         match row.sender_id.as_deref() {
             Some(sender_id) => with_presence(
                 avatar,
@@ -1123,7 +1107,7 @@ fn selectable_body(select: RowSelect, index: usize, body: impl IntoElement) -> S
         .child(div().flex_1().min_w_0().child(body))
         .map(|row| match blocked {
             Some(reason) => row.tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(tr(reason)).build(window, cx)
+                gpui_kit::component::tooltip::Tooltip::new(tr(&reason)).build(window, cx)
             }),
             None => row.cursor_pointer().on_click(move |_, _, cx| {
                 cx.stop_propagation();

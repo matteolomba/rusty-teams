@@ -1,12 +1,12 @@
-use super::widgets::icon;
+use crate::i18n::tr;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, tooltip::Tooltip};
 use gpui_kit::*;
 
 use super::call_view::{camera_button, mute_button, round_control, share_sound_status};
+use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::CallWindows;
-use crate::i18n::tr;
 use crate::theme;
 
 const BUTTON_SIZE: f32 = 26.;
@@ -65,32 +65,10 @@ fn sound_button(app: &Entity<AppState>, active: bool, wanted: bool) -> Stateful<
     } else {
         (IconName::VolumeOff, theme::surface(), theme::text())
     };
-    let label = share_sound_status(active, wanted);
-    h_flex()
-        .id("share-bar-sound")
-        .h(px(STOP_HEIGHT))
-        .px(px(8.))
-        .gap(px(4.))
-        .flex_none()
-        .items_center()
-        .rounded_full()
-        .bg(background)
-        .text_color(foreground)
-        .text_size(theme::text_caption())
-        .font_weight(FontWeight::SEMIBOLD)
-        .cursor_pointer()
-        .hover(|chip| chip.opacity(0.85))
-        .child(icon(glyph, 14., foreground))
-        .child(label)
-        .tooltip(move |window, cx| {
-            Tooltip::new(if active {
-                tr("ui.calls.share.sound_tip_active")
-            } else if wanted {
-                tr("ui.calls.share.sound_tip_failed")
-            } else {
-                tr("ui.calls.share.sound_tip_off")
-            })
-            .build(window, cx)
+    round_control("share-bar-sound", glyph, background, foreground)
+        .size(px(BUTTON_SIZE))
+        .tooltip(|window, cx| {
+            Tooltip::new(tr("calls.chrome.include_computer_sound")).build(window, cx)
         })
         .on_click(move |_, _, cx| {
             app.update(cx, |state, cx| state.set_call_share_sound(!active, cx))
@@ -108,9 +86,9 @@ fn pin_button(windows: &Entity<CallWindows>, pinned: bool) -> Stateful<Div> {
         .size(px(BUTTON_SIZE))
         .tooltip(move |window, cx| {
             Tooltip::new(if pinned {
-                tr("ui.calls.share.unpin_bar")
+                tr("share_bar.unpin")
             } else {
-                tr("ui.calls.share.keep_visible")
+                tr("share_bar.keep_visible")
             })
             .build(window, cx)
         })

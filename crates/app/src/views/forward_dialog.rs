@@ -1,3 +1,4 @@
+use app_ui_kit::render::elements::emoji_text;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
@@ -80,12 +81,10 @@ impl ForwardDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr("ui.chat.forward.search_placeholder"))
-        });
-        let comment = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr("ui.chat.forward.comment_placeholder"))
-        });
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("forward.search_placeholder")));
+        let comment =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("forward.message_placeholder")));
         let subscriptions = [
             cx.subscribe_in(&search, window, Self::on_search_event),
             cx.subscribe_in(&comment, window, Self::on_comment_event),
@@ -178,7 +177,7 @@ impl ForwardDialog {
         let comment = self.comment.read(cx).value().trim().to_owned();
         let state = self.app.read(cx);
         if state.mode.read_only {
-            self.error = Some(tr("ui.chat.forward.read_only"));
+            self.error = Some(tr("forward.read_only"));
             cx.notify();
             return;
         }
@@ -194,7 +193,7 @@ impl ForwardDialog {
                 });
                 cx.emit(sent);
             } else {
-                self.error = Some(tr("ui.chat.forward.not_connected"));
+                self.error = Some(tr("forward.not_connected"));
                 cx.notify();
             }
             return;
@@ -213,7 +212,7 @@ impl ForwardDialog {
             let outcome = match receiver.await {
                 Ok(Ok(_)) => Ok(()),
                 Ok(Err(error)) => Err(short_error(&error)),
-                Err(_) => Err(tr("ui.chat.forward.cancelled")),
+                Err(_) => Err(tr("state.cancelled")),
             };
             this.update(cx, |this, cx| {
                 this.sending = false;
@@ -243,13 +242,13 @@ impl ForwardDialog {
                         div()
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr(DIALOG_TITLE)),
+                            .child(tr("forward.title")),
                     )
                     .child(
                         div()
                             .text_size(theme::text_small())
                             .text_color(theme::text_muted())
-                            .child(tr(DIALOG_SUBTITLE)),
+                            .child(tr("forward.subtitle")),
                     ),
             )
             .child(
@@ -284,11 +283,8 @@ impl ForwardDialog {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(theme::text_label())
-                        .child(tr_with(
-                            "ui.chat.forward.to_target",
-                            &[("title", &target.title)],
-                        )),
+                        .text_size(px(13.))
+                        .child(tr_with("forward.to", &[("title", &target.title)])),
                 )
                 .child(
                     div()
@@ -397,7 +393,7 @@ impl ForwardDialog {
             .when(self.sending, |button| {
                 button.child(icon(IconName::Loader, 14., theme::on_accent()))
             })
-            .child(tr("ui.chat.forward.send"));
+            .child(tr("forward.action"));
         if enabled {
             button
                 .cursor_pointer()
@@ -436,7 +432,7 @@ pub fn preview_lines(message_count: usize) -> usize {
 
 fn preview_quote(item: &ForwardItem, lines: usize) -> Div {
     let text = match item.text.trim() {
-        "" => tr(EMPTY_PREVIEW),
+        "" => tr("forward.attachment"),
         text => text.to_owned(),
     };
     v_flex()
@@ -473,7 +469,7 @@ fn preview_quote(item: &ForwardItem, lines: usize) -> Div {
                 .text_ellipsis()
                 .text_size(theme::text_small())
                 .text_color(theme::text_muted())
-                .child(text),
+                .child(emoji_text(text)),
         )
 }
 

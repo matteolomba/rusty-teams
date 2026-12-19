@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use app_ui_kit::render::elements::emoji_text;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -96,11 +97,11 @@ fn without_video_chip(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEl
                     .cursor_pointer()
                     .hover(|chip| chip.opacity(0.85))
                     .tooltip(|window, cx| {
-                        Tooltip::new(tr("ui.calls.layout.show_without_video")).build(window, cx)
+                        Tooltip::new(tr("calls.layout.show_without_video")).build(window, cx)
                     })
                     .child(icon(IconName::VideoOff, 15., theme::white()))
                     .child(tr_with(
-                        "ui.calls.layout.without_video_count",
+                        "calls.layout.without_video",
                         &[("count", &count.to_string())],
                     ))
                     .on_click(move |_, _, cx| {
@@ -127,7 +128,7 @@ fn show_me_pill(app: &Entity<AppState>, model: &CallModel, bottom: f32) -> Optio
                     .cursor_pointer()
                     .hover(|chip| chip.opacity(0.85))
                     .tooltip(|window, cx| {
-                        Tooltip::new(tr("ui.calls.layout.show_me")).build(window, cx)
+                        Tooltip::new(tr("calls.layout.show_me")).build(window, cx)
                     })
                     .child(icon(IconName::Eye, 15., theme::white()))
                     .child(tr("common.you"))
@@ -194,7 +195,12 @@ fn chat_bubbles(
                                     .font_weight(FontWeight::BOLD)
                                     .child(bubble.name.clone()),
                             )
-                            .child(div().min_w_0().truncate().child(bubble.text.clone())),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(emoji_text(bubble.text.clone())),
+                            ),
                     )
                     .on_click(move |_, _, cx| {
                         app.update(cx, |state, cx| {
@@ -227,7 +233,7 @@ fn fullscreen_hint(call: &ActiveCall, now: Instant, bottom: f32) -> Option<AnyEl
                 .child(
                     dark_chip()
                         .h(px(32.))
-                        .child(tr("ui.calls.stage.exit_fullscreen_hint")),
+                        .child(tr("calls.layout.fullscreen_hint")),
                 )
                 .into_any_element()
         })
@@ -364,7 +370,7 @@ fn pager_button(
     app: &Entity<AppState>,
     id: &'static str,
     glyph: IconName,
-    tooltip: impl Into<SharedString>,
+    tooltip: String,
     forward: bool,
     enabled: bool,
 ) -> AnyElement {
@@ -408,7 +414,7 @@ fn gallery_pager(app: &Entity<AppState>, page: usize, pages: usize) -> AnyElemen
             app,
             "call-gallery-previous",
             IconName::ChevronLeft,
-            tr("ui.calls.layout.previous_page"),
+            tr("calls.layout.previous_page"),
             false,
             page > 0,
         ))
@@ -424,7 +430,7 @@ fn gallery_pager(app: &Entity<AppState>, page: usize, pages: usize) -> AnyElemen
             app,
             "call-gallery-next",
             IconName::ChevronRight,
-            tr("ui.calls.layout.next_page"),
+            tr("calls.layout.next_page"),
             true,
             page + 1 < pages,
         ))

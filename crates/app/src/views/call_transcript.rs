@@ -31,9 +31,8 @@ pub struct TranscriptPanel {
 
 impl TranscriptPanel {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr("ui.calls.transcript.search_placeholder"))
-        });
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("calls.transcript.search")));
         let subscriptions = vec![
             cx.observe(&app, |_, _, cx| cx.notify()),
             cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
@@ -87,7 +86,7 @@ impl TranscriptPanel {
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
                     .child(icon(IconName::ArrowDown, 13., theme::white()))
-                    .child(tr("ui.calls.transcript.jump_latest"))
+                    .child(tr("calls.transcript.jump_latest"))
                     .on_click(cx.listener(|this, _, _, cx| this.jump_to_latest(cx))),
             )
     }
@@ -140,10 +139,12 @@ impl Render for TranscriptPanel {
                     .into_any_element()
             })
             .collect();
-        let hint = rows.is_empty().then_some(if empty {
-            tr("ui.calls.transcript.empty")
-        } else {
-            tr("ui.calls.transcript.no_match")
+        let hint = rows.is_empty().then(|| {
+            if empty {
+                tr("calls.transcript.empty")
+            } else {
+                tr("calls.transcript.no_match")
+            }
         });
         let app = self.app.clone();
         let search = h_flex()
@@ -196,8 +197,8 @@ impl Render for TranscriptPanel {
             );
         side_panel(
             "call-transcript-panel",
-            "Transcript",
-            "Close the transcript",
+            tr("calls.transcript.title"),
+            tr("calls.transcript.close"),
             move |cx| app.update(cx, |state, cx| state.close_call_transcript(cx)),
             body,
         )

@@ -58,25 +58,25 @@ impl Filter {
         Filter::ALL.into_iter().find(|filter| filter.key() == key)
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Filter::All => "ui.chat.activity.filter_all",
-            Filter::Mentions => "ui.chat.activity.filter_mentions",
-            Filter::Unread => "ui.chat.activity.filter_unread",
-            Filter::Replies => "ui.chat.activity.filter_replies",
-            Filter::Reactions => "ui.chat.activity.filter_reactions",
-            Filter::MissedCalls => "ui.chat.activity.filter_missed_calls",
+            Filter::All => app_base::ui_locale::tr("state.activity.filter.all"),
+            Filter::Mentions => app_base::ui_locale::tr("state.activity.filter.mentions"),
+            Filter::Unread => app_base::ui_locale::tr("state.activity.filter.unread"),
+            Filter::Replies => app_base::ui_locale::tr("state.activity.filter.replies"),
+            Filter::Reactions => app_base::ui_locale::tr("state.activity.filter.reactions"),
+            Filter::MissedCalls => app_base::ui_locale::tr("state.activity.filter.missed_calls"),
         }
     }
 
-    pub fn empty_label(self) -> &'static str {
+    pub fn empty_label(self) -> String {
         match self {
-            Filter::All => "ui.chat.activity.empty_all",
-            Filter::Mentions => "ui.chat.activity.empty_mentions",
-            Filter::Unread => "ui.chat.activity.empty_unread",
-            Filter::Replies => "ui.chat.activity.empty_replies",
-            Filter::Reactions => "ui.chat.activity.empty_reactions",
-            Filter::MissedCalls => "ui.chat.activity.empty_missed_calls",
+            Filter::All => app_base::ui_locale::tr("state.activity.empty.all"),
+            Filter::Mentions => app_base::ui_locale::tr("state.activity.empty.mentions"),
+            Filter::Unread => app_base::ui_locale::tr("state.activity.empty.unread"),
+            Filter::Replies => app_base::ui_locale::tr("state.activity.empty.replies"),
+            Filter::Reactions => app_base::ui_locale::tr("state.activity.empty.reactions"),
+            Filter::MissedCalls => app_base::ui_locale::tr("state.activity.empty.missed_calls"),
         }
     }
 
@@ -109,11 +109,11 @@ impl Bucket {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Bucket::Today => "ui.chat.activity.bucket_today",
-            Bucket::Yesterday => "ui.chat.activity.bucket_yesterday",
-            Bucket::Earlier => "ui.chat.activity.bucket_earlier",
+            Bucket::Today => app_base::ui_locale::tr("regional.today"),
+            Bucket::Yesterday => app_base::ui_locale::tr("regional.yesterday"),
+            Bucket::Earlier => app_base::ui_locale::tr("state.activity.bucket.earlier"),
         }
     }
 }

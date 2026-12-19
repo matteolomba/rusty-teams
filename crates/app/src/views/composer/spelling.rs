@@ -1,5 +1,6 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::input::{
@@ -13,10 +14,13 @@ use teams_core::{LineKind, MarkKind};
 use super::Composer;
 use crate::app_state::AppEvent;
 use crate::i18n::tr;
+use crate::spellcheck::Speller;
 use crate::theme;
+use std::collections::HashSet;
 
 const CHECK_DELAY: Duration = Duration::from_millis(250);
 const SUGGESTED_WORDS: usize = 5;
+const SUGGESTION_BATCHES: usize = 4;
 
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = composer, no_json)]
@@ -36,6 +40,8 @@ pub(super) struct Spelling {
     decorations: TextDecorationCollection<TextareaMode>,
     misspelled: Vec<(Range<usize>, String)>,
     suggestions: HashMap<String, Vec<String>>,
+    speller: Option<Arc<Speller>>,
+    checked: (String, usize),
     cursor: usize,
     selection: Range<usize>,
     copyable: bool,
@@ -52,14 +58,15 @@ impl Spelling {
     ) -> Self {
         let events = cx.subscribe(app, |this, _, event: &AppEvent, cx| {
             if matches!(event, AppEvent::Spellcheck) {
-                this.spelling.suggestions.clear();
-                this.schedule_spellcheck(cx);
+                this.schedule_spellcheck(false, cx);
             }
         });
         Spelling {
             decorations,
             misspelled: Vec::new(),
             suggestions: HashMap::new(),
+            speller: None,
+            checked: (String::new(), 0),
             cursor: 0,
             selection: 0..0,
             copyable: false,
@@ -97,8 +104,9 @@ impl Composer {
         self.spelling.editable = capabilities.is_editable();
         if cursor != self.spelling.cursor {
             self.spelling.cursor = cursor;
-            if self.previous_value == self.input.read(cx).value().as_str() {
-                self.schedule_spellcheck(cx);
+            let (text, at) = &self.spelling.checked;
+            if cursor != *at && text == self.input.read(cx).value().as_str() {
+                self.schedule_spellcheck(false, cx);
             }
         }
     }
@@ -131,7 +139,7 @@ impl Composer {
         }
     }
 
-    pub(super) fn schedule_spellcheck(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn schedule_spellcheck(&mut self, typing: bool, cx: &mut Context<Self>) {
         let (enabled, speller, own_words) = {
             let spellcheck = &self.app.read(cx).spellcheck;
             (
@@ -148,56 +156,106 @@ impl Composer {
             self.app.update(cx, |state, cx| state.ensure_speller(cx));
             return;
         };
+        if !self
+            .spelling
+            .speller
+            .as_ref()
+            .is_some_and(|known| Arc::ptr_eq(known, &speller))
+        {
+            self.spelling.suggestions.clear();
+            self.spelling.speller = Some(speller.clone());
+        }
         let state = self.input.read(cx);
         let text = state.value().to_string();
         let cursor = state.cursor();
+        self.spelling.checked = (text.clone(), cursor);
         let unchecked = self.unchecked_ranges(cx);
-        let known: HashSet<String> = self.spelling.suggestions.keys().cloned().collect();
         self.spelling.task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(CHECK_DELAY).await;
             let checked_text = text.clone();
-            let (misspelled, suggestions) = cx
+            let checking = speller.clone();
+            let misspelled = cx
                 .background_spawn(async move {
-                    let misspelled: Vec<(Range<usize>, String)> = speller
+                    checking
                         .misspelled(&text, &own_words)
                         .into_iter()
-                        .filter(|range| range.end != cursor && !overlaps(range, &unchecked))
+                        .filter(|range| {
+                            !(typing && range.end == cursor) && !overlaps(range, &unchecked)
+                        })
                         .map(|range| (range.clone(), text[range].to_owned()))
-                        .collect();
-                    let mut nearest: Vec<&(Range<usize>, String)> = misspelled
-                        .iter()
-                        .filter(|(_, word)| !known.contains(word))
-                        .collect();
-                    nearest.sort_by_key(|(range, _)| range.start.abs_diff(cursor));
-                    let mut suggestions = HashMap::new();
-                    for (_, word) in nearest {
-                        if suggestions.len() == SUGGESTED_WORDS {
-                            break;
-                        }
-                        if !suggestions.contains_key(word) {
-                            suggestions.insert(word.clone(), speller.suggestions(word));
-                        }
-                    }
-                    (misspelled, suggestions)
+                        .collect::<Vec<(Range<usize>, String)>>()
                 })
                 .await;
-            this.update(cx, |this, cx| {
+            let applied = this.update(cx, |this, cx| {
                 if this.input.read(cx).value().as_str() != checked_text {
-                    return;
+                    return false;
                 }
                 this.spelling
                     .suggestions
                     .retain(|word, _| misspelled.iter().any(|(_, known)| known == word));
-                this.spelling.suggestions.extend(suggestions);
                 let decorations = misspelled
                     .iter()
                     .map(|(range, _)| TextDecoration::new(range.clone(), misspelled_style()))
                     .collect();
                 this.spelling.decorations.set(decorations, cx);
                 this.spelling.misspelled = misspelled;
-            })
-            .ok();
+                true
+            });
+            if !matches!(applied, Ok(true)) {
+                return;
+            }
+            for _ in 0..SUGGESTION_BATCHES {
+                let Ok(batch) = this.update(cx, |this, _| this.words_without_suggestions()) else {
+                    return;
+                };
+                if batch.is_empty() {
+                    return;
+                }
+                let suggesting = speller.clone();
+                let found = cx
+                    .background_spawn(async move {
+                        batch
+                            .into_iter()
+                            .map(|word| {
+                                let suggestions = suggesting.suggestions(&word);
+                                (word, suggestions)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .await;
+                let stored = this.update(cx, |this, cx| {
+                    if this.input.read(cx).value().as_str() != checked_text {
+                        return false;
+                    }
+                    this.spelling.suggestions.extend(found);
+                    true
+                });
+                if !matches!(stored, Ok(true)) {
+                    return;
+                }
+            }
         }));
+    }
+
+    fn words_without_suggestions(&self) -> Vec<String> {
+        let cursor = self.spelling.cursor;
+        let mut nearest: Vec<&(Range<usize>, String)> = self
+            .spelling
+            .misspelled
+            .iter()
+            .filter(|(_, word)| !self.spelling.suggestions.contains_key(word))
+            .collect();
+        nearest.sort_by_key(|(range, _)| range.start.abs_diff(cursor));
+        let mut batch: Vec<String> = Vec::new();
+        for (_, word) in nearest {
+            if batch.len() == SUGGESTED_WORDS {
+                break;
+            }
+            if !batch.contains(word) {
+                batch.push(word.clone());
+            }
+        }
+        batch
     }
 
     fn misspelled_at(&self, selection: &Range<usize>) -> Option<(Range<usize>, String)> {
@@ -213,7 +271,7 @@ impl Composer {
             .cloned()
     }
 
-    pub(super) fn spelling_menu(&self, menu: NativeMenu, cx: &App) -> NativeMenu {
+    pub(super) fn spelling_menu(&self, menu: NativeMenu) -> NativeMenu {
         let mut menu = menu;
         let spelling = &self.spelling;
         let target = if spelling.selection.is_empty() {
@@ -222,11 +280,16 @@ impl Composer {
             spelling.selection.clone()
         };
         if let Some((range, word)) = self.misspelled_at(&target).filter(|_| spelling.editable) {
-            let suggestions = match spelling.suggestions.get(&word) {
-                Some(cached) => cached.clone(),
-                None => self.app.read(cx).spellcheck.suggestions(&word),
-            };
-            if suggestions.is_empty() {
+            let suggestions = spelling.suggestions.get(&word).cloned();
+            if suggestions.is_none() {
+                menu = menu.menu_with_disabled(
+                    tr("composer.spelling.finding_suggestions"),
+                    true,
+                    Box::new(AddToDictionary { word: word.clone() }),
+                );
+            }
+            let suggestions = suggestions.unwrap_or_default();
+            if suggestions.is_empty() && spelling.suggestions.contains_key(&word) {
                 menu = menu.menu_with_disabled(
                     tr("composer.spelling.no_suggestions"),
                     true,

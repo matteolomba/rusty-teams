@@ -92,11 +92,11 @@ pub fn hold_panel(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElemen
         HoldState::Active => return None,
         HoldState::Local => (
             tr("calls.chrome.on_hold"),
-            tr_with("ui.calls.hold.local_detail", &[("name", &model.peer_name)]),
+            tr_with("calls.hold.local_detail", &[("name", &model.peer_name)]),
         ),
         HoldState::Remote => (
             tr("calls.chrome.you_on_hold"),
-            tr_with("ui.calls.hold.remote_detail", &[("name", &model.peer_name)]),
+            tr_with("calls.hold.remote_detail", &[("name", &model.peer_name)]),
         ),
     };
     let resume = (model.hold == HoldState::Local).then(|| {
@@ -319,7 +319,7 @@ pub fn confirm_record_action(
             });
         alert
             .title(title.clone())
-            .description(tr("ui.calls.record.saved_detail"))
+            .description(tr("calls.record.stop_detail"))
             .footer(DialogFooter::new().child(cancel).child(stop))
             .on_ok(|_, _, _| false)
     });

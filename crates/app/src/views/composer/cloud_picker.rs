@@ -14,6 +14,7 @@ use crate::theme::{self, ElevatedSurface as _};
 use crate::views::shared_tab::{entry_badge, modified_text};
 use crate::views::widgets::symbol;
 use crate::window_corners::WindowCorners as _;
+use chrono::TimeZone as _;
 
 pub const CLOUD_PICKER_TAG: &str = "composer/cloud-picker";
 pub const ATTACH_CLOUD_LABEL: &str = "ui.chat.cloud.attach_label";
@@ -39,23 +40,12 @@ enum Place {
 
 impl Place {
     fn columns(self) -> [String; 3] {
-        match self {
-            Place::Home => [
-                tr("ui.chat.cloud.name"),
-                tr("ui.chat.cloud.opened"),
-                tr("ui.chat.cloud.owner"),
-            ],
-            Place::Shared => [
-                tr("ui.chat.cloud.name"),
-                tr("ui.chat.cloud.date_shared"),
-                tr("ui.chat.cloud.shared_by"),
-            ],
-            Place::MyFiles | Place::Site(_) => [
-                tr("ui.chat.cloud.name"),
-                tr("ui.chat.cloud.modified"),
-                tr("ui.chat.cloud.modified_by"),
-            ],
-        }
+        let keys = match self {
+            Place::Home => ["col_name", "col_opened", "col_owner"],
+            Place::Shared => ["col_name", "col_shared_date", "col_shared_by"],
+            Place::MyFiles | Place::Site(_) => ["col_name", "col_modified", "col_modified_by"],
+        };
+        keys.map(|key| tr(&format!("composer.cloud.{key}")))
     }
 }
 
@@ -130,14 +120,14 @@ fn demo_rows() -> Vec<DriveEntry> {
 pub fn opened_ago(time: DateTime<Utc>, now: DateTime<Utc>) -> Option<String> {
     let minutes = (now - time).num_minutes().max(0);
     match minutes {
-        0 => Some(tr("ui.chat.cloud.just_now")),
+        0 => Some(tr("composer.cloud.just_now")),
         1..60 => Some(tr_with(
-            "ui.chat.cloud.minutes_ago",
-            &[("minutes", &minutes.to_string())],
+            "composer.cloud.minutes_ago",
+            &[("count", &minutes.to_string())],
         )),
         60..1440 => Some(tr_with(
-            "ui.chat.cloud.hours_ago",
-            &[("hours", &(minutes / 60).to_string())],
+            "composer.cloud.hours_ago",
+            &[("count", &(minutes / 60).to_string())],
         )),
         _ => None,
     }
@@ -247,8 +237,8 @@ impl CloudPicker {
 
     fn root_name(&self) -> String {
         match self.place {
-            Place::Site(_) => tr("ui.chat.cloud.documents"),
-            _ => tr("ui.chat.cloud.my_files"),
+            Place::Site(_) => tr("composer.cloud.documents"),
+            _ => tr("composer.cloud.my_files"),
         }
     }
 
@@ -325,8 +315,8 @@ impl CloudPicker {
 
     fn title(&self) -> String {
         match self.place {
-            Place::Home => tr("ui.chat.cloud.home"),
-            Place::Shared => tr("ui.chat.cloud.shared_with_you"),
+            Place::Home => tr("composer.cloud.home"),
+            Place::Shared => tr("composer.cloud.shared_with_you"),
             Place::MyFiles | Place::Site(_) => self
                 .crumbs
                 .last()
@@ -376,7 +366,7 @@ impl CloudPicker {
     }
 
     fn navigation(&self, cx: &mut Context<Self>) -> Div {
-        let section = |label: &'static str| {
+        let section = |label: String| {
             div()
                 .pt(px(20.))
                 .pb(px(6.))
@@ -384,7 +374,7 @@ impl CloudPicker {
                 .text_size(theme::text_label())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
-                .child(tr(label))
+                .child(tr(&label))
         };
         let mut sites = Vec::with_capacity(self.sites.len());
         for (index, site) in self.sites.iter().enumerate() {
@@ -414,26 +404,26 @@ impl CloudPicker {
             .child(self.nav_row(
                 "cloud-picker-home",
                 "home",
-                tr("ui.chat.cloud.home"),
+                tr("composer.cloud.home"),
                 Place::Home,
                 cx,
             ))
             .child(self.nav_row(
                 "cloud-picker-mine",
                 "folder",
-                tr("ui.chat.cloud.my_files"),
+                tr("composer.cloud.my_files"),
                 Place::MyFiles,
                 cx,
             ))
             .child(self.nav_row(
                 "cloud-picker-shared",
                 "group",
-                tr("ui.chat.cloud.shared"),
+                tr("composer.cloud.shared"),
                 Place::Shared,
                 cx,
             ))
             .when(!self.sites.is_empty(), |nav| {
-                nav.child(section("ui.chat.cloud.quick_access")).child(
+                nav.child(section(tr("composer.cloud.quick_access"))).child(
                     v_flex()
                         .id("cloud-picker-sites")
                         .flex_1()
@@ -593,21 +583,19 @@ impl CloudPicker {
     }
 
     fn table(&self, cx: &mut Context<Self>) -> AnyElement {
-        let note = |text: &'static str| {
+        let note = |text: String| {
             div()
                 .p(px(16.))
                 .text_size(theme::text_label())
                 .text_color(theme::text_soft())
-                .child(tr(text))
+                .child(tr(&text))
                 .into_any_element()
         };
         let now = Utc::now();
         let body: Vec<AnyElement> = match &self.rows {
-            Rows::Loading => vec![note("ui.chat.cloud.loading")],
-            Rows::Failed => vec![note("ui.chat.cloud.failed")],
-            Rows::Ready(entries) if entries.is_empty() => {
-                vec![note("ui.chat.cloud.empty")]
-            }
+            Rows::Loading => vec![note(tr("composer.attach.loading"))],
+            Rows::Failed => vec![note(tr("composer.attach.failed"))],
+            Rows::Ready(entries) if entries.is_empty() => vec![note(tr("composer.cloud.empty"))],
             Rows::Ready(entries) => entries
                 .iter()
                 .enumerate()
@@ -716,7 +704,7 @@ mod tests {
 
     #[test]
     fn home_shows_hours_ago_like_the_onedrive_picker() {
-        app_base::ui_locale::apply_locale("en");
+        let _guard = crate::i18n::locale_test_lock();
         let now = Utc.with_ymd_and_hms(2026, 11, 10, 22, 0, 0).unwrap();
         assert_eq!(
             opened_ago(now - chrono::Duration::hours(9), now).as_deref(),
@@ -731,7 +719,7 @@ mod tests {
 
     #[test]
     fn each_place_has_the_picker_columns() {
-        app_base::ui_locale::apply_locale("en");
+        let _guard = crate::i18n::locale_test_lock();
         assert_eq!(Place::Home.columns(), ["Name", "Opened", "Owner"]);
         assert_eq!(
             Place::Shared.columns(),

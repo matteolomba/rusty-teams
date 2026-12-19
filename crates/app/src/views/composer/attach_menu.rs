@@ -13,27 +13,26 @@ use gpui_kit::*;
 use teams_core::substrate_search::SearchSession;
 use teams_core::{CloudFile, FileKind, FileReference};
 
-use super::cloud_picker::{ATTACH_CLOUD_LABEL, CloudPicker, CloudPickerEvent};
+use super::cloud_picker::ATTACH_CLOUD_LABEL;
+use super::cloud_picker::{CloudPicker, CloudPickerEvent};
 use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::attachments::file_badge;
 use crate::views::widgets::symbol;
-use app_base::ui_locale::tr_with;
 
 pub const ATTACH_BUTTON_TAG: &str = "composer/actions/attach";
 pub const ATTACH_MENU_TAG: &str = "composer/attach-menu";
-const BUTTON_LABEL: &str = "ui.chat.attach.button_label";
-const SEARCH_PLACEHOLDER: &str = "ui.chat.attach.search_placeholder";
-const RECENT_TITLE: &str = "ui.chat.attach.recent_title";
-const RESULTS_TITLE: &str = "ui.chat.attach.results_title";
-const UPLOAD_LABEL: &str = "ui.chat.attach.upload_label";
-const LOADING: &str = "ui.chat.attach.loading";
-const NO_RECENT: &str = "ui.chat.attach.no_recent";
-const NO_RESULTS: &str = "ui.chat.attach.no_results";
-const FAILED: &str = "ui.chat.attach.failed";
-const ATTACH_FAILED: &str = "ui.chat.attach.attach_failed";
+const BUTTON_LABEL: &str = "composer.attach.button";
+const SEARCH_PLACEHOLDER: &str = "composer.attach.search";
+const RECENT_TITLE: &str = "composer.attach.recent";
+const RESULTS_TITLE: &str = "composer.attach.results";
+const UPLOAD_LABEL: &str = "composer.attach.upload";
+const LOADING: &str = "composer.attach.loading";
+const NO_RECENT: &str = "composer.attach.no_recent";
+const NO_RESULTS: &str = "composer.attach.no_results";
+const FAILED: &str = "composer.attach.failed";
 const MENU_WIDTH: f32 = 316.;
 const LIST_MAX_HEIGHT: f32 = 300.;
 const ROW_HEIGHT: f32 = 48.;
@@ -75,26 +74,26 @@ enum Listing {
 
 pub fn opened_label(opened: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let seconds = (now - opened).num_seconds().max(0);
-    let count = |value: i64, one: &str, many: &str| {
-        let key = if value == 1 { one } else { many };
+    let count = |value: i64, one: &str, other: &str| {
+        let key = if value == 1 { one } else { other };
         tr_with(key, &[("count", &value.to_string())])
     };
     match seconds {
-        0..MINUTE => tr("ui.chat.attach.opened_just_now"),
+        0..MINUTE => tr("composer.attach.opened_now"),
         MINUTE..HOUR => count(
             seconds / MINUTE,
-            "ui.chat.attach.opened_minute",
-            "ui.chat.attach.opened_minutes",
+            "composer.attach.opened_minute",
+            "composer.attach.opened_minutes",
         ),
         HOUR..DAY => count(
             seconds / HOUR,
-            "ui.chat.attach.opened_hour",
-            "ui.chat.attach.opened_hours",
+            "composer.attach.opened_hour",
+            "composer.attach.opened_hours",
         ),
         _ => count(
             seconds / DAY,
-            "ui.chat.attach.opened_day",
-            "ui.chat.attach.opened_days",
+            "composer.attach.opened_day",
+            "composer.attach.opened_days",
         ),
     }
 }
@@ -133,7 +132,7 @@ impl Composer {
             .cursor_pointer()
             .when(open, |button| button.bg(theme::popup_hover()))
             .hover(|button| button.bg(theme::popup_hover()))
-            .popup_trigger_tooltip_text(open, &tr(BUTTON_LABEL))
+            .popup_trigger_tooltip_text(open, tr(BUTTON_LABEL))
             .child(symbol(
                 "attach_file",
                 COMPOSER_ICON_SIZE,
@@ -318,9 +317,10 @@ impl Composer {
                         this.tray.add_cloud_file(file.name, file.size, reference);
                         this.schedule_draft_save(cx);
                     }
-                    _ => this
-                        .tray
-                        .set_notice(tr_with(ATTACH_FAILED, &[("name", &file.name)])),
+                    _ => this.tray.set_notice(tr_with(
+                        "composer.attach.attach_failed",
+                        &[("name", file.name.as_str())],
+                    )),
                 }
                 cx.notify();
             })
@@ -382,13 +382,13 @@ impl Composer {
         };
         let now = Utc::now();
         let body = match listing {
-            Listing::Loading => vec![self.menu_note(LOADING)],
-            Listing::Failed => vec![self.menu_note(FAILED)],
+            Listing::Loading => vec![self.menu_note(tr(LOADING))],
+            Listing::Failed => vec![self.menu_note(tr(FAILED))],
             Listing::Ready(files) if files.is_empty() => {
                 vec![self.menu_note(if self.attach_menu.found.is_some() {
-                    NO_RESULTS
+                    tr(NO_RESULTS)
                 } else {
-                    NO_RECENT
+                    tr(NO_RECENT)
                 })]
             }
             Listing::Ready(files) => files
@@ -412,7 +412,7 @@ impl Composer {
                 div()
                     .text_size(theme::text_label())
                     .text_color(theme::text())
-                    .child(tr(ATTACH_CLOUD_LABEL)),
+                    .child(tr("composer.attach.cloud_files")),
             )
             .on_click(cx.listener(|this, _, window, cx| this.open_cloud_picker(window, cx)));
         let upload = h_flex()
@@ -478,13 +478,13 @@ impl Composer {
         )
     }
 
-    fn menu_note(&self, text: &'static str) -> AnyElement {
+    fn menu_note(&self, text: String) -> AnyElement {
         div()
             .px(MENU_ITEM_PADDING_X)
             .py(px(10.))
             .text_size(theme::text_small())
             .text_color(theme::text_soft())
-            .child(tr(text))
+            .child(tr(&text))
             .into_any_element()
     }
 
@@ -540,7 +540,7 @@ mod tests {
 
     #[test]
     fn opened_reads_like_teams() {
-        app_base::ui_locale::apply_locale("en");
+        let _guard = crate::i18n::locale_test_lock();
         let now = chrono::Utc.with_ymd_and_hms(2026, 11, 9, 20, 0, 0).unwrap();
         let ago = |seconds: i64| opened_label(now - chrono::Duration::seconds(seconds), now);
         assert_eq!(ago(20), "Opened just now");

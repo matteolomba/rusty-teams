@@ -1,3 +1,4 @@
+use app_ui_kit::render::elements::emoji_text;
 use chrono::{Local, Offset, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -13,6 +14,7 @@ use crate::app_state::Selection;
 use crate::channel_files::{SharedContent, SharedItem};
 use crate::chat_members::{MemberRow, member_rows};
 use crate::find_in_chat::FIND_IN_CHANNEL;
+use crate::find_in_chat::find_in_channel;
 use crate::format;
 use crate::i18n::tr;
 use crate::rows::reply_excerpt;
@@ -445,7 +447,7 @@ impl ConversationView {
                             .truncate()
                             .text_size(theme::text_label())
                             .text_color(theme::text())
-                            .child(item.title.clone()),
+                            .child(emoji_text(item.title.clone())),
                     )
                     .when(!item.byline.is_empty(), |column| {
                         column.child(
@@ -626,7 +628,6 @@ mod tests {
 
     use super::{pinned_post_item, shared_file_rows, shown_pin_count};
     use crate::channel_files::{SharedContent, SharedItem};
-    use crate::i18n::tr;
 
     fn record(subject: Option<&str>) -> MessageRecord {
         MessageRecord {

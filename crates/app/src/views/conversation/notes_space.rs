@@ -7,8 +7,8 @@ use crate::rows::StartInfo;
 use crate::theme;
 use crate::views::avatar::person_avatar;
 
-const NOTES_SPACE_TITLE: &str = "ui.chat.notes.title";
-const NOTES_SPACE_TEXT: &str = "ui.chat.notes.text";
+const NOTES_SPACE_TITLE: &str = "conversation.notes.title";
+const NOTES_SPACE_TEXT: &str = "conversation.notes.text";
 const NOTES_SPACE_AVATAR_SIZE: f32 = 72.;
 const NOTES_SPACE_TEXT_WIDTH: f32 = 360.;
 

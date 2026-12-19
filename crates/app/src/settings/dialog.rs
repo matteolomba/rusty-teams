@@ -94,7 +94,8 @@ impl SettingsDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr(SEARCH_PLACEHOLDER)));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("settings.search_placeholder")));
         let subscriptions = [
             cx.observe(&center, |_, _, cx| cx.notify()),
             cx.observe(&app, |this, _, cx| {
@@ -470,10 +471,18 @@ mod tests {
     }
 
     #[test]
-    fn agents_and_mcp_fall_back_to_general_when_disabled() {
-        for section in [SettingsSection::Agents, SettingsSection::Mcp] {
-            assert_eq!(available(section, false), SettingsSection::General);
-            assert_eq!(available(section, true), section);
-        }
+    fn agents_falls_back_to_general_without_agent_runs() {
+        assert_eq!(
+            available(SettingsSection::Agents, false),
+            SettingsSection::General
+        );
+        assert_eq!(
+            available(SettingsSection::Agents, true),
+            SettingsSection::Agents
+        );
+        assert_eq!(
+            available(SettingsSection::Mcp, false),
+            SettingsSection::General
+        );
     }
 }

@@ -9,6 +9,10 @@ use crate::views::shortcuts::keys_for_label;
 pub(super) const JUMP_TO_NEWEST_LABEL: &str = "ui.chat.jump.to_newest";
 const JUMP_SHORTCUT_LABEL: &str = "Jump to last read or newest message";
 
+pub(super) fn jump_to_newest_label() -> String {
+    tr("conversation.jump_to_newest")
+}
+
 pub(super) fn jump_to_newest_tooltip() -> SharedString {
     let label = tr(JUMP_TO_NEWEST_LABEL);
     match keys_for_label(JUMP_SHORTCUT_LABEL) {
@@ -19,7 +23,7 @@ pub(super) fn jump_to_newest_tooltip() -> SharedString {
 
 impl ConversationView {
     pub fn jump_to_last_read_or_newest(&mut self, cx: &mut Context<Self>) {
-        if self.current.is_none() || self.in_feed() {
+        if self.current.is_none() || self.feed_newest_first(cx) {
             return;
         }
         if self.is_detached() {

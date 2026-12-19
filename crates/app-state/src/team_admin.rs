@@ -5,26 +5,36 @@ use teams_core::{ChannelPrivacy, MAX_CHANNEL_NAME_LENGTH};
 use crate::app_state::{AppState, Selection};
 use app_base::ui_locale::tr_with;
 
-pub const CREATE_CHANNEL_FAILURE: &str = "ui.chat.team_admin.create_failed";
-pub const EDIT_CHANNEL_FAILURE: &str = "ui.chat.team_admin.edit_failed";
-pub const CHANNEL_NAME_CHARACTERS: &str = "ui.chat.team_admin.name_characters";
-pub const CHANNEL_NAME_EDGES: &str = "ui.chat.team_admin.name_edges";
-pub const CHANNEL_NAME_LENGTH: &str = "ui.chat.team_admin.name_length";
+pub fn create_channel_failure() -> String {
+    app_base::ui_locale::tr("state.team_admin.create_failed")
+}
+pub fn edit_channel_failure() -> String {
+    app_base::ui_locale::tr("state.team_admin.edit_failed")
+}
+pub fn channel_name_characters() -> String {
+    app_base::ui_locale::tr("state.team_admin.name_characters")
+}
+pub fn channel_name_edges() -> String {
+    app_base::ui_locale::tr("state.team_admin.name_edges")
+}
+pub fn channel_name_length() -> String {
+    app_base::ui_locale::tr("state.team_admin.name_length")
+}
 const FORBIDDEN_CHARACTERS: &[char] = &[
     '~', '#', '%', '&', '*', '{', '}', '+', '/', '\\', ':', '<', '>', '?', '|', '\'', '"', ',',
 ];
 
 /// Why Teams would refuse this channel name, `None` when it may be created.
-pub fn channel_name_problem(raw: &str) -> Option<&'static str> {
+pub fn channel_name_problem(raw: &str) -> Option<String> {
     let name = raw.trim();
     if name.chars().count() > MAX_CHANNEL_NAME_LENGTH {
-        return Some(CHANNEL_NAME_LENGTH);
+        return Some(channel_name_length());
     }
     if name.contains(FORBIDDEN_CHARACTERS) || name.contains("..") {
-        return Some(CHANNEL_NAME_CHARACTERS);
+        return Some(channel_name_characters());
     }
     if name.starts_with(['_', '.']) || name.ends_with('.') {
-        return Some(CHANNEL_NAME_EDGES);
+        return Some(channel_name_edges());
     }
     None
 }
@@ -34,17 +44,11 @@ pub fn can_create_channel(raw: &str) -> bool {
 }
 
 pub fn delete_channel_failure(channel_name: &str) -> String {
-    tr_with(
-        "ui.chat.team_admin.delete_failed",
-        &[("channel", channel_name)],
-    )
+    app_base::ui_locale::tr_with("state.team_admin.delete_failed", &[("name", channel_name)])
 }
 
 pub fn channel_deleted_notice(channel_name: &str) -> String {
-    tr_with(
-        "ui.chat.team_admin.deleted_notice",
-        &[("channel", channel_name)],
-    )
+    app_base::ui_locale::tr_with("state.team_admin.deleted", &[("name", channel_name)])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,7 +169,7 @@ impl AppState {
             description.map(str::to_owned),
         );
         self.run_channel_action(
-            EDIT_CHANNEL_FAILURE,
+            edit_channel_failure(),
             async move {
                 engine
                     .edit_channel(&channel_id, &name, description.as_deref())
@@ -221,7 +225,7 @@ impl AppState {
         let (team_id, name, description) =
             (team_id.to_owned(), name.to_owned(), description.to_owned());
         self.run_channel_action(
-            CREATE_CHANNEL_FAILURE,
+            create_channel_failure(),
             async move {
                 engine
                     .create_channel(&team_id, &name, &description, privacy)
@@ -241,8 +245,8 @@ mod tests {
     use store::TeamRights;
 
     use super::{
-        CHANNEL_NAME_CHARACTERS, CHANNEL_NAME_EDGES, CHANNEL_NAME_LENGTH, ChannelAdmin,
-        ChannelKind, can_create_channel, channel_admin, channel_name_problem,
+        ChannelAdmin, ChannelKind, can_create_channel, channel_admin, channel_name_characters,
+        channel_name_edges, channel_name_length, channel_name_problem,
     };
 
     #[test]
@@ -254,12 +258,15 @@ mod tests {
         ));
         assert_eq!(
             channel_name_problem(&"a".repeat(MAX_CHANNEL_NAME_LENGTH + 1)),
-            Some(CHANNEL_NAME_LENGTH)
+            Some(channel_name_length())
         );
-        assert_eq!(channel_name_problem("Q&A"), Some(CHANNEL_NAME_CHARACTERS));
-        assert_eq!(channel_name_problem("a..b"), Some(CHANNEL_NAME_CHARACTERS));
-        assert_eq!(channel_name_problem("_drafts"), Some(CHANNEL_NAME_EDGES));
-        assert_eq!(channel_name_problem("notes."), Some(CHANNEL_NAME_EDGES));
+        assert_eq!(channel_name_problem("Q&A"), Some(channel_name_characters()));
+        assert_eq!(
+            channel_name_problem("a..b"),
+            Some(channel_name_characters())
+        );
+        assert_eq!(channel_name_problem("_drafts"), Some(channel_name_edges()));
+        assert_eq!(channel_name_problem("notes."), Some(channel_name_edges()));
         assert_eq!(channel_name_problem("Release notes"), None);
     }
 

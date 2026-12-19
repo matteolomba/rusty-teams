@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 
-pub const DELETED_TOMBSTONE: &str = "ui.chat.delete.tombstone";
-pub const UNDO_DELETE_LABEL: &str = "ui.chat.delete.undo";
 pub const RESTORE_FAILED_NOTICE: &str = "ui.chat.delete.restore_failed";
+
+pub fn restore_failed_notice() -> String {
+    app_base::ui_locale::tr("state.restore_failed")
+}
 
 #[derive(Debug, Default, Clone)]
 pub struct RestorableDeletes {

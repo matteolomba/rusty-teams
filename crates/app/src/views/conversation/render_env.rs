@@ -13,6 +13,7 @@ use super::{ConversationView, HoverSlot, PENDING_KEY_PREFIX};
 use crate::agent_api::agent_label;
 use crate::agents::AgentRun;
 use crate::app_state::AppState;
+use crate::data::{account_card_images, public_card_images};
 use crate::forward_selection::block_reason;
 use crate::rows::{Delivery, MessageRow, PostRow, ReactionChip, RecordingCard};
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -53,7 +54,7 @@ fn boxed(action: impl Fn(&mut App) + 'static) -> Box<dyn Fn(&mut App)> {
 impl RenderEnv {
     fn request_missing_media(&self, message: &MessageRow, cx: &mut App) {
         let senders: Vec<String> = (!message.own && !message.series.has_prev)
-            .then(|| message.sender_id.clone())
+            .then(|| message.avatar_id())
             .flatten()
             .into_iter()
             .chain(
@@ -91,6 +92,11 @@ impl RenderEnv {
                     .iter()
                     .filter_map(ReactionChip::custom_emoji_image),
             )
+            .chain(message.jumbo.iter().flatten().filter_map(|emoji| {
+                let key = emoji.id.as_deref()?;
+                chatsvc::custom_emoji(key)?;
+                crate::rows::custom_emoji_image(key)
+            }))
             .chain(
                 // A jumbo row draws its emoji big and animated, not its text blocks.
                 (message.jumbo.is_none())
@@ -105,6 +111,20 @@ impl RenderEnv {
             let app = self.app.clone();
             cx.defer(move |cx| {
                 app.update(cx, |state, cx| state.request_images(missing_images, cx));
+            });
+        }
+        let app = self.app.read(cx);
+        let public_missing = app.loads_public_images()
+            && public_card_images(&message.adaptive_cards).any(|image| {
+                app.directory.image(&image.url).is_none()
+                    && !app.directory.images_requested.contains(&image.url)
+                    && !app.directory.image_failed(&image.url)
+            });
+        if public_missing {
+            let app = self.app.clone();
+            let cards = message.adaptive_cards.clone();
+            cx.defer(move |cx| {
+                app.update(cx, |state, cx| state.request_public_card_images(&cards, cx));
             });
         }
     }
@@ -327,7 +347,10 @@ impl RenderEnv {
                     .read(cx)
                     .file_actions(&message.key, &message.files, view.clone())
             });
-        let open_image = (is_real && !message.deleted && !message.images.is_empty()).then(|| {
+        let open_image = (is_real
+            && !message.deleted
+            && (!message.images.is_empty() || !message.adaptive_cards.is_empty()))
+        .then(|| {
             let (open_view, open_key) = (view.clone(), message.key.clone());
             let (share_view, share_key) = (view.clone(), message.key.clone());
             ImageActions {
@@ -620,14 +643,6 @@ fn inline_emoji_image(url: String) -> ImageRef {
 
 /// Card images behind the Teams URL proxy or AMS: they need the account's token, so the engine fetches them.
 /// Public card images load on their own.
-fn account_card_images(cards: &[AdaptiveCard]) -> impl Iterator<Item = ImageRef> + '_ {
-    cards
-        .iter()
-        .flat_map(AdaptiveCard::image_urls)
-        .filter(|url| is_account_image_url(url))
-        .map(card_image)
-}
-
 fn card_image(url: &str) -> ImageRef {
     ImageRef {
         id: format!("card-{url}"),
@@ -640,9 +655,14 @@ fn card_image(url: &str) -> ImageRef {
 
 #[cfg(test)]
 mod tests {
-    use teams_core::AdaptiveCard;
-
-    use super::account_card_images;
+    use super::{
+        AdaptiveCard, AnnouncementBanner, ConversationView, Delivery, DeliveryActions, FileCard,
+        HashMap, HashSet, HoverSlot, ImageRef, LineAction, LinkPreview, MessageRow,
+        PENDING_KEY_PREFIX, PostAction, PostActions, PostRow, ReactionChip, RecordingCard,
+        RenderEnv, RightPress, RowActions, RowSelect, SharedRowAction, TranslationActions,
+        account_card_images, boxed, card_image, ensure_cards_inputs, inline_emoji_image,
+        is_account_image_url, public_card_images, request_card_refreshes,
+    };
 
     #[test]
     fn only_card_images_behind_the_proxy_or_ams_are_requested() {

@@ -8,7 +8,7 @@ use crate::banner_image::prepare_banner_image;
 use teams_core::{AnnouncementBanner, BannerBackground};
 
 use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer, ComposerEvent};
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme;
 use crate::views::announcement_banner::{
@@ -16,7 +16,6 @@ use crate::views::announcement_banner::{
 };
 use crate::views::avatar::person_avatar;
 use crate::views::widgets::symbol;
-use app_base::ui_locale::tr_with;
 
 pub const POST_CARD_HEADER_TAG: &str = "composer/post/header";
 pub const POST_CARD_SUBJECT_TAG: &str = "composer/post/subject";
@@ -28,11 +27,11 @@ pub const POST_ANNOUNCEMENT_TOGGLE_TAG: &str = "composer/post/announcement-toggl
 pub const POST_AUDIENCE_TAG: &str = "composer/post/audience";
 const DEMO_AUDIENCE: usize = 24;
 const AUDIENCE_HEIGHT: f32 = 32.;
-const ANNOUNCEMENT_TOOLTIP: &str = "ui.chat.post_editor.announcement_tooltip";
-const BANNER_IMAGE_TOOLTIP: &str = "ui.chat.post_editor.upload_image_tooltip";
-const HEADLINE_PLACEHOLDER: &str = "ui.chat.post_editor.headline_placeholder";
-pub const SUBJECT_PLACEHOLDER: &str = "ui.chat.post_editor.subject_placeholder";
-const SUBHEADING_PLACEHOLDER: &str = "ui.chat.post_editor.subheading_placeholder";
+const ANNOUNCEMENT_TOOLTIP: &str = "composer.post.announcement";
+const BANNER_IMAGE_TOOLTIP: &str = "composer.post.upload_image";
+const HEADLINE_PLACEHOLDER: &str = "composer.post.headline";
+pub const SUBJECT_PLACEHOLDER: &str = "composer.post.subject";
+const SUBHEADING_PLACEHOLDER: &str = "composer.post.subheading";
 const HEADLINE_SIZE: f32 = 32.;
 const COMPOSER_BANNER_HEIGHT: f32 = 240.;
 const HEADLINE_LINE: f32 = 1.25;
@@ -40,8 +39,7 @@ const SWATCH_SIZE: f32 = 18.;
 const SWATCH_RING: f32 = 2.;
 const SWATCH_GAP: f32 = 6.;
 const SWATCH_INSET: f32 = 8.;
-const POST_LABEL: &str = "ui.chat.post_editor.post";
-const CLOSE_TOOLTIP: &str = "common.close";
+const POST_LABEL: &str = "composer.post.post";
 const AUTHOR_AVATAR: f32 = 24.;
 const CARD_INSET: f32 = 12.;
 const SUBJECT_SIZE: f32 = 18.;
@@ -69,9 +67,9 @@ impl AnnouncementDraft {
 
 pub fn audience_hint(count: usize) -> String {
     match count {
-        1 => tr("ui.chat.post_editor.audience_one"),
+        1 => tr("composer.post.audience_one"),
         count => tr_with(
-            "ui.chat.post_editor.audience_many",
+            "composer.post.audience_many",
             &[("count", &count.to_string())],
         ),
     }
@@ -213,7 +211,7 @@ impl Composer {
             image: None,
             _changes: changes,
         });
-        self.set_subject_placeholder(&tr(SUBHEADING_PLACEHOLDER), window, cx);
+        self.set_subject_placeholder(tr(SUBHEADING_PLACEHOLDER), window, cx);
         self.load_audience(cx);
         self.schedule_draft_save(cx);
         cx.notify();
@@ -254,7 +252,7 @@ impl Composer {
 
     pub(super) fn close_announcement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.announcement.take().is_some() {
-            self.set_subject_placeholder(&tr(SUBJECT_PLACEHOLDER), window, cx);
+            self.set_subject_placeholder(tr(SUBJECT_PLACEHOLDER), window, cx);
             self.schedule_draft_save(cx);
             cx.notify();
         }
@@ -317,16 +315,16 @@ impl Composer {
 
     pub fn sync_subject_placeholder(&self, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = if self.announcement.is_some() {
-            SUBHEADING_PLACEHOLDER
+            tr(SUBHEADING_PLACEHOLDER)
         } else {
-            SUBJECT_PLACEHOLDER
+            tr(SUBJECT_PLACEHOLDER)
         };
-        self.set_subject_placeholder(&tr(placeholder), window, cx);
+        self.set_subject_placeholder(tr(&placeholder), window, cx);
     }
 
     fn set_subject_placeholder(
         &self,
-        placeholder: &str,
+        placeholder: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -485,7 +483,7 @@ impl Composer {
             .rounded(px(6.))
             .cursor_pointer()
             .hover(|button| button.bg(theme::popup_hover()))
-            .tooltip(|window, cx| Tooltip::new(tr(CLOSE_TOOLTIP)).build(window, cx))
+            .tooltip(|window, cx| Tooltip::new(tr("common.close")).build(window, cx))
             .child(symbol("close", 18., theme::text_muted()))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::ClosePost)));
         let announcement = self.render_announcement(cx);

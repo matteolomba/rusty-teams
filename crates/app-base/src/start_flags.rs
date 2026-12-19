@@ -1,4 +1,4 @@
-//! Start flags that act once at start. A restart (update, org switch, sign-in browser change)
+//! Start flags that act once at start. A restart (update, sign-out, sign-in browser change)
 //! keeps the other flags of the process but must not repeat these.
 use std::ffi::OsString;
 
@@ -121,7 +121,7 @@ mod tests {
             "--autostart",
         ]);
         assert_eq!(
-            restart_arguments(current, None),
+            restart_arguments(current, []),
             arguments(&["--demo", "--database", "cache.sqlite3", "--autostart"])
         );
     }

@@ -1,11 +1,13 @@
+use crate::i18n::tr;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
 use super::ConversationView;
-use crate::forward_selection::{CANCEL_LABEL, ForwardSelection, NEXT_LABEL, selected_count_label};
-use crate::i18n::tr;
+use crate::forward_selection::CANCEL_LABEL;
+use crate::forward_selection::NEXT_LABEL;
+use crate::forward_selection::{ForwardSelection, cancel_label, next_label, selected_count_label};
 use crate::rows::MessageRow;
 use crate::theme;
 use crate::views::widgets::icon;

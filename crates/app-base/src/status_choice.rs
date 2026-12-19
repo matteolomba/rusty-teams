@@ -30,13 +30,13 @@ pub enum StatusDuration {
 
 impl StatusDuration {
     pub fn label(self) -> String {
-        tr(match self {
-            StatusDuration::HalfHour => "ui.settings.status.duration_half_hour",
-            StatusDuration::OneHour => "ui.settings.status.duration_one_hour",
-            StatusDuration::TwoHours => "ui.settings.status.duration_two_hours",
-            StatusDuration::Today => "ui.settings.status.duration_today",
-            StatusDuration::ThisWeek => "ui.settings.status.duration_this_week",
-        })
+        match self {
+            StatusDuration::HalfHour => tr("status.duration_30_minutes"),
+            StatusDuration::OneHour => tr("status.duration_1_hour"),
+            StatusDuration::TwoHours => tr("status.duration_2_hours"),
+            StatusDuration::Today => tr("status.duration_today"),
+            StatusDuration::ThisWeek => tr("status.duration_this_week"),
+        }
     }
 
     pub fn expires_at<Zone: TimeZone>(self, now: DateTime<Zone>) -> DateTime<Utc> {
@@ -77,19 +77,19 @@ pub fn end_of_week<Zone: TimeZone>(now: &DateTime<Zone>) -> DateTime<Utc> {
 
 pub fn choice_label(kind: ForcedKind) -> String {
     match kind {
-        ForcedKind::Away => tr("ui.settings.status.appear_away"),
-        ForcedKind::Offline => tr("ui.settings.status.appear_offline"),
+        ForcedKind::Away => tr("status.appear_away"),
+        ForcedKind::Offline => tr("status.appear_offline"),
         other => state_label(other),
     }
 }
 
 pub fn state_label(kind: ForcedKind) -> String {
-    tr(match kind {
-        ForcedKind::Available => "ui.settings.status.available",
-        ForcedKind::Busy => "ui.settings.status.busy",
-        ForcedKind::DoNotDisturb => "ui.settings.status.do_not_disturb",
-        ForcedKind::BeRightBack => "ui.settings.status.be_right_back",
-        ForcedKind::Away => "ui.settings.status.away",
-        ForcedKind::Offline => "ui.settings.status.offline",
-    })
+    match kind {
+        ForcedKind::Available => tr("status.available"),
+        ForcedKind::Busy => tr("status.busy"),
+        ForcedKind::DoNotDisturb => tr("status.do_not_disturb"),
+        ForcedKind::BeRightBack => tr("status.be_right_back"),
+        ForcedKind::Away => tr("status.away"),
+        ForcedKind::Offline => tr("status.offline"),
+    }
 }

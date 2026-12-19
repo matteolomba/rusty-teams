@@ -14,6 +14,7 @@ use teams_core::{ChatSettingChange, TranslationBehavior};
 use super::account::{UP_ARROW, account_select};
 use super::rows::{Choice, caption, control_row, select, text_button, toggle_row};
 use crate::app_state::AppState;
+use crate::external_browser::{self, ExternalBrowser};
 use crate::i18n::{tr, tr_args};
 use crate::notify::NotificationCenter;
 use crate::notify::rules::Settings;
@@ -300,7 +301,8 @@ fn ask_where_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
     })
 }
 
-/// Linux only: the application menu install and the install question.
+/// Linux only: the application menu install and the install question. A packaged app only gets
+/// the Remove of a copy installed before.
 fn install_rows(cx: &App) -> Vec<AnyElement> {
     #[cfg(not(target_os = "linux"))]
     {
@@ -313,13 +315,19 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
 
         let folder = linux_install::install_folder();
         let installation = linux_install::installation();
+        // A deb, rpm, Flatpak, Nix or AppImage brings its own menu entry: installing would add a
+        // second copy with an entry of its own. A copy installed before can still be removed.
+        let packaged = linux_install::is_packaged();
+        if packaged && installation == Installation::NotInstalled {
+            return Vec::new();
+        }
         let detail = match installation {
             Installation::Running => tr_arg("install.installed_detail", "folder", folder),
             Installation::OtherCopy => tr_arg("install.other_copy_detail", "folder", folder),
             Installation::NotInstalled => tr("install.not_installed_detail"),
         };
         let mut buttons = h_flex().gap(px(8.)).flex_none();
-        if installation != Installation::Running {
+        if installation != Installation::Running && !packaged {
             let label = match installation {
                 Installation::OtherCopy => tr("install.replace"),
                 _ => tr("install.move"),
@@ -337,7 +345,7 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
         }
         let mut rows =
             vec![control_row(tr("install.menu_title"), detail, buttons).into_any_element()];
-        if installation != Installation::Running {
+        if installation != Installation::Running && !packaged {
             let asks = linux_install::asks_on_start(cx);
             rows.push(
                 toggle_row(
@@ -524,7 +532,7 @@ fn external_browser_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        use crate::external_browser::{self, ExternalBrowser};
+        use crate::external_browser::ExternalBrowser;
 
         let selected = external_browser::load(&app.read(cx).store);
         let current_label = external_browser::available_choices()
@@ -586,6 +594,9 @@ fn sign_in_browser_row() -> AnyElement {
     static AUTOMATIC: LazyLock<Option<String>> = LazyLock::new(|| {
         browser::automatic_browser(&INSTALLED).map(|browser| browser.name.clone())
     });
+    // Read once: choosing another browser restarts the app.
+    static LISTENS_ON_PORT: LazyLock<bool> =
+        LazyLock::new(|| browser::Config::detect().is_ok_and(|config| config.listens_on_port()));
 
     let saved = SignInBrowser::load();
     let automatic_label = match AUTOMATIC.as_deref() {
@@ -625,9 +636,16 @@ fn sign_in_browser_row() -> AnyElement {
         .collect();
     let current_label =
         current_label.unwrap_or_else(|| tr("settings.general.sign_in_browser_automatic"));
+    let mut detail = tr("settings.general.sign_in_browser_detail");
+    if *LISTENS_ON_PORT {
+        detail = format!(
+            "{detail} {}",
+            tr("settings.general.sign_in_browser_port_note")
+        );
+    }
     control_row(
         tr("settings.general.sign_in_browser"),
-        tr("settings.general.sign_in_browser_detail"),
+        detail,
         select("settings-sign-in-browser", current_label, false, choices),
     )
     .into_any_element()
@@ -637,7 +655,9 @@ fn sign_in_browser_row() -> AnyElement {
 fn restart_app(cx: &mut App) {
     let spawned = std::env::current_exe().and_then(|exe| {
         std::process::Command::new(exe)
-            .args(app_base::start_flags::current_restart_arguments(None))
+            .args(app_base::start_flags::current_restart_arguments(
+                std::iter::empty::<(&str, &str)>(),
+            ))
             .env(
                 app_base::updater::RELAUNCH_ENV,
                 std::process::id().to_string(),
@@ -707,7 +727,7 @@ fn translation_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
     vec![
         control_row(
             tr("settings.general.translate_into"),
-            tr("ui.settings.chats.account_detail"),
+            tr("settings.chats.read_from_account"),
             select(
                 "settings-translation-target",
                 translation.language_name(&target),
@@ -817,7 +837,16 @@ fn add_language_button(id: &'static str, choices: Vec<Choice>) -> impl IntoEleme
 
 #[cfg(all(test, any(windows, target_os = "linux")))]
 mod tests {
-    use super::release_page_for;
+    use super::UpdateMode;
+    use super::{
+        CHIP_HEIGHT, ChatSettingChange, Choice, DISABLED_OPACITY, ExternalBrowser,
+        LANGUAGE_MENU_HEIGHT, TranslationBehavior, UP_ARROW, account_select, add_language_button,
+        ask_where_row, caption, check_now, confirm_quit_row, control_row, external_browser_rows,
+        install_rows, language_chip, never_chips, notice, open_release_page, release_page_for,
+        render, reopen_row, select, settings_toggle, spellcheck_chips, spellcheck_rows,
+        startup_rows, text_button, toggle_row, tr, tr_arg, tr_args, translation_rows,
+        update_mode_label, update_rows,
+    };
 
     #[test]
     fn release_page_uses_the_found_tag() {
@@ -834,7 +863,6 @@ mod tests {
     #[test]
     fn update_mode_labels_are_localized() {
         use app_base::ui_locale::apply_locale;
-        use app_base::updater::UpdateMode;
 
         use super::update_mode_label;
         use crate::i18n::locale_test_lock;
