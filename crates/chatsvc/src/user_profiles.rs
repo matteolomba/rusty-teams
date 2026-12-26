@@ -99,7 +99,13 @@ fn profile_items(body: &Value) -> Vec<&Value> {
     match body {
         Value::Array(items) => items.iter().collect(),
         Value::Object(_) => {
-            if let Some(items) = body.get("value").and_then(Value::as_array) {
+            // An empty `value` can come with the people under `resolvedUsers`.
+            let filled = |key| {
+                body.get(key)
+                    .and_then(Value::as_array)
+                    .filter(|items| !items.is_empty())
+            };
+            if let Some(items) = filled("value").or_else(|| filled("resolvedUsers")) {
                 return items.iter().collect();
             }
             if let Some(profile) = body.get("value").filter(|value| value.is_object()) {
@@ -255,6 +261,27 @@ mod tests {
             requests[0].url.contains("ada%40other.example")
                 || requests[0].url.contains("ada@other.example")
         );
+    }
+
+    #[test]
+    fn resolved_users_answer_when_value_is_empty() {
+        let profiles = parse_user_profiles(&json!({
+            "value": [],
+            "resolvedUsers": [{"mri": "8:orgid:ann", "displayName": "Ann"}],
+        }));
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].user_id, "ann");
+        assert_eq!(profiles[0].display_name.as_deref(), Some("Ann"));
+    }
+
+    #[test]
+    fn value_wins_over_resolved_users() {
+        let profiles = parse_user_profiles(&json!({
+            "value": [{"mri": "8:orgid:ann"}],
+            "resolvedUsers": [{"mri": "8:orgid:bob"}],
+        }));
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].user_id, "ann");
     }
 
     #[test]
