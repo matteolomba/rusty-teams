@@ -1788,7 +1788,7 @@ pub(super) async fn on_callback(
                 && s.callee_gate
                     .callees_failed(failed_participant_count(&body))
             {
-                let end = embedded_end(&body);
+                let end = callee_end(&body, s.peer_mri.as_deref());
                 let kind = end.as_ref().map_or(EndKind::Unavailable, setup_end_kind);
                 report.end = end;
                 advance(state, CallSignal::RemoteEnd(kind), control);

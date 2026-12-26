@@ -31,6 +31,30 @@ pub fn embedded_end(body: &Value) -> Option<CallEnd> {
     })
 }
 
+/// Why ringing failed: the result of the callee (without one, of the first participant), not the
+/// general code around it.
+pub fn callee_end(body: &Value, callee: Option<&str>) -> Option<CallEnd> {
+    participant_result(body, callee)
+        .and_then(embedded_end)
+        .or_else(|| embedded_end(body))
+}
+
+fn participant_result<'a>(body: &'a Value, callee: Option<&str>) -> Option<&'a Value> {
+    let listed = body["participantInfos"].as_array().and_then(|infos| {
+        infos
+            .iter()
+            .filter(|info| callee.is_none() || info["participant"]["id"].as_str() == callee)
+            .map(|info| &info["transactionEnd"])
+            .find(|end| end.is_object())
+    });
+    let end = listed.or_else(|| match callee {
+        Some(mri) => body["participants"].get(mri),
+        None => body["participants"].as_object()?.values().next(),
+    })?;
+    // Teams puts the real result here when the outer one is a general 580.
+    Some(end.get("callControllerTransactionEnd").unwrap_or(end))
+}
+
 pub fn failed_participant_count(body: &Value) -> usize {
     body["participantInfos"]
         .as_array()
@@ -126,6 +150,27 @@ mod tests {
         assert_eq!(
             outcome_summary(&json!({"conversationEnd": {}, "links": {}})),
             "keys [conversationEnd,links]"
+        );
+    }
+
+    #[test]
+    fn the_callees_own_result_ends_the_call() {
+        let body = json!({"code": 580, "participantInfos": [
+            {"participant": {"id": "8:orgid:cy"}, "transactionEnd": {"code": 480}},
+            {"participant": {"id": "8:orgid:bea"}, "transactionEnd": {"code": 580,
+                "callControllerTransactionEnd": {"code": 603, "phrase": "declined"}}},
+        ]});
+        let end = callee_end(&body, Some("8:orgid:bea")).unwrap();
+        assert_eq!((end.code, end.phrase.as_str()), (603, "declined"));
+        assert_eq!(callee_end(&body, None).unwrap().code, 480);
+
+        let keyed = json!({"code": 580, "participants": {"8:orgid:bea": {"code": 603}}});
+        assert_eq!(callee_end(&keyed, Some("8:orgid:bea")).unwrap().code, 603);
+        assert_eq!(
+            callee_end(&json!({"code": 408}), Some("8:orgid:bea"))
+                .unwrap()
+                .code,
+            408
         );
     }
 
