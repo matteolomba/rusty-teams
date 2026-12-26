@@ -996,6 +996,66 @@ async fn a_cancelled_preview_leaves_without_ever_entering() {
     assert_eq!(requests.iter().filter(|r| r.contains(LEAVE)).count(), 1);
 }
 
+/// Joins a meeting that Teams accepts without an SDP answer. Hangs up if the call goes on.
+async fn accepted_without_sdp(acceptance: Value) -> Result<()> {
+    let (engine, _events, _stop) = demo_engine(Arc::new(MeetingTab::default())).await;
+    let (handle, mut control) = crate::control::call_channel();
+    let (callbacks, received) = mpsc::unbounded_channel();
+    let mut received = Some(received);
+    let mut live = Live::default();
+    let mut state = CallState::Connecting;
+    let mut report = CallReport::default();
+    let before_tick = |s: &mut setup::DriveState, _: &CallState, _: &mut CallControl| {
+        if let Some(received) = received.take() {
+            s.callbacks = received;
+            callbacks
+                .send(TrouterCallback {
+                    request_id: 0,
+                    content_encoding: None,
+                    path: format!("callAgent/{}/mixer/call/acceptance/", s.links.call_id()),
+                    body: json!({"callAcceptance": acceptance}).to_string(),
+                })
+                .unwrap();
+        } else if s.callbacks.is_empty() {
+            handle.commands.send(CallCommand::Hangup).unwrap();
+        }
+    };
+    let result = timeout(
+        Duration::from_secs(60),
+        Box::pin(drive(
+            &engine.inner,
+            &demo_options(),
+            &Timeline::new(false),
+            &Arc::default(),
+            demo_meeting(),
+            &mut live,
+            &mut control,
+            &mut state,
+            &mut report,
+            before_tick,
+        )),
+    )
+    .await
+    .expect("the call ends");
+    live.peers.iter().for_each(PeerConnection::close);
+    result
+}
+
+#[tokio::test]
+async fn an_acceptance_without_an_sdp_answer_ends_the_call() {
+    for media in [json!(null), json!({"blob": ""})] {
+        let result = accepted_without_sdp(json!({"mediaContent": media, "links": {}})).await;
+        let error = result.expect_err("the call went on without media");
+        assert!(error.to_string().contains("SDP answer"), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn a_lobby_acceptance_without_an_sdp_answer_keeps_waiting() {
+    let acceptance = json!({"controllerName": "lobby", "links": {}});
+    accepted_without_sdp(acceptance).await.unwrap();
+}
+
 #[test]
 fn drive_direct_stop_share_fits_on_one_mib_stack() {
     std::thread::Builder::new()

@@ -373,12 +373,9 @@ pub fn object_keys(value: &Value) -> String {
 fn acceptance(body: &Value) -> Result<Acceptance> {
     let accepted = &body["callAcceptance"];
     let media = &accepted["mediaContent"];
-    let sdp = media["blob"]
-        .as_str()
-        .ok_or_else(|| Error::Callback("acceptance without mediaContent.blob".into()))?
-        .to_owned();
     Ok(Acceptance {
-        sdp,
+        // Empty without an answer; the call loop decides what that means.
+        sdp: media["blob"].as_str().unwrap_or_default().to_owned(),
         from_mixer: media["fromMixer"].as_bool().unwrap_or(false),
         links: string_links(&accepted["links"]),
         controller_name: accepted["controllerName"].as_str().map(str::to_owned),

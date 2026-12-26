@@ -678,6 +678,15 @@ pub(super) async fn on_callback(
         Incoming::Snapshot(body) => (Ok(CallEvent::RosterUpdate(body)), String::new(), true),
     };
     match event {
+        // Nothing else brings the answer we wait for. Somebody in the lobby waits for the
+        // organizer, so that is not an end.
+        Ok(CallEvent::Acceptance(acceptance)) if acceptance.sdp.is_empty() && !s.remote_set => {
+            if !acceptance.in_lobby() {
+                return Err(Error::Signaling(
+                    "Teams accepted the call without an SDP answer".into(),
+                ));
+            }
+        }
         Ok(CallEvent::Acceptance(acceptance)) => {
             if !acceptance.from_mixer
                 && let Some(accepted_by) = &acceptance.accepted_by
