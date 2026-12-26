@@ -245,6 +245,50 @@ pub fn percent_done(sent: u64, total: u64) -> u8 {
     (sent.min(total) * 100 / total) as u8
 }
 
+/// The name to upload under: OneDrive refuses some characters, spaces or dots at the end and a
+/// few reserved names.
+fn drive_name(file_name: &str) -> String {
+    let cleaned: String = file_name
+        .chars()
+        .map(|character| {
+            if character.is_control() || "\"*:<>?/\\|".contains(character) {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect();
+    // A leading dot stays: `.env` is a name OneDrive takes.
+    let name = cleaned
+        .trim_start()
+        .trim_end_matches(|character: char| character == '.' || character.is_whitespace())
+        .replace("_vti_", "_vti-");
+    if name.is_empty() {
+        "file".to_owned()
+    } else if is_reserved_name(&name) {
+        format!("_{name}")
+    } else {
+        name
+    }
+}
+
+fn is_reserved_name(name: &str) -> bool {
+    if name.starts_with("~$")
+        || name.eq_ignore_ascii_case(".lock")
+        || name.eq_ignore_ascii_case("desktop.ini")
+    {
+        return true;
+    }
+    // The Windows device names are refused with any extension.
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let stem = stem.to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|device| {
+            stem.strip_prefix(device)
+                .is_some_and(|number| matches!(number.as_bytes(), [b'0'..=b'9']))
+        })
+}
+
 pub fn numbered_name(file_name: &str, number: usize) -> String {
     if number == 0 {
         return file_name.to_owned();
@@ -321,8 +365,9 @@ impl Graph {
         let home_drive =
             matches!(destination, UploadDestination::ChatFiles) && self.has_home_drive();
         let session = self.drive_session(home_drive)?;
-        let shown_name = file_name;
-        let file_name = self.free_name(session, destination, file_name).await?;
+        // The message shows this name, without the number a duplicate gets on OneDrive.
+        let shown_name = drive_name(file_name);
+        let file_name = self.free_name(session, destination, &shown_name).await?;
         let file_name = file_name.as_str();
         let session_url = match destination {
             UploadDestination::ChatFiles => urls::chat_files_upload_session(file_name),
@@ -366,7 +411,7 @@ impl Graph {
                     guard.disarm();
                     progress(100);
                     let mut uploaded = finished_item(answer.body)?;
-                    uploaded.name = shown_name.to_owned();
+                    uploaded.name = shown_name.clone();
                     uploaded.home_drive = home_drive;
                     return Ok(uploaded);
                 }
@@ -600,6 +645,44 @@ mod tests {
         );
         assert_eq!(super::numbered_name("README", 3), "README 3");
         assert_eq!(super::numbered_name(".env", 1), ".env 1");
+    }
+
+    #[test]
+    fn a_name_onedrive_refuses_is_cleaned_and_keeps_its_extension() {
+        for (name, cleaned) in [
+            (r#"a"b*c:d<e>f?g/h\i|j.pdf"#, "a_b_c_d_e_f_g_h_i_j.pdf"),
+            ("Q3: plan?.docx", "Q3_ plan_.docx"),
+            ("  report.pdf  ", "report.pdf"),
+            ("report.pdf. .", "report.pdf"),
+            ("tab\there.txt", "tab_here.txt"),
+            ("CON", "_CON"),
+            ("nul.txt", "_nul.txt"),
+            ("Com0.tar.gz", "_Com0.tar.gz"),
+            ("lpt9 .log", "_lpt9 .log"),
+            ("desktop.ini", "_desktop.ini"),
+            (".lock", "_.lock"),
+            ("~$plan.docx", "_~$plan.docx"),
+            ("a_vti_b.txt", "a_vti-b.txt"),
+            ("?.pdf", "_.pdf"),
+            ("", "file"),
+            (" . . ", "file"),
+        ] {
+            assert_eq!(super::drive_name(name), cleaned, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_onedrive_takes_is_unchanged() {
+        for name in [
+            "plan.pdf",
+            ".env",
+            "console.txt",
+            "COM10.txt",
+            "report (1) #2 50%.xlsx",
+            "Résumé final.docx",
+        ] {
+            assert_eq!(super::drive_name(name), name);
+        }
     }
 
     use super::*;
