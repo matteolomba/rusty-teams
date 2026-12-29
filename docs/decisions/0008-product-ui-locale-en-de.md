@@ -1,8 +1,7 @@
 ---
-status: superseded
+status: accepted
 date: 2026-11-12
 ---
-Superseded by [0024](0024-product-ui-locale-italian.md).
 
 # ADR 0008: Product UI is English and German
 

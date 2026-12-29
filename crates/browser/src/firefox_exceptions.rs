@@ -36,15 +36,26 @@ CREATE TABLE moz_hosts (
 
 /// The sites of the apps this launch opens, the work ones also through the MCAS proxy. Firefox
 /// looks the exception up under `https://` and the page's host, whatever the page's scheme.
-fn app_origins(start_urls: &[String]) -> Vec<String> {
+pub(crate) fn app_origins(start_urls: &[String]) -> Vec<String> {
     let mut origins = Vec::new();
     for app in [App::Teams, App::Personal] {
         if !start_urls.iter().any(|url| app.is_app_url(url)) {
             continue;
         }
         for origin in app.origins() {
+            if origin.ends_with(".microsoft.us")
+                && !start_urls.iter().any(|url| {
+                    url::Url::parse(url).ok().is_some_and(|parsed| {
+                        parsed.scheme() == "https"
+                            && parsed.port().is_none()
+                            && parsed.host_str() == origin.strip_prefix("https://")
+                    })
+                })
+            {
+                continue;
+            }
             origins.push((*origin).to_owned());
-            if app == App::Teams {
+            if app == App::Teams && !origin.ends_with(".microsoft.us") {
                 origins.push(format!("{origin}{MCAS_SUFFIX}"));
             }
         }

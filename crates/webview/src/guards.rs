@@ -1,53 +1,6 @@
 //! Small state guards shared by the Win32 window and WebView2 callback wiring.
 
-use std::cell::Cell;
 use std::collections::HashMap;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum InitMessage {
-    Drain,
-    Restart,
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Deferred {
-    pub drain: bool,
-    pub restart: bool,
-}
-
-/// Holds window messages that arrive while WebView2 views are being created.
-#[derive(Debug, Default)]
-pub(crate) struct InitGate {
-    initializing: Cell<bool>,
-    drain: Cell<bool>,
-    restart: Cell<bool>,
-}
-
-impl InitGate {
-    pub(crate) fn begin(&self) {
-        self.initializing.set(true);
-    }
-
-    /// Returns true when the caller must defer the message instead of handling it.
-    pub(crate) fn defer(&self, message: InitMessage) -> bool {
-        if !self.initializing.get() {
-            return false;
-        }
-        match message {
-            InitMessage::Drain => self.drain.set(true),
-            InitMessage::Restart => self.restart.set(true),
-        }
-        true
-    }
-
-    pub(crate) fn end(&self) -> Deferred {
-        self.initializing.set(false);
-        Deferred {
-            drain: self.drain.take(),
-            restart: self.restart.take(),
-        }
-    }
-}
 
 /// COM event registrations, removed before their controller is closed.
 #[derive(Default)]
@@ -113,34 +66,6 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
-
-    #[test]
-    fn messages_during_initialization_are_deferred_once() {
-        let gate = InitGate::default();
-        gate.begin();
-        assert!(gate.defer(InitMessage::Drain));
-        assert!(gate.defer(InitMessage::Drain));
-        assert!(gate.defer(InitMessage::Restart));
-        assert_eq!(
-            gate.end(),
-            Deferred {
-                drain: true,
-                restart: true
-            }
-        );
-        assert!(!gate.defer(InitMessage::Drain));
-        assert_eq!(gate.end(), Deferred::default());
-    }
-
-    #[test]
-    fn messages_after_initialization_are_not_deferred() {
-        let gate = InitGate::default();
-        assert!(!gate.defer(InitMessage::Restart));
-        gate.begin();
-        gate.end();
-        assert!(!gate.defer(InitMessage::Restart));
-        assert_eq!(gate.end(), Deferred::default());
-    }
 
     #[test]
     fn subscriptions_are_removed_once_and_on_drop() {

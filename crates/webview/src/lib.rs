@@ -7,6 +7,7 @@ mod embed;
 #[cfg(windows)]
 mod fanout;
 mod geometry;
+#[cfg(any(windows, test))]
 mod guards;
 #[cfg(windows)]
 mod host;
@@ -16,7 +17,10 @@ mod host_dialog;
 mod main_embed;
 #[cfg(any(windows, test))]
 mod park;
+#[cfg(any(windows, test))]
 mod sanitize;
+#[cfg(any(windows, test))]
+mod sign_in;
 #[cfg(any(windows, test))]
 mod sleep;
 #[cfg(windows)]

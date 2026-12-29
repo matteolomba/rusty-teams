@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Changed
+- Synced with upstream main through 0953ff98 (766 commits, 0.12.0 and the first 0.13 nightlies). The app crates now live in `crates/ui`, as upstream.
+- Where upstream has its own version of something the fork carried, the fork's copy is gone: people's calendars, slot drag in the calendar, compact chat rows, message links, spell check, chat list width, text sizes, host checks for the account token, and about 1300 unused texts.
+- Still the fork's own: update modes (Off, Manual, Automatic, Release page) with the fork's releases, Agents and MCP off until switched on, transcripts opt-in, accent colors and font pickers, API keys in the OS keyring, Italian wording, and the hardening of WebRTC, WebView2 and CalDAV.
+- The live transcript keeps 10,000 lines instead of 200.
+- Fork ADR on the keyring renumbered to 0200; upstream keeps its own numbers.
+
+### Fixed
+- API keys of agents are in the OS keyring again. 0.10.1-rc.1 wrote them to the cache database; they move back on the first start.
+- Agents and MCP really stay off until they are switched on in Settings: no server, no entry in other programs, no agent menus. Whoever used them in 0.10.1-rc.1 has to switch them on once.
+- A guest org uses the agents' API keys of the home org, and its update mode.
+- Signing out also removes the API keys of agents from the keyring.
+- A crash on Windows waits until its dump is written.
+- A second WebView2 host in the same process starts.
+- Update checks ask the fork's releases again, and the download's digest is checked before a swap.
+- Calls, lost in an earlier merge: a new offer without a DTLS fingerprint is accepted, a stuck audio device no longer blocks a call, and microphone and computer sound never feed the call at the same time.
+
+
 ## [0.10.1-rc.1] - 2026-12-18
 
 ### Changed

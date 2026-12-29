@@ -1,3 +1,4 @@
+use crate::hub::ReviewedChange;
 use std::collections::BTreeSet;
 
 pub const DEFAULT_PORT: u16 = 40615;
@@ -36,8 +37,18 @@ pub struct AgentPolicy {
     pub write: bool,
     pub review: bool,
     pub calendar: bool,
+    pub calendar_details: bool,
     pub transcripts: bool,
     pub meetings: bool,
+    /// Pin, mute and hide conversations: changes only the user's own list.
+    pub organize: bool,
+    /// Rename group chats, change their members and leave them. Always with a review.
+    pub manage: bool,
+    /// Set the user's own status. Always with a review.
+    pub status: bool,
+    /// See the call list and the running call, hang up, turn the microphone and camera off, open
+    /// the screen before a meeting. Starting a call always has a review.
+    pub calls: bool,
     /// Conversations with a running write window: readable and writable while it lasts.
     pub granted: BTreeSet<String>,
 }
@@ -52,8 +63,13 @@ impl Default for AgentPolicy {
             write: false,
             review: true,
             calendar: false,
+            calendar_details: false,
             transcripts: false,
             meetings: false,
+            organize: false,
+            manage: false,
+            status: false,
+            calls: false,
             granted: BTreeSet::new(),
         }
     }
@@ -77,13 +93,35 @@ impl AgentPolicy {
             && (self.write || self.granted.contains(conversation_id))
     }
 
+    /// Whether the user may still accept this change.
+    pub fn can_change(&self, change: &ReviewedChange, conversation_id: &str) -> bool {
+        match change {
+            ReviewedChange::Respond(_)
+            | ReviewedChange::DeleteMeeting { .. }
+            | ReviewedChange::EditMeeting(_)
+            | ReviewedChange::ForwardMeeting(_) => self.can_organize_meetings(),
+            ReviewedChange::Call { .. } => {
+                self.calls && self.can_read(ConversationKind::Chat, conversation_id)
+            }
+            ReviewedChange::AddFiles { channel_id, .. } => {
+                self.can_write(ConversationKind::Channel, channel_id)
+            }
+            ReviewedChange::NewChat { .. } => self.enabled && self.manage,
+            change if change.is_personal() => self.enabled && self.status,
+            _ => self.can_manage(ConversationKind::Chat, conversation_id),
+        }
+    }
+
+    pub fn can_propose_changes(&self) -> bool {
+        self.enabled && (self.manage || self.status || self.meetings || self.calls || self.write)
+    }
+
+    pub fn can_manage(&self, kind: ConversationKind, conversation_id: &str) -> bool {
+        self.manage && self.can_read(kind, conversation_id)
+    }
+
     pub fn can_organize_meetings(&self) -> bool {
         self.enabled && self.meetings
-    }
-    /// Transcripts are a separate opt-in: they are never sent to an agent by enabling the server
-    /// alone, and turning them off stops live captions and stored transcript reads at once.
-    pub fn can_read_transcripts(&self) -> bool {
-        self.enabled && self.transcripts
     }
 
     pub fn can_read_any_kind(&self, conversation_id: &str) -> bool {
@@ -232,21 +270,15 @@ mod tests {
                 && !policy.write
                 && policy.review
                 && !policy.calendar
+                && !policy.calendar_details
                 && !policy.transcripts
+                && !policy.organize
+                && !policy.manage
+                && !policy.status
+                && !policy.calls
         );
         assert_eq!(policy.chats, Access::None);
         assert_eq!(policy.channels, Access::None);
-    }
-    #[test]
-    fn transcripts_need_both_the_server_and_the_transcript_opt_in() {
-        let mut policy = AgentPolicy::default();
-        assert!(!policy.can_read_transcripts());
-        policy.transcripts = true;
-        assert!(!policy.can_read_transcripts());
-        policy.enabled = true;
-        assert!(policy.can_read_transcripts());
-        policy.transcripts = false;
-        assert!(!policy.can_read_transcripts());
     }
 
     #[test]

@@ -6,17 +6,6 @@ const MIN_OPAQUE_ID: usize = 32;
 const MIN_CONVERSATION_ID: usize = 20;
 const MAX_CDP_MESSAGE: usize = 200;
 
-pub(crate) const ENV_OS_SSO: &str = "RUSTY_TEAMS_ALLOW_OS_SSO";
-pub(crate) const ENV_CALL_SHADOW: &str = "RUSTY_TEAMS_CALL_SHADOW";
-
-/// Explicit opt-in only: an unset or unrecognised value keeps the protection off.
-pub(crate) fn env_flag(value: Option<&str>) -> bool {
-    matches!(
-        value,
-        Some("1" | "true" | "TRUE" | "yes" | "YES" | "on" | "ON")
-    )
-}
-
 fn is_id_char(character: char) -> bool {
     character.is_ascii_alphanumeric() || matches!(character, '_' | '%' | ':' | '@' | '.' | '-')
 }
@@ -103,15 +92,5 @@ mod tests {
         assert!(shortened.ends_with('…'));
         assert!(!shortened.contains("8f3a2c10-6b4d-4f1e-9a02-7c1d5e8b0f44"));
         assert_eq!(cdp_message("short message"), "short message");
-    }
-
-    #[test]
-    fn opt_in_flags_need_an_explicit_true() {
-        assert!(env_flag(Some("1")));
-        assert!(env_flag(Some("true")));
-        assert!(env_flag(Some("YES")));
-        assert!(!env_flag(None));
-        assert!(!env_flag(Some("0")));
-        assert!(!env_flag(Some("false")));
     }
 }

@@ -21,8 +21,8 @@ pub trait Launcher: Send + Sync {
     fn spawn(&self, request: &LaunchRequest) -> Result<Option<PipeConnection>, BrowserError>;
 
     /// Stops a browser that holds this profile without the app having started it in this run,
-    /// for example one an earlier app version left running on a debugging port. Only for the
-    /// pipe, where no port tells about such a browser.
+    /// for example one an earlier app version left running on a debugging port, or a Firefox
+    /// that closed its port and kept the profile lock.
     fn stop_profile_holder(&self) -> Result<(), BrowserError> {
         Ok(())
     }
@@ -35,6 +35,11 @@ pub trait Launcher: Send + Sync {
 
     /// The PID of the browser on `port`, when this launcher can signal it by PID.
     fn browser_pid(&self, _port: u16) -> Option<String> {
+        None
+    }
+
+    /// The PID of the running browser, to bring its window forward.
+    fn window_pid(&self, _port: u16) -> Option<u32> {
         None
     }
 
@@ -106,6 +111,32 @@ pub fn own_port_with_fallbacks(
         .or_else(|| fallbacks.iter().copied().find(|port| !listening(*port)))
 }
 
+/// Below the range Linux and macOS take the ports of outgoing connections from, so the port is
+/// still free when the browser restarts hours later.
+const PRIVATE_PORTS: std::ops::Range<u16> = 10_000..32_768;
+const PRIVATE_PORT_TRIES: usize = 32;
+
+/// The port for a Firefox of this profile: the one a Firefox left running on it serves, else a
+/// random free one. Until the app opens the only session Firefox allows, any program that
+/// knows the port could take it. `None` for every other browser.
+pub fn firefox_port(config: &Config) -> Option<u16> {
+    let platform = config.platform;
+    if config.engine != Engine::Firefox || !matches!(platform, Platform::Linux | Platform::Macos) {
+        return None;
+    }
+    crate::process::firefox_profile_holder(platform, &config.profile)
+        .filter(|pid| firefox_holder_still_serving(platform, pid))
+        .and_then(|pid| crate::process::firefox_debug_port(platform, &pid))
+        .or_else(random_free_port)
+}
+
+fn random_free_port() -> Option<u16> {
+    let span = u64::from(PRIVATE_PORTS.end - PRIVATE_PORTS.start);
+    (0..PRIVATE_PORT_TRIES)
+        .map(|_| PRIVATE_PORTS.start + (crate::browser::random_u64() % span) as u16)
+        .find(|port| std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, *port)).is_ok())
+}
+
 pub(crate) fn listening(port: u16) -> bool {
     TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), LISTEN_PROBE).is_ok()
 }
@@ -123,6 +154,8 @@ pub struct ArgumentSpec<'a> {
     pub profile: &'a str,
     pub headless: bool,
     pub user_agent: &'a str,
+    /// Explicit override configured by the user; applies to visible sign-in windows too.
+    pub custom_user_agent: Option<&'a str>,
     pub start_urls: &'a [String],
 }
 
@@ -151,19 +184,28 @@ pub fn chrome_arguments(spec: &ArgumentSpec) -> Vec<String> {
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
     ];
+    let custom_agent = spec.custom_user_agent.and_then(|agent| {
+        crate::sign_in_choice::validate_user_agent(agent)
+            .ok()
+            .flatten()
+    });
     if spec.headless {
+        let agent = custom_agent.as_deref().unwrap_or(spec.user_agent);
         arguments.extend([
             "--headless=new".into(),
-            format!("--user-agent={}", spec.user_agent),
+            format!("--user-agent={agent}"),
             "--window-size=1400,1000".into(),
         ]);
         arguments.extend(HEADLESS_MEMORY_FLAGS.iter().map(|flag| (*flag).to_owned()));
+    } else if let Some(agent) = custom_agent {
+        arguments.push(format!("--user-agent={agent}"));
     }
     arguments.extend(spec.start_urls.iter().cloned());
     arguments
 }
 
-/// Firefox keeps its own user agent: headless Firefox does not mark itself, so Microsoft accepts it.
+/// Firefox keeps its own user agent unless the user configures a custom one in `user.js`:
+/// headless Firefox does not mark itself, so Microsoft accepts it by default.
 pub fn firefox_arguments(spec: &ArgumentSpec) -> Vec<String> {
     let mut arguments = vec![
         format!("--remote-debugging-port={}", spec.port),
@@ -201,7 +243,55 @@ user_pref("privacy.clearOnShutdown.cookies", false);
 user_pref("privacy.clearOnShutdown.offlineApps", false);
 "#;
 
-fn write_firefox_prefs(profile: &str) -> std::io::Result<()> {
+const FIREFOX_USER_AGENT_PREF: &str = "general.useragent.override";
+
+fn firefox_prefs(validated_user_agent: Option<&str>) -> String {
+    let mut prefs = FIREFOX_PREFS.to_owned();
+    if let Some(valid) = validated_user_agent
+        && let Ok(encoded) = serde_json::to_string(valid)
+    {
+        prefs.push_str(&format!(
+            "user_pref(\"{FIREFOX_USER_AGENT_PREF}\", {encoded});\n"
+        ));
+    }
+    prefs
+}
+
+/// Firefox persists values copied from `user.js` into `prefs.js`, so omitting the line alone
+/// would leave a cleared override active on subsequent launches.
+fn strip_firefox_user_agent_pref(profile: &Path) -> std::io::Result<()> {
+    let prefs_path = profile.join("prefs.js");
+    let raw = match std::fs::read(&prefs_path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let needle = format!("user_pref(\"{FIREFOX_USER_AGENT_PREF}\",");
+    let mut changed = false;
+    let mut filtered = Vec::with_capacity(raw.len());
+    for line in raw.split_inclusive(|&byte| byte == b'\n') {
+        let text = String::from_utf8_lossy(line);
+        if text.trim_start().starts_with(&needle) {
+            changed = true;
+            continue;
+        }
+        filtered.extend_from_slice(line);
+    }
+    if changed {
+        let temp_path = profile.join("prefs.js.tmp");
+        if let Err(error) = std::fs::write(&temp_path, filtered) {
+            let _ = std::fs::remove_file(&temp_path);
+            return Err(error);
+        }
+        if let Err(error) = std::fs::rename(&temp_path, &prefs_path) {
+            let _ = std::fs::remove_file(&temp_path);
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+fn write_firefox_prefs(profile: &str, custom_user_agent: Option<&str>) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -218,7 +308,19 @@ fn write_firefox_prefs(profile: &str) -> std::io::Result<()> {
     }
     #[cfg(not(unix))]
     builder.create(profile)?;
-    std::fs::write(Path::new(profile).join("user.js"), FIREFOX_PREFS)
+    let profile_path = Path::new(profile);
+    let valid_override = custom_user_agent.and_then(|agent| {
+        crate::sign_in_choice::validate_user_agent(agent)
+            .ok()
+            .flatten()
+    });
+    if valid_override.is_none() {
+        strip_firefox_user_agent_pref(profile_path)?;
+    }
+    std::fs::write(
+        profile_path.join("user.js"),
+        firefox_prefs(valid_override.as_deref()),
+    )
 }
 
 pub fn user_agent(platform: Platform, major: u32) -> String {
@@ -254,28 +356,19 @@ pub(crate) fn major_from_version_output(output: &str) -> Option<u32> {
 
 const FALLBACK_MAJOR: u32 = 150;
 
-/// Marker directory used by `app_base::linux_fonts::hide_system_color_emoji`.
-/// Only that app-generated conf must be cleared for Chrome; a user-provided
-/// `FONTCONFIG_FILE` / `FONTCONFIG_PATH` stays inherited.
-const APP_EMOJI_FONTCONFIG_MARKER: &str = "fontconfig-emoji";
-
-fn is_app_emoji_fontconfig(value: &std::ffi::OsStr) -> bool {
-    std::path::Path::new(value)
-        .components()
-        .any(|component| component.as_os_str() == APP_EMOJI_FONTCONFIG_MARKER)
-}
+/// Only strip the exact file set by app_base::linux_fonts.
+const OWN_FONT_FILE: &str = "RUSTY_TEAMS_FONTCONFIG_FILE";
 
 fn strip_app_fontconfig(command: &mut Command) {
-    for key in app_fontconfig_keys(|key| std::env::var_os(key)) {
-        command.env_remove(key);
+    if app_fontconfig_is_set(|key| std::env::var_os(key)) {
+        command.env_remove("FONTCONFIG_FILE");
     }
+    command.env_remove(OWN_FONT_FILE);
 }
 
-fn app_fontconfig_keys(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<&'static str> {
-    ["FONTCONFIG_FILE", "FONTCONFIG_PATH"]
-        .into_iter()
-        .filter(|key| lookup(key).is_some_and(|value| is_app_emoji_fontconfig(&value)))
-        .collect()
+fn app_fontconfig_is_set(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    let installed = lookup(OWN_FONT_FILE);
+    installed.is_some() && installed == lookup("FONTCONFIG_FILE")
 }
 
 fn chrome_major(platform: Platform, executable: &Path) -> u32 {
@@ -484,6 +577,104 @@ fn start_chrome_first(executable: &Path, headless: bool) {
     });
 }
 
+/// The `.app` of a Firefox-family session browser. Launch Services treats every process from
+/// that bundle as the same app, so a headless start would otherwise own the Dock icon (#897).
+#[cfg(any(test, target_os = "macos"))]
+fn firefox_bundle(executable: &Path) -> Option<&Path> {
+    let macos = executable.parent()?;
+    if macos.file_name()? != "MacOS" {
+        return None;
+    }
+    let contents = macos.parent()?;
+    if contents.file_name()? != "Contents" {
+        return None;
+    }
+    let bundle = contents.parent()?;
+    matches!(
+        bundle.file_name()?.to_str()?,
+        "Firefox.app" | "Zen.app" | "Zen Browser.app" | "LibreWolf.app" | "Floorp.app"
+    )
+    .then_some(bundle)
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn ps_lists_executable(listing: &[u8], executable: &Path) -> bool {
+    let wanted = executable.as_os_str().as_encoded_bytes();
+    let base = executable.file_name().map(|name| name.as_encoded_bytes());
+    listing.split(|&byte| byte == b'\n').any(|line| {
+        let line = trim_ascii(line);
+        if line == wanted || base.is_some_and(|name| line == name) {
+            return true;
+        }
+        // Firefox used to exec Contents/MacOS/firefox-bin; `ps` may still list that name.
+        base.is_some_and(|name| {
+            line.len() == name.len() + 4 && line.starts_with(name) && line.ends_with(b"-bin")
+        })
+    })
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn trim_ascii(bytes: &[u8]) -> &[u8] {
+    let start = bytes
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    let end = bytes
+        .iter()
+        .rposition(|byte| !byte.is_ascii_whitespace())
+        .map(|index| index + 1)
+        .unwrap_or(start);
+    &bytes[start..end]
+}
+
+// A reused session counts as a start too. Never reopen the personal browser when the
+// watchdog later replaces a hung or closed session.
+#[cfg(target_os = "macos")]
+pub(crate) static FIRST_FIREFOX_START: std::sync::Once = std::sync::Once::new();
+
+/// How long the personal Firefox has to appear after `open -gj` before the session starts.
+#[cfg(target_os = "macos")]
+const FIREFOX_FIRST_WAIT: Duration = Duration::from_secs(8);
+
+/// Starts the user's Firefox-family app in the background when it is closed, so a later Dock
+/// click opens that app instead of the windowless Teams session. Runs for a visible sign-in
+/// start too: going headless stops that process and starts another.
+#[cfg(target_os = "macos")]
+fn start_firefox_first(executable: &Path) {
+    FIRST_FIREFOX_START.call_once(|| {
+        let Some(bundle) = firefox_bundle(executable) else {
+            return;
+        };
+        if firefox_already_running(executable) {
+            return;
+        }
+        // Open the bundle in the background, without Teams URLs, profile or debug port.
+        let _ = Command::new("/usr/bin/open")
+            .arg("-gj")
+            .arg(bundle)
+            .status();
+        let give_up = std::time::Instant::now() + FIREFOX_FIRST_WAIT;
+        while std::time::Instant::now() < give_up {
+            if firefox_already_running(executable) {
+                return;
+            }
+            std::thread::sleep(CHILD_POLL);
+        }
+        log::warn!(
+            "personal {} did not start before the Teams session browser",
+            executable.display()
+        );
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn firefox_already_running(executable: &Path) -> bool {
+    let Ok(processes) = Command::new("/bin/ps").args(["-x", "-o", "comm="]).output() else {
+        return false;
+    };
+    processes.status.success() && ps_lists_executable(&processes.stdout, executable)
+}
+
 #[derive(Clone, Copy)]
 enum ChildSignal {
     Terminate,
@@ -494,30 +685,50 @@ const CHILD_POLL: Duration = Duration::from_millis(100);
 /// How long a pipe browser gets after SIGTERM before SIGKILL, when it is killed rather than
 /// stopped.
 const KILL_TERM_WAIT: Duration = Duration::from_secs(3);
+/// How long a leftover Firefox gets to write cookies before SIGTERM. At 0.2 s a cookie written
+/// just before `browser.close` was lost; at 0.5 s it was on disk (#820).
+const FIREFOX_PROFILE_RELEASE: Duration = Duration::from_millis(500);
 
 impl Launcher for SystemLauncher {
     fn spawn(&self, request: &LaunchRequest) -> Result<Option<PipeConnection>, BrowserError> {
         let executable = self.config.executable()?;
         let pipe = self.config.uses_pipe();
+        let custom_ua = crate::sign_in_choice::load_user_agent();
         let arguments = match self.config.engine {
             Engine::Chromium => {
                 #[cfg(target_os = "macos")]
                 start_chrome_first(&executable, request.headless);
-                let agent = user_agent(
-                    self.config.platform,
-                    chrome_major(self.config.platform, &executable),
-                );
+                // On WSL the profile is a Windows path.
+                if self.config.platform != Platform::Wsl
+                    && let Err(error) = crate::chromium_exceptions::allow_sign_in_frames(
+                        Path::new(&self.config.profile),
+                        &request.start_urls,
+                    )
+                {
+                    log::warn!("could not allow the sign-in cookies on the Teams page: {error}");
+                }
+                let agent = if custom_ua.is_some() || !request.headless {
+                    String::new()
+                } else {
+                    user_agent(
+                        self.config.platform,
+                        chrome_major(self.config.platform, &executable),
+                    )
+                };
                 chrome_arguments(&ArgumentSpec {
                     port: self.config.port,
                     pipe,
                     profile: &self.config.profile,
                     headless: request.headless,
                     user_agent: &agent,
+                    custom_user_agent: custom_ua.as_deref(),
                     start_urls: &request.start_urls,
                 })
             }
             Engine::Firefox => {
-                write_firefox_prefs(&self.config.profile)?;
+                #[cfg(target_os = "macos")]
+                start_firefox_first(&executable);
+                write_firefox_prefs(&self.config.profile, custom_ua.as_deref())?;
                 if let Err(error) = crate::firefox_exceptions::allow_app_sites(
                     Path::new(&self.config.profile),
                     &request.start_urls,
@@ -530,6 +741,7 @@ impl Launcher for SystemLauncher {
                     profile: &self.config.profile,
                     headless: request.headless,
                     user_agent: "",
+                    custom_user_agent: custom_ua.as_deref(),
                     start_urls: &request.start_urls,
                 })
             }
@@ -556,6 +768,9 @@ impl Launcher for SystemLauncher {
     }
 
     fn stop_profile_holder(&self) -> Result<(), BrowserError> {
+        if self.config.engine == Engine::Firefox {
+            return self.stop_firefox_profile_holder();
+        }
         if !self.config.uses_pipe() {
             return Ok(());
         }
@@ -621,6 +836,16 @@ impl Launcher for SystemLauncher {
         crate::process::browser_pid(self.config.platform, port)
     }
 
+    fn window_pid(&self, port: u16) -> Option<u32> {
+        if self.config.uses_pipe() {
+            return self
+                .pipe_child()
+                .filter(|child| child.alive())
+                .map(|child| child.pid());
+        }
+        self.browser_pid(port)?.parse().ok()
+    }
+
     fn stop_pid(
         &self,
         pid: &str,
@@ -645,6 +870,53 @@ impl Launcher for SystemLauncher {
             &self.config.profile,
         )
     }
+}
+
+impl SystemLauncher {
+    /// A Firefox that closed its debugging port but still holds the profile: give it a moment
+    /// to finish writing cookies, then SIGTERM. A browser that still listens on its own port
+    /// is this session's and is stopped through BiDi, never here. Another program on that
+    /// old port does not count: the next start may already have fallen back (#820).
+    fn stop_firefox_profile_holder(&self) -> Result<(), BrowserError> {
+        let platform = self.config.platform;
+        if !matches!(platform, Platform::Linux | Platform::Macos) {
+            return Ok(());
+        }
+        let Some(pid) = crate::process::firefox_profile_holder(platform, &self.config.profile)
+        else {
+            return Ok(());
+        };
+        if firefox_holder_still_serving(platform, &pid) {
+            return Ok(());
+        }
+        log::info!("stopping a Firefox left running on this profile (pid {pid})");
+        // SIGTERM sooner than this lost a cookie written just before `browser.close` (#820).
+        std::thread::sleep(FIREFOX_PROFILE_RELEASE);
+        // Recheck after the wait: the PID may have exited and been reused.
+        match crate::process::firefox_profile_holder(platform, &self.config.profile) {
+            Some(still) if still == pid && !firefox_holder_still_serving(platform, &pid) => {}
+            _ => return Ok(()),
+        }
+        let now = std::time::Instant::now();
+        if crate::process::stop_pid(platform, &pid, now, now + crate::process::EXIT_WAIT).is_ok() {
+            return Ok(());
+        }
+        match crate::process::firefox_profile_holder(platform, &self.config.profile) {
+            Some(still) if still == pid => crate::process::kill_pid(platform, &pid),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn firefox_holder_still_serving(platform: Platform, pid: &str) -> bool {
+    let Some(port) = crate::process::firefox_debug_port(platform, pid) else {
+        return false;
+    };
+    listening(port)
+        && !matches!(
+            crate::process::pid_listens_on(platform, pid, port),
+            Some(false)
+        )
 }
 
 /// The command that starts `executable` with `profile`. A Flatpak browser started from the
@@ -711,6 +983,53 @@ mod tests {
         assert_eq!(chrome_bundle(chrome, false, true), None);
         let other = Path::new("/Applications/Chromium.app/Contents/MacOS/Chromium");
         assert_eq!(chrome_bundle(other, true, true), None);
+    }
+
+    #[test]
+    fn firefox_first_uses_the_session_browser_bundle() {
+        let firefox = Path::new("/Applications/Firefox.app/Contents/MacOS/firefox");
+        assert_eq!(
+            firefox_bundle(firefox),
+            Some(Path::new("/Applications/Firefox.app"))
+        );
+        let zen = Path::new("/Users/joe/Applications/Zen.app/Contents/MacOS/zen");
+        assert_eq!(
+            firefox_bundle(zen),
+            Some(Path::new("/Users/joe/Applications/Zen.app"))
+        );
+        let zen_browser = Path::new("/Applications/Zen Browser.app/Contents/MacOS/zen");
+        assert_eq!(
+            firefox_bundle(zen_browser),
+            Some(Path::new("/Applications/Zen Browser.app"))
+        );
+        assert_eq!(
+            firefox_bundle(Path::new(
+                "/Applications/LibreWolf.app/Contents/MacOS/librewolf"
+            )),
+            Some(Path::new("/Applications/LibreWolf.app"))
+        );
+        assert_eq!(
+            firefox_bundle(Path::new("/Applications/Floorp.app/Contents/MacOS/floorp")),
+            Some(Path::new("/Applications/Floorp.app"))
+        );
+        assert_eq!(firefox_bundle(Path::new("/usr/bin/firefox")), None);
+        assert_eq!(
+            firefox_bundle(Path::new(
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn firefox_first_sees_an_already_running_personal_browser() {
+        let firefox = Path::new("/Applications/Firefox.app/Contents/MacOS/firefox");
+        let listing = b"/sbin/launchd\n/Applications/Firefox.app/Contents/MacOS/firefox\n";
+        assert!(ps_lists_executable(listing, firefox));
+        assert!(ps_lists_executable(b"  firefox  \n", firefox));
+        assert!(ps_lists_executable(b"firefox-bin\n", firefox));
+        assert!(!ps_lists_executable(b"firefox-bin-helper\n", firefox));
+        assert!(!ps_lists_executable(b"", firefox));
     }
 
     struct Owners(Vec<(u16, bool)>);
@@ -808,6 +1127,49 @@ mod tests {
     }
 
     #[test]
+    fn a_random_port_is_free_and_changes_between_starts() {
+        let ports: std::collections::HashSet<u16> =
+            (0..8).filter_map(|_| random_free_port()).collect();
+        assert!(ports.len() > 1, "{ports:?}");
+        assert!(ports.iter().all(|port| PRIVATE_PORTS.contains(port)));
+    }
+
+    /// `FIREFOX=/path/to/firefox cargo t a_real_firefox -- --ignored`. Opens no web page.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "starts the Firefox named in FIREFOX"]
+    async fn a_real_firefox_is_found_again_on_its_random_port() {
+        let folder = tempfile::tempdir().unwrap();
+        let inputs = crate::ConfigInputs {
+            windows_variables: Default::default(),
+            linux_data_dir: Some(folder.path().to_path_buf()),
+            home_dir: None,
+            to_local: &str::to_owned,
+        };
+        let mut config = Config::resolve(Platform::Linux, 9222, &inputs).unwrap();
+        config.engine = Engine::Firefox;
+        config.search =
+            crate::config::BrowserSearch::Files(vec![std::env::var_os("FIREFOX").unwrap().into()]);
+        let port = firefox_port(&config).unwrap();
+        let config = config.with_port(port);
+
+        let browser = crate::Browser::with_apps(config.clone(), &[]);
+        browser.ensure_running().await.unwrap();
+        assert!(matches!(
+            crate::bidi::Bidi::new(port).connect().await,
+            Err(BrowserError::SessionTaken(_))
+        ));
+        drop(browser);
+
+        assert_eq!(firefox_port(&config), Some(port));
+        let next_start = crate::Browser::with_apps(config.clone(), &[]);
+        next_start.ensure_running().await.unwrap();
+        next_start.stop_or_kill().await.unwrap();
+        assert!(!listening(port));
+        assert_ne!(firefox_port(&config), Some(port));
+    }
+
+    #[test]
     fn own_port_keeps_a_browser_whose_owner_cannot_be_told() {
         let held = listeners(1);
         let unknown = held[0].local_addr().unwrap().port();
@@ -825,6 +1187,7 @@ mod tests {
             profile: r"C:\p\rusty-teams-chrome",
             headless,
             user_agent: "UA",
+            custom_user_agent: None,
             start_urls: urls,
         }
     }
@@ -893,6 +1256,46 @@ mod tests {
     }
 
     #[test]
+    fn custom_user_agent_applies_to_headless_and_visible_chromium() {
+        let urls = vec!["https://teams.cloud.microsoft/".to_owned()];
+        let headless = chrome_arguments(&ArgumentSpec {
+            custom_user_agent: Some("CustomUA/1.0"),
+            ..spec(true, &urls)
+        });
+        assert!(headless.contains(&"--user-agent=CustomUA/1.0".to_owned()));
+        assert!(!headless.contains(&"--user-agent=UA".to_owned()));
+
+        let visible = chrome_arguments(&ArgumentSpec {
+            custom_user_agent: Some("CustomUA/1.0"),
+            ..spec(false, &urls)
+        });
+        assert!(visible.contains(&"--user-agent=CustomUA/1.0".to_owned()));
+        assert!(!visible.iter().any(|argument| argument.contains("headless")));
+        assert_eq!(visible.last(), Some(&urls[0]));
+
+        for ignored in ["", "   ", "bad\nua"] {
+            let fallback = chrome_arguments(&ArgumentSpec {
+                custom_user_agent: Some(ignored),
+                ..spec(true, &urls)
+            });
+            assert!(
+                fallback.contains(&"--user-agent=UA".to_owned()),
+                "{ignored:?}"
+            );
+            let visible_ignored = chrome_arguments(&ArgumentSpec {
+                custom_user_agent: Some(ignored),
+                ..spec(false, &urls)
+            });
+            assert!(
+                !visible_ignored
+                    .iter()
+                    .any(|argument| argument.starts_with("--user-agent=")),
+                "{ignored:?}"
+            );
+        }
+    }
+
+    #[test]
     fn firefox_arguments_use_bidi_port_own_profile_and_no_user_agent() {
         let urls = vec!["https://teams.cloud.microsoft/".to_owned()];
         let headless = firefox_arguments(&spec(true, &urls));
@@ -918,13 +1321,13 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
         let profile = directory.path().join("firefox");
-        write_firefox_prefs(profile.to_str().unwrap()).unwrap();
+        write_firefox_prefs(profile.to_str().unwrap(), None).unwrap();
         assert_eq!(
             std::fs::metadata(&profile).unwrap().permissions().mode() & 0o777,
             0o700
         );
         std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o755)).unwrap();
-        write_firefox_prefs(profile.to_str().unwrap()).unwrap();
+        write_firefox_prefs(profile.to_str().unwrap(), None).unwrap();
         assert_eq!(
             std::fs::metadata(&profile).unwrap().permissions().mode() & 0o777,
             0o700
@@ -932,6 +1335,62 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(profile.join("user.js")).unwrap(),
             FIREFOX_PREFS
+        );
+    }
+
+    #[test]
+    fn firefox_prefs_escape_custom_user_agent_and_strip_stale_override() {
+        let prefs = firefox_prefs(Some(r#"Mozilla/5.0 "Custom"\Agent"#));
+        assert!(prefs.starts_with(FIREFOX_PREFS));
+        assert!(prefs.contains(
+            r#"user_pref("general.useragent.override", "Mozilla/5.0 \"Custom\"\\Agent");"#
+        ));
+        assert_eq!(firefox_prefs(None), FIREFOX_PREFS);
+
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().join("firefox");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(
+            profile.join("prefs.js"),
+            concat!(
+                "user_pref(\"keep.me\", true);\n",
+                "  user_pref(\"general.useragent.override\", \"OldUA/1.0\");\n",
+                "user_pref(\"general.useragent.override.extra\", true);\n",
+                "user_pref(\"general.useragent.override\", \"TrailingEOF/1.0\");",
+            ),
+        )
+        .unwrap();
+        write_firefox_prefs(profile.to_str().unwrap(), Some("bad\nuser_pref(x,1)")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(profile.join("user.js")).unwrap(),
+            FIREFOX_PREFS
+        );
+        assert_eq!(
+            std::fs::read_to_string(profile.join("prefs.js")).unwrap(),
+            concat!(
+                "user_pref(\"keep.me\", true);\n",
+                "user_pref(\"general.useragent.override.extra\", true);\n",
+            )
+        );
+        assert!(!profile.join("prefs.js.tmp").exists());
+    }
+
+    #[test]
+    fn firefox_prefs_abort_when_clearing_stale_override_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().join("firefox");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(
+            profile.join("prefs.js"),
+            "user_pref(\"general.useragent.override\", \"OldUA/1.0\");\n",
+        )
+        .unwrap();
+        std::fs::write(profile.join("user.js"), "keep").unwrap();
+        std::fs::create_dir(profile.join("prefs.js.tmp")).unwrap();
+        assert!(write_firefox_prefs(profile.to_str().unwrap(), None).is_err());
+        assert_eq!(
+            std::fs::read_to_string(profile.join("user.js")).unwrap(),
+            "keep"
         );
     }
 
@@ -988,13 +1447,17 @@ mod tests {
 
     #[test]
     fn chrome_drops_only_app_emoji_fontconfig() {
-        let keys = app_fontconfig_keys(|key| match key {
-            "FONTCONFIG_FILE" => Some("/tmp/cache/fontconfig-emoji/fonts.conf".into()),
-            "FONTCONFIG_PATH" => Some("/etc/fonts".into()),
+        assert!(app_fontconfig_is_set(|key| match key {
+            OWN_FONT_FILE | "FONTCONFIG_FILE" =>
+                Some("/tmp/cache/fontconfig-emoji/fonts.conf".into()),
             _ => None,
-        });
-        assert_eq!(keys, vec!["FONTCONFIG_FILE"]);
-        assert!(app_fontconfig_keys(|_| None).is_empty());
+        }));
+        assert!(!app_fontconfig_is_set(|key| match key {
+            "FONTCONFIG_FILE" => Some("/custom/fontconfig-emoji/fonts.conf".into()),
+            OWN_FONT_FILE => Some("/tmp/cache/fontconfig-emoji/fonts.conf".into()),
+            _ => None,
+        }));
+        assert!(!app_fontconfig_is_set(|_| None));
     }
 
     #[test]

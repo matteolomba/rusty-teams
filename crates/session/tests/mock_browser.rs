@@ -221,7 +221,7 @@ async fn ungranted_scope_is_login_required() {
         )
         .await
         .unwrap_err();
-    assert!(matches!(error, Error::LoginRequired { .. }));
+    assert!(matches!(error, Error::LoginRequired(_)));
 }
 
 #[tokio::test]
@@ -290,7 +290,7 @@ async fn missing_token_with_login_tab_is_login_required() {
         )
         .await
         .unwrap_err();
-    assert!(matches!(error, Error::LoginRequired { .. }), "{error}");
+    assert!(matches!(error, Error::LoginRequired(_)), "{error}");
 }
 
 #[tokio::test]
@@ -310,7 +310,7 @@ async fn run_page_script_skips_the_token_acquire_gate() {
     .await
     .unwrap();
     let outcome = session
-        .run_page_script(App::Personal, "return args;", &json!({"ok": true}))
+        .run_page_script(App::Personal, "return args;", &json!({"ok": true}), false)
         .await
         .unwrap();
     assert_eq!(outcome["body"]["ok"], true);

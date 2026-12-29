@@ -62,8 +62,52 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0045](0045-chromium-sign-in-browser-uses-a-debugging-pipe.md) | A Chromium sign-in browser talks DevTools over a pipe |
 | [0046](0046-capture-hook-runs-gain-and-noise-suppression.md) | The capture hook runs gain control and noise suppression |
 | [0047](0047-meeting-media-recovery.md) | Recover meeting media within the existing call |
+| [0048](0048-switching-meetings.md) | Wait for local media hold before switching meetings |
+| [0049](0049-prejoin-roster-lifetime.md) | Tie the meeting preview roster to the pending join |
+| [0072](0072-editing-a-meeting-sends-only-the-changes.md) | Editing a meeting sends only the changes |
 | [0050](0050-firefox-profile-exempts-teams-from-tracking-protection.md) | The Firefox profile exempts the Teams sites from tracking protection |
-| [0051](0051-app-wide-settings-file.md) | UI preferences of the computer live in app-settings.json |
-| [0052](0052-write-windows-belong-to-who-asked.md) | Write windows belong to whoever they were granted to |
+| [0051](0051-downloads-dialog-and-history.md) | Downloads dialog and saved-file history |
+| [0052](0052-linux-ui-font-follows-the-desktop.md) | The Linux UI font follows the desktop |
+| [0053](0053-linux-tray-icon-carries-the-presence.md) | The Linux tray icon carries the presence |
+| [0054](0054-theme-files.md) | Theme files in the user config folder |
+| [0055](0055-omarchy-theme-adapter.md) | Omarchy theme adapter |
+| [0056](0056-agents-change-own-messages-through-review.md) | Agents change the user's own messages through the same review as reactions |
+| [0057](0057-personal-handoff-carries-the-live-session.md) | The personal handoff carries the Teams Free session |
+| [0058](0058-snap-profile-and-leftover-sign-out.md) | Snap Firefox keeps its profile under ~/snap; leftover holders defer only that profile |
+| [0059](0059-linux-macos-sleep-the-idle-browser.md) | Linux and macOS stop the idle managed browser |
+| [0060](0060-calendar-days-across-a-daylight-saving-switch.md) | Calendar days across a daylight saving switch |
+| [0061](0061-room-suggestions-for-a-new-meeting.md) | Which rooms a new meeting suggests, and how all of them are listed |
+| [0062](0062-partial-meeting-join-answer.md) | A meeting join answer that lists only the joiner is partial |
+| [0063](0063-search-shows-local-results-first.md) | Search shows local results first, then takes Teams' order |
+| [0065](0065-windows-call-follows-the-headset-mute-button.md) | On Windows a call follows the mute button of a USB headset |
+| [0066](0066-away-after-is-a-local-choice.md) | The time before Away is a local choice, Never included |
+| [0070](0070-merged-view-of-peoples-calendars.md) | People's calendars can share one grid |
+| [0071](0071-mcp-file-attachments.md) | MCP drafts keep a snapshot of each attached file |
+| [0075](0075-a-turned-off-everyone-stays-quiet.md) | An @everyone whose setting is Off stays quiet |
+| [0076](0076-turn-off-all-notifications.md) | A switch to turn off all notifications |
+| [0077](0077-prepare-the-meeting-join-in-the-preview.md) | Prepare the meeting join in the preview, connect media with the click |
+| [0078](0078-windows-converts-call-audio-for-other-output-formats.md) | Windows converts the call audio for output formats WebRTC does not open |
+| [0079](0079-gpu-compositor-recovery.md) | GPU camera compositor recovery, overlap serialization and observability |
+| [0080](0080-at-most-12-candidates-in-a-direct-call.md) | A direct call sends at most 12 connection candidates |
+| [0081](0081-new-meeting-options.md) | What the new meeting form sends when an option is left alone |
+| [0082](0082-nightly-update-channel.md) | Nightly update channel follows the running build and never downgrades |
+| [0083](0083-mcp-calendar-details-permission.md) | MCP calendar details have their own permission |
+| [0084](0084-notifications-inside-the-app-window.md) | Notifications inside the app window |
+| [0085](0085-one-end-for-every-screen-share.md) | Every screen share ends the same way |
+| [0086](0086-call-video-is-requested-at-the-drawn-tile-size.md) | Call video is requested at the size of the drawn tile |
+| [0087](0087-mcp-get-file-saves-attached-files.md) | MCP `get_file` saves attached files in a folder of the app |
+| [0088](0088-a-guest-org-whose-cache-does-not-open.md) | A guest org whose cache does not open leaves the window as it is |
+| [0089](0089-repeating-a-new-meeting.md) | How a new meeting repeats |
+| [0090](0090-mcp-wait-quiet-seconds.md) | Quiet waiting in `wait_for_event` |
+| [0091](0091-mcp-read-receipts.md) | Read receipts in `read_messages` |
+| [0092](0092-dragging-a-meeting.md) | Dragging a meeting saves it like an edit |
+| [0093](0093-mcp-image-path.md) | MCP `write_message.images` accepts a local file path |
+| [0094](0094-printing-through-the-browser.md) | Printing goes through the browser |
+| [0095](0095-mcp-presence.md) | Presence for members of an allowed chat |
+| [0096](0096-the-teams-command.md) | The app's own executable is also a command line client |
+| [0097](0097-mcp-scheduled-send.md) | Scheduled send through `write_message` |
+| [0098](0098-mcp-follow-up.md) | Follow up after no reply through `follow_up` |
+| [0099](0099-changes-of-group-chats-wait-for-the-user.md) | Changes of group chats by the command always wait for the user |
+| [0200](0200-secrets-live-in-the-os-keyring.md) | Secrets live in the OS keyring, the cache is owner-only |
 
-Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).
+Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

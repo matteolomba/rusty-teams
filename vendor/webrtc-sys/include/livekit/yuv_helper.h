@@ -388,4 +388,5 @@ static void argb_scale(const uint8_t* src_argb,
                                    src_height, dst_argb, dst_stride_argb,
                                    dst_width, dst_height, libyuv::kFilterBox));
 }
+
 }  // namespace livekit_ffi

@@ -1,4 +1,4 @@
-(async ({requests, resource, scope, marginMs, concurrency, maxBytes, forceRefresh, nestedApp, tenant}) => {
+(async ({requests, resource, scope, marginMs, concurrency, maxBytes, forceRefresh, nestedApp, tenant, expectedUser}) => {
   const fresh = (expires) => expires > Date.now() + marginMs;
   const normalize = (value) => value.toLowerCase().replace(/\/\/+(?=[^/]*$)/, '/');
   const covers = (value, name) => value === name || value === name + '.all';
@@ -6,16 +6,30 @@
   const sealed = [];
   let activeHome = null;
   let opened = 0;
-  // Teams web's own sign-in state, one record per signed-in user. A failed renewal records
-  // LoginError or InteractionRequired, and the page shows "We need you to sign in again".
-  const teamsAsksForSignIn = () => {
-    for (let index = 0; index < localStorage.length; index++) {
-      const key = localStorage.key(index) || '';
-      if (/^tmp\.auth\.v1\..+\.UserAuthState\.UserAuthState$/.test(key)
-        && /"(LoginError|InteractionRequired)"/.test(localStorage.getItem(key) || '')) return true;
-    }
-    return false;
+  // Teams web asks the active account to sign in again ("We need you to sign in again").
+  const teamsAsksForSignIn = __ASKS_FOR_SIGN_IN__;
+  // Behind Defender for Cloud Apps the token request is redirected, and the browser hides most
+  // refusals of Microsoft as a plain 'Failed to fetch'. Teams web knows it was refused, so ask
+  // its state. Only the real user counts, the dummy-user record can keep an old LoginError.
+  // That state can be old, so first see if the sign-in host answers: without network it is no
+  // refusal. A no-cors answer can not be read, but it only comes when the host was reached.
+  const proxyHidRefusal = async (error) => {
+    if (!location.hostname.endsWith('.mcas.ms') || !/^TypeError/.test(error || '')) return false;
+    // the active account only, a old record of a other user is no refusal of this one
+    return teamsAsksForSignIn(/"InteractionRequired"/) && signInHostAnswers();
   };
+  const signInHostAnswers = async () => {
+    try {
+      await fetch('https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration',
+        {mode: 'no-cors', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(5000)});
+      return true;
+    } catch (unreachable) { return false; }
+  };
+  // Behind the proxy every token request of the page is turned away: the proxy sends it back to
+  // login.microsoftonline.com with a redirect the page may not read. Teams web gets its own org's
+  // tokens in other ways, so this only hurts a guest org, and it does not go away by retrying.
+  const proxyBlocksTokens = async (error) =>
+    location.hostname.endsWith('.mcas.ms') && /^TypeError/.test(error || '') && signInHostAnswers();
   const take = (key, entry) => {
     if (key.endsWith('active-account-filters') && entry.homeAccountId) activeHome = entry.homeAccountId;
     if (typeof entry.secret === 'string') entries.push(entry);
@@ -37,19 +51,27 @@
       opened++;
     }
   }
-  const ownAccount = (entry) => !activeHome || entry.homeAccountId === activeHome;
+  const isExpected = (home) => home.split('.')[0].toLowerCase() === expectedUser.toLowerCase();
+  const ownAccount = (entry) => activeHome
+    ? entry.homeAccountId === activeHome
+    : !expectedUser || isExpected(entry.homeAccountId || '');
+  // The home account is also in the entries of a guest tenant, so this holds there as well.
+  const homes = activeHome ? [activeHome] : entries.map((entry) => entry.homeAccountId).filter(Boolean);
+  const otherAccount = Boolean(expectedUser) && homes.length > 0 && !homes.some(isExpected);
   const homeTenant = (entry) => (entry.homeAccountId || '').split('.')[1];
   // Without a tenant the account's home tenant; a guest tenant is reached with the same account's refresh token.
   const inTenant = (entry) => tenant ? entry.realm === tenant : (!entry.realm || entry.realm === homeTenant(entry));
   const cache = (window.__rustyTeamsTokens = window.__rustyTeamsTokens || {});
   const acquire = async (resource, scope) => {
+    // Keep in step with OTHER_ACCOUNT in src/error.rs.
+    if (otherAccount) return {token: null, refreshError: 'other_account: the browser is signed in with another account'};
     const base = resource.replace(/\/+$/, '');
     const wanted = (base + '/' + scope).toLowerCase();
     const short = scope.toLowerCase();
     const underResource = (name) => normalize(name).startsWith(base.toLowerCase() + '/');
     const grants = (scopes) => scopes.some(s => (scope === '.default' ? underResource(s) : covers(normalize(s), wanted))
       || (base === 'https://graph.microsoft.com' && covers(s.toLowerCase(), short)));
-    const cacheKey = [base, nestedApp ? nestedApp.clientId : '', tenant || ''].join('|');
+    const cacheKey = [base, nestedApp ? nestedApp.clientId : '', tenant || '', activeHome || expectedUser || ''].join('|');
     let token = null, expiresOn = 0;
     for (const entry of forceRefresh ? [] : entries) {
       if (entry.credentialType !== 'AccessToken' || (entry.tokenType && entry.tokenType !== 'Bearer')) continue;
@@ -76,11 +98,19 @@
     // Microsoft would. Teams may still renew it in its hidden frame, so the app waits a while
     // before it opens the sign-in. A guest org shares the home account's tokens, so its sessions
     // leave this to the home one.
-    if (!token && !tenant && !refreshTokens.length && ownRefreshTokens.length) {
-      // Keep in step with TEAMS_ASKS_TO_SIGN_IN / ALL_REFRESH_TOKENS_EXPIRED in src/error.rs.
-      refreshError = teamsAsksForSignIn()
-        ? 'interaction_required: Teams web asks to sign in again'
-        : 'interaction_required: all refresh tokens expired';
+    // With InteractionRequired teams web already removed the refresh token itself, so none is left
+    // at all. That only counts when every sealed entry was opened, else it can be in a closed one.
+    const sawAllTokens = ownRefreshTokens.length > 0 || opened === sealed.length;
+    if (!token && !tenant && !refreshTokens.length && sawAllTokens) {
+      // Keep in step with TEAMS_ASKS_TO_SIGN_IN / ALL_REFRESH_TOKENS_EXPIRED / TEAMS_RENEWS_ITSELF
+      // in src/error.rs.
+      if (teamsAsksForSignIn()) refreshError = 'interaction_required: Teams web asks to sign in again';
+      else if (ownRefreshTokens.length) refreshError = 'interaction_required: all refresh tokens expired';
+      // no refresh token at all (seen on a browser without one): Teams renews its access tokens itself
+      // a few minutes after they run out. Its own tokens of this account are there, so it is still
+      // signed in, only the token is not renewed yet.
+      else if (entries.some(entry => entry.credentialType === 'AccessToken' && ownAccount(entry)))
+        refreshError = 'Teams web renews its tokens itself';
     }
     // An earlier refusal (e.g. MFA) is what the app acts on, so a later error does not replace it.
     const refused = () => /invalid_grant|interaction_required/.test(refreshError || '');
@@ -107,6 +137,14 @@
       } catch (error) {
         if (!refused()) refreshError = String(error);
       }
+    }
+    if (!token && !tenant && await proxyHidRefusal(refreshError)) {
+      // not the text of an expired session: this is a refusal, waiting on Teams does not help
+      refreshError = 'interaction_required: the renewal was refused behind the proxy';
+    }
+    if (!token && tenant && await proxyBlocksTokens(refreshError)) {
+      // Keep in step with PROXY_BLOCKS_TOKENS in src/error.rs.
+      refreshError = 'proxy_blocked: the proxy turns away token requests of the page';
     }
     return {token, refreshError};
   };
@@ -211,10 +249,6 @@
     socket.onclose = () => finish(received.length ? 200 : 0);
   });
   const run = async (request) => {
-    // The host check runs in Rust (TOKEN_DOMAINS); an URL outside it never gets the token.
-    if (!request.anonymous && !request.tokenAllowed) {
-      return {status: 0, body: 'refusing to send an account token outside Microsoft domains'};
-    }
     if (request.signalr) return exchange(request);
     if (request.augloop) return converse(request);
     try {

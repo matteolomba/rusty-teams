@@ -5,8 +5,6 @@ use crate::error::{Error, Result};
 use crate::store::Store;
 
 pub const CALENDAR_ACCOUNTS_KEY: &str = "calendar.accounts";
-/// Vault key prefix of an account's Google tokens: `google-calendar/<account id>`.
-const GOOGLE_TOKENS_SECRET: &str = "google-calendar";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -177,19 +175,6 @@ impl OutlookCalendarInfo {
     }
 }
 
-/// Someone in the organization whose calendar is shown read-only beside the own one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PersonCalendar {
-    /// SMTP address, the key free/busy lookups take.
-    pub mail: String,
-    pub name: String,
-    #[serde(default = "default_true")]
-    pub selected: bool,
-    /// Palette index the user picked; none follows the list position.
-    #[serde(default)]
-    pub color: Option<usize>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarAccounts {
     #[serde(default = "CalendarRef::outlook")]
@@ -209,8 +194,6 @@ pub struct CalendarAccounts {
     pub caldav_accounts: Vec<CalDavAccount>,
     #[serde(default)]
     pub ics_subscriptions: Vec<IcsSubscription>,
-    #[serde(default)]
-    pub people_calendars: Vec<PersonCalendar>,
 }
 
 impl Default for CalendarAccounts {
@@ -223,7 +206,6 @@ impl Default for CalendarAccounts {
             google_accounts: Vec::new(),
             caldav_accounts: Vec::new(),
             ics_subscriptions: Vec::new(),
-            people_calendars: Vec::new(),
         }
     }
 }
@@ -298,42 +280,6 @@ impl CalendarAccounts {
     pub fn disconnect_ics(&mut self, subscription_id: &str) {
         self.ics_subscriptions
             .retain(|subscription| subscription.id != subscription_id);
-    }
-
-    pub fn has_people(&self) -> bool {
-        !self.people_calendars.is_empty()
-    }
-
-    /// Adds the person once; adding them again only shows their calendar again.
-    pub fn add_person_calendar(&mut self, mail: &str, name: &str) {
-        match self
-            .people_calendars
-            .iter_mut()
-            .find(|person| person.mail.eq_ignore_ascii_case(mail))
-        {
-            Some(person) => person.selected = true,
-            None => self.people_calendars.push(PersonCalendar {
-                mail: mail.to_owned(),
-                name: name.to_owned(),
-                selected: true,
-                color: None,
-            }),
-        }
-    }
-
-    pub fn set_person_color(&mut self, mail: &str, color: usize) {
-        if let Some(person) = self
-            .people_calendars
-            .iter_mut()
-            .find(|person| person.mail.eq_ignore_ascii_case(mail))
-        {
-            person.color = Some(color);
-        }
-    }
-
-    pub fn remove_person_calendar(&mut self, mail: &str) {
-        self.people_calendars
-            .retain(|person| !person.mail.eq_ignore_ascii_case(mail));
     }
 
     fn clear_refs_for(&mut self, provider: CalendarProvider, account_id: &str) {
@@ -614,6 +560,32 @@ pub fn finish_google_token_cleanup(store: &Store) -> Result<()> {
 }
 
 pub fn save_calendar_accounts(store: &Store, accounts: &CalendarAccounts) -> Result<()> {
+    let _writing = store
+        .calendar_accounts_write
+        .lock()
+        .map_err(|_| Error::Poisoned)?;
+    save_locked(store, accounts)
+}
+
+/// Saves what `change` makes of the stored accounts, with no other save between the read and
+/// the write. `None` leaves them as they are.
+pub fn update_calendar_accounts(
+    store: &Store,
+    change: impl FnOnce(CalendarAccounts) -> Option<CalendarAccounts>,
+) -> Result<()> {
+    // Reads the credentials into the cache first: a keyring prompt must not hold up other saves.
+    load_calendar_accounts(store);
+    let _writing = store
+        .calendar_accounts_write
+        .lock()
+        .map_err(|_| Error::Poisoned)?;
+    match change(load_calendar_accounts(store)) {
+        Some(accounts) => save_locked(store, &accounts),
+        None => Ok(()),
+    }
+}
+
+fn save_locked(store: &Store, accounts: &CalendarAccounts) -> Result<()> {
     save_with_credentials(
         store,
         accounts,
@@ -825,119 +797,9 @@ pub fn merge_caldav_metadata(store: &Store, fetched: &CalendarAccounts) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::*;
     use crate::store::Store;
-    use crate::vault::tests::MemoryVault;
     use tempfile::tempdir;
-
-    fn google(id: &str, access: &str) -> GoogleAccount {
-        GoogleAccount {
-            id: id.into(),
-            email: format!("{id}@example.com"),
-            calendars: Vec::new(),
-            tokens: GoogleTokenSet {
-                access_token: access.into(),
-                refresh_token: format!("refresh-{id}"),
-                expires_at: 1,
-            },
-        }
-    }
-
-    #[test]
-    fn a_person_is_added_once_and_removed_by_mail() {
-        let mut accounts = CalendarAccounts::default();
-        accounts.add_person_calendar("mara@example.com", "Mara");
-        accounts.people_calendars[0].selected = false;
-        accounts.add_person_calendar("Mara@Example.com", "Mara");
-        assert_eq!(accounts.people_calendars.len(), 1);
-        assert!(accounts.people_calendars[0].selected);
-        let restored = CalendarAccounts::from_json(&accounts.to_json()).unwrap();
-        assert_eq!(restored.people_calendars, accounts.people_calendars);
-        accounts.set_person_color("mara@example.com", 3);
-        assert_eq!(accounts.people_calendars[0].color, Some(3));
-        accounts.remove_person_calendar("MARA@example.com");
-        assert!(!accounts.has_people());
-        assert!(
-            CalendarAccounts::from_json("{}")
-                .unwrap()
-                .people_calendars
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn older_accounts_without_people_keep_their_settings() {
-        let accounts = CalendarAccounts::from_json(
-            r#"{"outlook_selected":false,"ics_subscriptions":[{"id":"i1","url":"https://example/holidays.ics","summary":"Holidays"}]}"#,
-        )
-        .unwrap();
-        assert!(!accounts.outlook_selected);
-        assert_eq!(accounts.ics_subscriptions.len(), 1);
-        assert!(accounts.people_calendars.is_empty());
-
-        let with_person = CalendarAccounts::from_json(
-            r#"{"people_calendars":[{"mail":"mara@example.com","name":"Mara"}]}"#,
-        )
-        .unwrap();
-        assert_eq!(with_person.people_calendars[0].mail, "mara@example.com");
-        assert!(with_person.people_calendars[0].selected);
-        assert_eq!(with_person.people_calendars[0].color, None);
-        let serialized = with_person.to_json();
-        assert!(
-            CalendarAccounts::from_json(&serialized)
-                .unwrap()
-                .people_calendars
-                == with_person.people_calendars
-        );
-    }
-
-    /// Regression: access and refresh tokens were stored in plain text in the cache database.
-    #[test]
-    fn google_tokens_are_kept_in_the_vault_not_in_the_database() {
-        let vault = Arc::new(MemoryVault::default());
-        let store = Store::open_in_memory().unwrap().with_vault(vault.clone());
-        let mut accounts = CalendarAccounts::default();
-        accounts.google_accounts.push(google("g1", "access-g1"));
-        save_calendar_accounts(&store, &accounts).unwrap();
-        let raw = store.meta(CALENDAR_ACCOUNTS_KEY).unwrap().unwrap();
-        assert!(
-            !raw.contains("access-g1") && !raw.contains("refresh-g1"),
-            "{raw}"
-        );
-        assert!(vault.0.lock().unwrap()["google-calendar/g1"].contains("refresh-g1"));
-        assert_eq!(load_calendar_accounts(&store), accounts);
-    }
-
-    #[test]
-    fn plain_tokens_from_an_older_version_move_into_the_vault_on_load() {
-        let vault = Arc::new(MemoryVault::default());
-        let store = Store::open_in_memory().unwrap().with_vault(vault.clone());
-        let mut legacy = CalendarAccounts::default();
-        legacy.google_accounts.push(google("g1", "access-g1"));
-        store
-            .set_meta(CALENDAR_ACCOUNTS_KEY, &legacy.to_json())
-            .unwrap();
-        assert_eq!(load_calendar_accounts(&store), legacy);
-        let raw = store.meta(CALENDAR_ACCOUNTS_KEY).unwrap().unwrap();
-        assert!(!raw.contains("access-g1"), "{raw}");
-        assert_eq!(load_calendar_accounts(&store), legacy);
-    }
-
-    #[test]
-    fn disconnecting_an_account_deletes_its_tokens() {
-        let vault = Arc::new(MemoryVault::default());
-        let store = Store::open_in_memory().unwrap().with_vault(vault.clone());
-        let mut accounts = CalendarAccounts::default();
-        accounts.google_accounts.push(google("g1", "access-g1"));
-        accounts.google_accounts.push(google("g2", "access-g2"));
-        save_calendar_accounts(&store, &accounts).unwrap();
-        accounts.disconnect_google("g1");
-        save_calendar_accounts(&store, &accounts).unwrap();
-        let kept: Vec<String> = vault.0.lock().unwrap().keys().cloned().collect();
-        assert_eq!(kept, vec!["google-calendar/g2".to_owned()]);
-    }
 
     #[test]
     fn a_new_outlook_list_keeps_the_check_boxes_the_user_set() {
@@ -1413,7 +1275,6 @@ mod tests {
             }],
             caldav_accounts: Vec::new(),
             ics_subscriptions: Vec::new(),
-            people_calendars: Vec::new(),
         };
         accounts.disconnect_google("g1");
         assert!(!accounts.has_google());
@@ -1464,12 +1325,41 @@ mod tests {
                 schedule_outbox: None,
             }],
             ics_subscriptions: Vec::new(),
-            people_calendars: Vec::new(),
         };
         accounts.disconnect_caldav("c1");
         assert!(!accounts.has_caldav());
         assert_eq!(accounts.home.provider, CalendarProvider::Outlook);
         assert!(accounts.write_targets.is_empty());
+    }
+
+    #[test]
+    fn a_save_during_an_update_waits_for_it() {
+        let directory = tempdir().unwrap();
+        let store = Store::open(&directory.path().join("db.sqlite")).unwrap();
+        save_calendar_accounts(&store, &CalendarAccounts::default()).unwrap();
+        std::thread::scope(|scope| {
+            let (started, start) = std::sync::mpsc::channel();
+            let store = &store;
+            let mut other = None;
+            update_calendar_accounts(store, |mut now| {
+                other = Some(scope.spawn(move || {
+                    started.send(()).unwrap();
+                    let accounts = CalendarAccounts {
+                        outlook_selected: false,
+                        ..Default::default()
+                    };
+                    save_calendar_accounts(store, &accounts).unwrap();
+                }));
+                start.recv().unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                assert!(!other.as_ref().unwrap().is_finished());
+                now.outlook_selected = true;
+                Some(now)
+            })
+            .unwrap();
+            other.unwrap().join().unwrap();
+        });
+        assert!(!load_calendar_accounts(&store).outlook_selected);
     }
 
     #[test]

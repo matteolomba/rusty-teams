@@ -265,6 +265,28 @@ async fn set_emotion_puts_key_and_numeric_timestamp() {
 }
 
 #[tokio::test]
+async fn a_refused_reaction_key_leads_to_the_other_one_of_the_same_glyph() {
+    let keys = chatsvc::reaction_keys_to_send("\u{231B}");
+    assert_eq!(keys, ["holdon", "231b_hourglassdone"]);
+    let conversation = ConversationRef::chat("19:a@thread.v2");
+    let mock = Mock::new(&[400, 200]);
+    messages(&mock)
+        .set_first_accepted_emotion(&conversation, "m1", &keys)
+        .await
+        .unwrap();
+    let requests = mock.requests();
+    let sent = &requests[1].body.as_ref().unwrap()["emotions"]["key"];
+    assert_eq!(sent, "231b_hourglassdone");
+
+    let mock = Mock::new(&[403]);
+    let denied = messages(&mock)
+        .set_first_accepted_emotion(&conversation, "m1", &keys)
+        .await;
+    assert!(denied.is_err());
+    assert_eq!(mock.requests().len(), 1);
+}
+
+#[tokio::test]
 async fn unset_emotion_deletes_with_key_body_and_retries_a_500() {
     let mock = Mock::new(&[500, 200]);
     messages(&mock)
@@ -325,13 +347,12 @@ async fn unset_emotions_fails_when_every_key_fails() {
 
 #[tokio::test]
 async fn send_typing_posts_a_control_message_without_retrying() {
-    let mock = Mock::new(&[201, 201, 500]);
+    let mock = Mock::new(&[201, 500]);
     let chat = ConversationRef::chat("19:a@thread.v2");
-    messages(&mock).send_typing(&chat, true).await.unwrap();
-    messages(&mock).send_typing(&chat, false).await.unwrap();
-    assert!(messages(&mock).send_typing(&chat, true).await.is_err());
+    messages(&mock).send_typing(&chat).await.unwrap();
+    assert!(messages(&mock).send_typing(&chat).await.is_err());
     let requests = mock.requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].method, Method::Post);
     assert_eq!(
         requests[0].url,
@@ -341,20 +362,13 @@ async fn send_typing_posts_a_control_message_without_retrying() {
     assert_eq!(start["messagetype"], "Control/Typing");
     assert_eq!(start["content"], "");
     assert_eq!(start["contenttype"], "Application/Message");
-    assert_eq!(
-        requests[1].body.as_ref().unwrap()["messagetype"],
-        "Control/ClearTyping"
-    );
 }
 
 #[tokio::test]
 async fn send_typing_addresses_a_channel_reply_thread() {
     let mock = Mock::new(&[201]);
     messages(&mock)
-        .send_typing(
-            &ConversationRef::channel_reply("19:c@thread.tacv2", "99"),
-            true,
-        )
+        .send_typing(&ConversationRef::channel_reply("19:c@thread.tacv2", "99"))
         .await
         .unwrap();
     assert_eq!(

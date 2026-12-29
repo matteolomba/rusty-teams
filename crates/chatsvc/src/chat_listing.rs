@@ -10,11 +10,6 @@ use crate::pins::{CSA_RESOURCE, CSA_SCOPE, CsaTransport, DEFAULT_REGION, Session
 
 const VIEW: &str = "view=msnp24Equivalent";
 const TARGET_TYPE: &str = "targetType=Passport%7CSkype%7CLync%7CThread%7CPSTN%7CAgent";
-const NEWEST_ANCHOR_SLACK_MS: i64 = 60_000;
-const MESSAGES_SEGMENT: &str = "messages";
-const NOTES_CHAT_ID: &str = "48:notes";
-const SYNC_CURSOR_PREFIX: &str = "syncState:";
-const EPOCH_SEGMENT: &str = "epochTimeStamp";
 
 /// One page of the conversation list as the chat service sends it; `next_url` lists older conversations.
 #[derive(Debug, Clone, PartialEq)]
@@ -104,11 +99,7 @@ impl<T: MessageTransport> ChatListing<T> {
     }
 
     pub async fn conversation(&self, conversation_id: &str) -> Result<Value> {
-        let url = format!(
-            "{}/{}?{VIEW}",
-            self.conversations_url(),
-            encode(conversation_id)
-        );
+        let url = crate::conversations::thread_url(&self.region, conversation_id);
         self.get(&url).await
     }
 
@@ -120,6 +111,38 @@ impl<T: MessageTransport> ChatListing<T> {
             encode(thread_id)
         );
         self.get(&url).await
+    }
+
+    /// A channel's thread summary may only contain the current user. Teams reads
+    /// the complete roster from the paged members collection instead.
+    pub async fn channel_members(&self, channel_id: &str) -> Result<Vec<Value>> {
+        let base = format!(
+            "https://teams.cloud.microsoft/api/chatsvc/{}/v1/threads/{}/members",
+            self.region,
+            encode(channel_id)
+        );
+        let mut url = format!("{base}?{VIEW}&selectMemberRoles=User%7CAdmin%7CGuest&pageSize=100");
+        let mut members = Vec::new();
+        let mut visited = std::collections::HashSet::new();
+        while visited.insert(url.clone()) {
+            let mut page = self.get(&url).await?;
+            let rows = page["members"]
+                .as_array_mut()
+                .ok_or_else(|| Error::UnexpectedAnswer("missing channel members".into()))?;
+            members.append(rows);
+            let Some(link) = page["nextLink"].as_str().filter(|s| !s.is_empty()) else {
+                return Ok(members);
+            };
+            let query = page_query(PageTarget::Members(channel_id), link)
+                .ok()
+                .flatten()
+                .filter(|q| !q.is_empty())
+                .ok_or_else(|| Error::UnexpectedAnswer("invalid channel roster link".into()))?;
+            url = format!("{base}?{query}");
+        }
+        Err(Error::UnexpectedAnswer(
+            "repeated channel roster link".into(),
+        ))
     }
 
     /// The newest page of the plain message list, as the Teams web client reads a chat's history.
@@ -184,7 +207,7 @@ impl<T: MessageTransport> ChatListing<T> {
     /// listing's host, so the token never leaves it. `None` (logged without ids or query) for
     /// anything else, and for `\`, `.` or `..` anywhere in the path, also percent-encoded.
     fn older_page_url(&self, conversation_id: &str, link: &str) -> Option<String> {
-        let query = match older_page_query(conversation_id, link) {
+        let query = match page_query(PageTarget::Messages(conversation_id), link) {
             Ok(query) => query,
             Err(shape) => {
                 log::debug!("chat history: older-page link not followed ({shape})");
@@ -224,15 +247,24 @@ impl<T: MessageTransport> ChatListing<T> {
     }
 }
 
-const REGIONAL_HOST_SUFFIX: &str = ".msg.teams.microsoft.com";
-const PROXY_HOSTS: [&str; 2] = ["teams.cloud.microsoft", "teams.microsoft.com"];
+const REGIONAL_HOST_SUFFIXES: [&str; 2] = [".msg.teams.microsoft.com", ".msg.teams.microsoft.us"];
+const PROXY_HOSTS: [&str; 6] = [
+    "teams.cloud.microsoft",
+    "teams.cloud.microsoft.mcas.ms",
+    "teams.microsoft.com",
+    "teams.microsoft.com.mcas.ms",
+    "gov.teams.microsoft.us",
+    "dod.teams.microsoft.us",
+];
 
-/// The query of an older-page `link` of `conversation_id`'s message list, or, when the link is
+enum PageTarget<'a> {
+    Messages(&'a str),
+    Members(&'a str),
+}
+
+/// The query of a page link for the same collection, or, when the link is
 /// not followed, a description of its host and path shape without ids, tokens or query.
-fn older_page_query(
-    conversation_id: &str,
-    link: &str,
-) -> std::result::Result<Option<String>, String> {
+fn page_query(target: PageTarget<'_>, link: &str) -> std::result::Result<Option<String>, String> {
     // The parser would read `\` as `/`, drop tabs and newlines, and resolve dot segments: judge
     // the link as sent.
     let raw_path = raw_path(link);
@@ -269,7 +301,10 @@ fn older_page_query(
             ["api", "chatsvc", region, "v1", rest @ ..] if !region.is_empty() => rest,
             _ => return Err(shape()),
         }
-    } else if host.ends_with(REGIONAL_HOST_SUFFIX) && host.len() > REGIONAL_HOST_SUFFIX.len() {
+    } else if REGIONAL_HOST_SUFFIXES
+        .iter()
+        .any(|suffix| host.ends_with(suffix) && host.len() > suffix.len())
+    {
         match segments.as_slice() {
             ["v1", rest @ ..] => rest,
             _ => return Err(shape()),
@@ -277,11 +312,17 @@ fn older_page_query(
     } else {
         return Err(shape());
     };
-    let ["users", me, "conversations", conversation, "messages"] = tail else {
-        return Err(shape());
+    let (expected, conversation) = match (target, tail) {
+        (PageTarget::Messages(id), ["users", me, "conversations", conversation, "messages"])
+            if me.eq_ignore_ascii_case("me") =>
+        {
+            (id, conversation)
+        }
+        (PageTarget::Members(id), ["threads", conversation, "members"]) => (id, conversation),
+        _ => return Err(shape()),
     };
     let named = percent_decode_str(conversation).decode_utf8().ok();
-    if !me.eq_ignore_ascii_case("me") || named.as_deref() != Some(conversation_id) {
+    if named.as_deref() != Some(expected) {
         return Err(shape());
     }
     Ok(parsed.query().map(str::to_owned))
@@ -319,7 +360,7 @@ fn arrival_ms(message: &Value) -> Option<i64> {
 }
 
 /// When the message last changed: its `version`, else its arrival.
-fn change_ms(message: &Value) -> Option<i64> {
+pub(crate) fn change_ms(message: &Value) -> Option<i64> {
     message
         .get("version")
         .and_then(crate::json_id::id_text)
@@ -382,6 +423,35 @@ mod tests {
             answers: Mutex::new(answers.into()),
             requests: Mutex::new(Vec::new()),
         }
+    }
+
+    #[tokio::test]
+    async fn channel_roster_follows_member_pages_on_the_original_proxy() {
+        let transport = canned(vec![
+            json!({"members":[{"id":"8:orgid:self"}],"nextLink":"https://emea.ng.msg.teams.microsoft.com/v1/threads/19%3Ach/members?skip=1"}),
+            json!({"members":[{"id":"8:orgid:other"}]}),
+        ]);
+        let listing = ChatListing::with_transport(&transport, "emea");
+        let members = listing.channel_members("19:ch").await.unwrap();
+        assert_eq!(
+            members,
+            [json!({"id":"8:orgid:self"}), json!({"id":"8:orgid:other"})]
+        );
+        let urls = transport.requests.lock().unwrap();
+        assert_eq!(
+            urls[1],
+            "https://teams.cloud.microsoft/api/chatsvc/emea/v1/threads/19%3Ach/members?skip=1"
+        );
+    }
+
+    #[tokio::test]
+    async fn channel_roster_rejects_links_to_another_thread_instead_of_returning_partial_results() {
+        let transport = canned(vec![
+            json!({"members":[{"id":"8:orgid:self"}],"nextLink":"https://emea.ng.msg.teams.microsoft.com/v1/threads/other/members?skip=1"}),
+        ]);
+        let listing = ChatListing::with_transport(&transport, "emea");
+        assert!(listing.channel_members("private").await.is_err());
+        assert_eq!(transport.requests.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -606,157 +676,5 @@ mod tests {
             listing.messages("48:notes", 50).await,
             Err(Error::UnexpectedAnswer(_))
         ));
-    }
-
-    #[tokio::test]
-    async fn an_empty_filtered_page_keeps_the_older_link() {
-        let transport = canned(vec![json!({
-            "messages": [{"id": "1000"}, {"id": "1001"}],
-            "_metadata": {"backwardLink": "https://older/messages/epochTimeStamp/900?pageSize=20"},
-        })]);
-        let listing = ChatListing::with_transport(&transport, "emea");
-        let page = listing
-            .messages("19:a@thread.v2", Some(1000), 20)
-            .await
-            .unwrap();
-        assert!(page.messages.is_empty());
-        assert!(page.has_older);
-        assert_eq!(
-            page.older_cursor.as_deref(),
-            Some("epochTimeStamp/900?pageSize=20")
-        );
-    }
-
-    const NOTES_BACKWARD_LINK: &str = "https://emea.ng.msg.teams.microsoft.com/v1/users/ME/conversations/48%3Anotes/messages/epochTimeStamp/1791368000009?pageSize=20&direction=BACKWARD&includeMetadata=true";
-
-    #[tokio::test]
-    async fn a_page_keeps_the_older_cursor_teams_links() {
-        let transport = canned(vec![json!({
-            "messages": [{"id": "1791368000010"}],
-            "_metadata": {"backwardLink": NOTES_BACKWARD_LINK},
-        })]);
-        let listing = ChatListing::with_transport(&transport, "emea");
-        let page = listing.messages("48:notes", None, 20).await.unwrap();
-        assert_eq!(
-            page.older_cursor.as_deref(),
-            Some(
-                "epochTimeStamp/1791368000009?pageSize=20&direction=BACKWARD&includeMetadata=true"
-            )
-        );
-    }
-
-    #[tokio::test]
-    async fn the_older_page_follows_the_cursor_on_our_host() {
-        let transport = canned(vec![json!({"messages": [{"id": "5"}], "_metadata": {}})]);
-        let listing = ChatListing::with_transport(&transport, "emea");
-        let page = listing
-            .messages_at(
-                "48:notes",
-                &older_cursor(NOTES_BACKWARD_LINK).unwrap(),
-                None,
-                20,
-            )
-            .await
-            .unwrap();
-        assert_eq!(page.messages, vec![json!({"id": "5"})]);
-        assert!(!page.has_older);
-        assert_eq!(
-            transport.requests.lock().unwrap()[0],
-            "https://teams.cloud.microsoft/api/chatsvc/emea/v1/users/ME/conversations/48%3Anotes/messages/epochTimeStamp/1791368000009?pageSize=20&direction=BACKWARD&includeMetadata=true"
-        );
-    }
-
-    #[test]
-    fn links_of_another_shape_give_no_cursor() {
-        for link in [
-            "https://h/v1/users/ME/conversations/48%3Anotes/messages?startTime=1&syncState=x",
-            "https://h/v1/users/ME/conversations/48%3Anotes/messages/epochTimeStamp/12a?x=1",
-            "https://h/v1/users/ME/conversations/48%3Anotes/messages/epochTimeStamp/?x=1",
-            "https://h/v1/users/ME/conversations/48%3Anotes/threads/epochTimeStamp/12",
-            "https://h/messages/epochTimeStamp/12/..",
-            "not a link",
-        ] {
-            assert_eq!(older_cursor(link), None, "{link}");
-        }
-    }
-
-    #[tokio::test]
-    async fn a_cursor_of_another_shape_is_refused_without_a_request() {
-        let transport = canned(Vec::new());
-        let listing = ChatListing::with_transport(&transport, "emea");
-        for cursor in [
-            "../../threads/x",
-            "epochTimeStamp/12/../x",
-            "epochTimeStamp/12?a=1#frag",
-            "epochTimeStamp/12?a=/../x",
-            "chatsvc:older",
-        ] {
-            assert!(
-                matches!(
-                    listing.messages_at("48:notes", cursor, None, 20).await,
-                    Err(Error::UnexpectedAnswer(_))
-                ),
-                "{cursor}"
-            );
-        }
-        assert!(transport.requests.lock().unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_consumer_page_with_only_sync_state_keeps_the_cursor() {
-        let transport = canned(vec![json!({
-            "messages": [{"id": "1000"}],
-            "_metadata": {"syncState": "https://msgapi.teams.live.com/v1/users/ME/conversations/19%3Aa/messages?syncState=abc%2F123%3D"},
-        })]);
-        let listing = ChatListing::with_transport(&transport, "emea");
-        let page = listing.messages("19:a", None, 20).await.unwrap();
-        assert!(page.has_older);
-        assert_eq!(page.older_cursor.as_deref(), Some("syncState:abc/123="));
-    }
-
-    #[tokio::test]
-    async fn the_consumer_older_page_uses_the_cursor_on_our_host() {
-        let transport = canned(vec![json!({"messages": [{"id": "5"}], "_metadata": {}})]);
-        let listing = ChatListing::with_transport(&transport, "emea");
-        let page = listing
-            .messages_at("48:notes", "syncState:abc/123=", Some(1000), 20)
-            .await
-            .unwrap();
-        assert_eq!(page.messages, vec![json!({"id": "5"})]);
-        assert_eq!(
-            transport.requests.lock().unwrap()[0],
-            "https://teams.cloud.microsoft/api/chatsvc/emea/v1/users/ME/conversations/48%3Anotes/messages?view=msnp24Equivalent&pageSize=20&startTime=1000&syncState=abc%2F123%3D"
-        );
-    }
-
-    #[tokio::test]
-    async fn the_notes_chat_drops_location_type_from_an_older_cursor() {
-        let transport = canned(vec![json!({"messages": [{"id": "5"}], "_metadata": {}})]);
-        let listing = ChatListing::with_transport(&transport, "emea");
-        listing
-            .messages_at(
-                "48:notes",
-                "epochTimeStamp/1791368000009?pageSize=20&direction=BACKWARD&locationType=Primary",
-                None,
-                20,
-            )
-            .await
-            .unwrap();
-        let requests = transport.requests.lock().unwrap();
-        assert!(!requests[0].contains("locationType"));
-        assert!(requests[0].contains("direction=BACKWARD"));
-    }
-
-    #[tokio::test]
-    async fn a_malformed_sync_cursor_is_refused_without_a_request() {
-        let transport = canned(Vec::new());
-        let listing = ChatListing::with_transport(&transport, "emea");
-        for cursor in ["syncState:", &format!("syncState:{}", "x".repeat(5_000))] {
-            assert!(matches!(
-                listing.messages_at("48:notes", cursor, None, 20).await,
-                Err(Error::UnexpectedAnswer(_))
-            ));
-        }
-        assert!(transport.requests.lock().unwrap().is_empty());
     }
 }

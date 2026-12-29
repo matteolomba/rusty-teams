@@ -7,13 +7,15 @@ use session::trusted_url::{MICROSOFT_HOSTS, is_trusted_https_url};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, SourceChangedEventHandler, take_pwstr,
+    ContainsFullScreenElementChangedEventHandler, CreateCoreWebView2ControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
+    take_pwstr,
 };
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, HGDIOBJ, RGN_DIFF, SetWindowRgn,
+    ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, HGDIOBJ,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, RGN_DIFF, SetWindowRgn,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -62,6 +64,8 @@ struct EmbedState {
     bounds: Option<EmbedBounds>,
     visible: bool,
     cutouts: Vec<EmbedBounds>,
+    /// The page asked for full screen, as the button of a video player does.
+    full_screen: bool,
     closed: bool,
     events: UnboundedSender<EmbedEvent>,
 }
@@ -105,6 +109,7 @@ impl EmbedHost {
             bounds: None,
             visible: false,
             cutouts: Vec::new(),
+            full_screen: false,
             closed: false,
             events,
         }));
@@ -257,6 +262,7 @@ fn attach(embed: &SharedEmbed, controller: ICoreWebView2Controller) -> windows::
     watch_source(&webview, events.clone(), &mut subscriptions)?;
     watch_loaded(&webview, events.clone(), &mut subscriptions)?;
     forward_new_windows(&webview, events, &mut subscriptions)?;
+    follow_full_screen(&webview, embed, &mut subscriptions)?;
     embed.borrow_mut().view = Some(EmbedView {
         controller,
         webview: webview.clone(),
@@ -298,7 +304,7 @@ fn teardown(embed: &SharedEmbed) -> bool {
 }
 
 fn layout(embed: &SharedEmbed) {
-    let (owner, container, bounds, visible, cutouts, controller) = {
+    let (owner, container, bounds, visible, cutouts, full_screen, controller) = {
         let state = embed.borrow();
         if state.closed {
             return;
@@ -309,6 +315,7 @@ fn layout(embed: &SharedEmbed) {
             state.bounds,
             state.visible,
             state.cutouts.clone(),
+            state.full_screen,
             state.view.as_ref().map(|view| view.controller.clone()),
         )
     };
@@ -322,6 +329,22 @@ fn layout(embed: &SharedEmbed) {
     };
     unsafe {
         let _ = ClientToScreen(owner, &mut origin);
+        let (bounds, cutouts) = match monitor_of(owner).filter(|_| full_screen && shown) {
+            Some(monitor) => {
+                origin = POINT {
+                    x: monitor.left,
+                    y: monitor.top,
+                };
+                let whole = EmbedBounds {
+                    x: 0,
+                    y: 0,
+                    width: monitor.right - monitor.left,
+                    height: monitor.bottom - monitor.top,
+                };
+                (whole, Vec::new())
+            }
+            None => (bounds, cutouts),
+        };
         let _ = SetWindowPos(
             container,
             None,
@@ -342,6 +365,19 @@ fn layout(embed: &SharedEmbed) {
             });
             let _ = controller.SetIsVisible(shown);
         }
+    }
+}
+
+fn monitor_of(window: HWND) -> Option<RECT> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info)
+            .as_bool()
+            .then_some(info.rcMonitor)
     }
 }
 
@@ -495,6 +531,45 @@ fn keep_on_microsoft_hosts(webview: &ICoreWebView2) -> windows::core::Result<()>
     }));
     let mut token = 0;
     unsafe { webview.add_NavigationStarting(&handler, &mut token) }
+}
+
+/// The page only fills its view. The view has to fill the screen, and go back on Esc, which the
+/// page handles itself while it has the focus.
+fn follow_full_screen(
+    webview: &ICoreWebView2,
+    embed: &SharedEmbed,
+    subscriptions: &mut EventSubscriptions,
+) -> windows::core::Result<()> {
+    let embed = Rc::downgrade(embed);
+    let handler =
+        ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+            let (Some(sender), Some(embed)) = (sender, embed.upgrade()) else {
+                return Ok(());
+            };
+            let mut full_screen = BOOL::default();
+            unsafe { sender.ContainsFullScreenElement(&mut full_screen) }?;
+            let controller = {
+                let mut state = embed.borrow_mut();
+                state.full_screen = full_screen.as_bool();
+                state.view.as_ref().map(|view| view.controller.clone())
+            };
+            layout(&embed);
+            if full_screen.as_bool()
+                && let Some(controller) = controller
+            {
+                unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) }?;
+            }
+            Ok(())
+        }));
+    let mut token = 0;
+    unsafe { webview.add_ContainsFullScreenElementChanged(&handler, &mut token) }?;
+    let source = webview.clone();
+    // SAFETY: `source` is an owned clone of the live webview and `token` is the registration token
+    // returned by the matching add call.
+    subscriptions.add(move || unsafe {
+        let _ = source.remove_ContainsFullScreenElementChanged(token);
+    });
+    Ok(())
 }
 
 fn watch_loaded(

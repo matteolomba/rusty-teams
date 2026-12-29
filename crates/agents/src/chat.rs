@@ -7,43 +7,8 @@ const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
 const MAX_TOKENS: u32 = 4096;
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum ChatError {
-    #[error("this agent is a command, not a chat API")]
-    CommandNotChat,
-    #[error("this agent is a command")]
-    CommandBackend,
-    #[error("not an Anthropic profile")]
-    NotAnthropic,
-    #[error("the Anthropic key is empty")]
-    MissingAnthropicKey,
-    #[error("choose a model first")]
-    MissingModel,
-    #[error("the endpoint listed no models")]
-    NoModels,
-    #[error("the model returned an empty answer")]
-    EmptyAnswer,
-    #[error("{0}")]
-    Api(String),
-    #[error("HTTP {status} with an empty body")]
-    EmptyResponse { status: reqwest::StatusCode },
-    #[error("HTTP {status}: {snippet}")]
-    ResponseBody {
-        status: reqwest::StatusCode,
-        snippet: String,
-    },
-    #[error("HTTP {status}")]
-    Status { status: reqwest::StatusCode },
-    #[error("{0}")]
-    Transport(String),
-}
-
-impl From<ChatError> for String {
-    fn from(error: ChatError) -> Self {
-        error.to_string()
-    }
-}
+const USER_AGENT: &str = concat!("rusty-teams/", env!("CARGO_PKG_VERSION"));
+const OPENCODE_SESSION_HEADER: &str = "x-opencode-session";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolSpec {
@@ -114,7 +79,7 @@ pub async fn complete_text(
     system: &str,
     user: &str,
 ) -> Result<String, String> {
-    match next_turn(profile, system, &[ChatMessage::user(user)], &[]).await? {
+    match next_turn(profile, system, &[ChatMessage::user(user)], &[], None).await? {
         ChatReply::Text(text) => Ok(text),
         ChatReply::Tools { text, .. } => Ok(text),
     }
@@ -125,17 +90,18 @@ pub async fn next_turn(
     system: &str,
     messages: &[ChatMessage],
     tools: &[ToolSpec],
+    session_id: Option<&str>,
 ) -> Result<ChatReply, String> {
     let body = match &profile.backend {
         AgentBackend::OpenAi { .. } => openai_body(system, messages, tools),
         AgentBackend::Anthropic { .. } => anthropic_body(profile, system, messages, tools)?,
-        AgentBackend::Command => return Err(ChatError::CommandNotChat.into()),
+        AgentBackend::Command => return Err("this agent is a command, not a chat API".to_owned()),
     };
-    let value = post(profile, &body).await?;
+    let value = post(profile, &body, session_id).await?;
     match &profile.backend {
-        AgentBackend::OpenAi { .. } => parse_openai(&value).map_err(String::from),
-        AgentBackend::Anthropic { .. } => parse_anthropic(&value).map_err(String::from),
-        AgentBackend::Command => Err(ChatError::CommandNotChat.into()),
+        AgentBackend::OpenAi { .. } => parse_openai(&value),
+        AgentBackend::Anthropic { .. } => parse_anthropic(&value),
+        AgentBackend::Command => unreachable!(),
     }
 }
 
@@ -149,7 +115,7 @@ pub async fn list_models(profile: &AgentProfile) -> Result<Vec<String>, String> 
     names.dedup();
     names.truncate(MODEL_LIST_LIMIT);
     if names.is_empty() {
-        return Err(ChatError::NoModels.into());
+        return Err("the endpoint listed no models".to_owned());
     }
     Ok(names)
 }
@@ -161,7 +127,7 @@ fn models_endpoint(profile: &AgentProfile) -> Result<(String, String, bool), Str
         } => Ok((models_url(base_url), api_key.clone(), false)),
         AgentBackend::Anthropic { api_key, .. } => {
             if api_key.trim().is_empty() {
-                return Err(ChatError::MissingAnthropicKey.into());
+                return Err("the Anthropic key is empty".to_owned());
             }
             Ok((
                 "https://api.anthropic.com/v1/models".to_owned(),
@@ -169,7 +135,7 @@ fn models_endpoint(profile: &AgentProfile) -> Result<(String, String, bool), Str
                 true,
             ))
         }
-        AgentBackend::Command => Err(ChatError::CommandBackend.into()),
+        AgentBackend::Command => Err("this agent is a command".to_owned()),
     }
 }
 
@@ -233,9 +199,9 @@ fn anthropic_body(
     system: &str,
     messages: &[ChatMessage],
     tools: &[ToolSpec],
-) -> Result<Value, ChatError> {
+) -> Result<Value, String> {
     let AgentBackend::Anthropic { model, .. } = &profile.backend else {
-        return Err(ChatError::NotAnthropic);
+        return Err("not an Anthropic profile".to_owned());
     };
     let mut chat = Vec::new();
     for message in messages {
@@ -317,25 +283,61 @@ fn models_url(base_url: &str) -> String {
     }
 }
 
-async fn post(profile: &AgentProfile, body: &Value) -> Result<Value, ChatError> {
+fn is_opencode_host(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "https" | "http") {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "opencode.ai" || host.ends_with(".opencode.ai")
+}
+
+fn build_post_request(
+    client: &reqwest::Client,
+    profile: &AgentProfile,
+    body: &Value,
+    session_id: Option<&str>,
+) -> Result<reqwest::RequestBuilder, String> {
     let (url, key, anthropic, model) = endpoint(profile)?;
     let mut payload = body.clone();
     if !anthropic {
         payload["model"] = Value::String(model);
     }
-    let client = client(TURN_TIMEOUT)?;
-    let mut request = client.post(url).json(&payload);
+    let mut request = client.post(&url).json(&payload);
     request = authorize(request, &key, anthropic);
+    if !anthropic && is_opencode_host(&url) {
+        let session = session_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(crate::new_session_id);
+        request = request.header(OPENCODE_SESSION_HEADER, session);
+    }
+    Ok(request)
+}
+
+async fn post(
+    profile: &AgentProfile,
+    body: &Value,
+    session_id: Option<&str>,
+) -> Result<Value, String> {
+    let client = client(TURN_TIMEOUT)?;
+    let request = build_post_request(&client, profile, body, session_id)?;
     read_json(request).await
 }
 
-async fn get(key: &str, url: &str, anthropic: bool) -> Result<Value, ChatError> {
+async fn get(key: &str, url: &str, anthropic: bool) -> Result<Value, String> {
     let client = client(PROBE_TIMEOUT)?;
     let request = authorize(client.get(url), key, anthropic);
     read_json(request).await
 }
 
-fn endpoint(profile: &AgentProfile) -> Result<(String, String, bool, String), ChatError> {
+fn endpoint(profile: &AgentProfile) -> Result<(String, String, bool, String), String> {
     match &profile.backend {
         AgentBackend::OpenAi {
             base_url,
@@ -343,16 +345,16 @@ fn endpoint(profile: &AgentProfile) -> Result<(String, String, bool, String), Ch
             api_key,
         } => {
             if model.trim().is_empty() {
-                return Err(ChatError::MissingModel);
+                return Err("choose a model first".to_owned());
             }
             Ok((chat_url(base_url), api_key.clone(), false, model.clone()))
         }
         AgentBackend::Anthropic { model, api_key } => {
             if api_key.trim().is_empty() {
-                return Err(ChatError::MissingAnthropicKey);
+                return Err("the Anthropic key is empty".to_owned());
             }
             if model.trim().is_empty() {
-                return Err(ChatError::MissingModel);
+                return Err("choose a model first".to_owned());
             }
             Ok((
                 ANTHROPIC_URL.to_owned(),
@@ -361,15 +363,16 @@ fn endpoint(profile: &AgentProfile) -> Result<(String, String, bool, String), Ch
                 model.clone(),
             ))
         }
-        AgentBackend::Command => Err(ChatError::CommandBackend),
+        AgentBackend::Command => Err("this agent is a command".to_owned()),
     }
 }
 
-fn client(timeout: std::time::Duration) -> Result<reqwest::Client, ChatError> {
+fn client(timeout: std::time::Duration) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
+        .user_agent(USER_AGENT)
         .timeout(timeout)
         .build()
-        .map_err(|error| ChatError::Transport(error.to_string()))
+        .map_err(|error| error.to_string())
 }
 
 fn authorize(
@@ -389,41 +392,35 @@ fn authorize(
     }
 }
 
-async fn read_json(request: reqwest::RequestBuilder) -> Result<Value, ChatError> {
-    let response = request
-        .send()
-        .await
-        .map_err(|error| ChatError::Transport(error.to_string()))?;
+async fn read_json(request: reqwest::RequestBuilder) -> Result<Value, String> {
+    let response = request.send().await.map_err(|error| error.to_string())?;
     let status = response.status();
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|error| ChatError::Transport(error.to_string()))?;
+    let bytes = response.bytes().await.map_err(|error| error.to_string())?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| {
         let body = String::from_utf8_lossy(&bytes);
         let snippet: String = body.trim().chars().take(180).collect();
         if snippet.is_empty() {
-            ChatError::EmptyResponse { status }
+            format!("HTTP {status} with an empty body")
         } else {
-            ChatError::ResponseBody { status, snippet }
+            format!("HTTP {status}: {snippet}")
         }
     })?;
     if !status.is_success() {
-        return Err(api_error(&value).unwrap_or(ChatError::Status { status }));
+        return Err(api_error(&value).unwrap_or_else(|| format!("HTTP {status}")));
     }
     Ok(value)
 }
 
-fn api_error(value: &Value) -> Option<ChatError> {
+fn api_error(value: &Value) -> Option<String> {
     value["error"]["message"]
         .as_str()
         .or_else(|| value["error"].as_str())
-        .map(|message| ChatError::Api(message.to_owned()))
+        .map(str::to_owned)
 }
 
-pub(crate) fn parse_openai(value: &Value) -> Result<ChatReply, ChatError> {
-    if let Some(error) = api_error(value) {
-        return Err(error);
+pub(crate) fn parse_openai(value: &Value) -> Result<ChatReply, String> {
+    if let Some(message) = api_error(value) {
+        return Err(message);
     }
     let message = &value["choices"][0]["message"];
     let text = message["content"].as_str().unwrap_or("").trim().to_owned();
@@ -446,7 +443,7 @@ pub(crate) fn parse_openai(value: &Value) -> Result<ChatReply, ChatError> {
         .unwrap_or_default();
     if calls.is_empty() {
         if text.is_empty() {
-            return Err(ChatError::EmptyAnswer);
+            return Err("the model returned an empty answer".to_owned());
         }
         Ok(ChatReply::Text(text))
     } else {
@@ -454,9 +451,9 @@ pub(crate) fn parse_openai(value: &Value) -> Result<ChatReply, ChatError> {
     }
 }
 
-pub(crate) fn parse_anthropic(value: &Value) -> Result<ChatReply, ChatError> {
-    if let Some(error) = api_error(value) {
-        return Err(error);
+pub(crate) fn parse_anthropic(value: &Value) -> Result<ChatReply, String> {
+    if let Some(message) = api_error(value) {
+        return Err(message);
     }
     let mut text = String::new();
     let mut calls = Vec::new();
@@ -486,7 +483,7 @@ pub(crate) fn parse_anthropic(value: &Value) -> Result<ChatReply, ChatError> {
     let text = text.trim().to_owned();
     if calls.is_empty() {
         if text.is_empty() {
-            return Err(ChatError::EmptyAnswer);
+            return Err("the model returned an empty answer".to_owned());
         }
         Ok(ChatReply::Text(text))
     } else {
@@ -600,28 +597,151 @@ mod tests {
         );
     }
 
+    fn openai_profile(base_url: &str) -> AgentProfile {
+        AgentProfile {
+            id: "test".to_owned(),
+            name: "Test".to_owned(),
+            backend: AgentBackend::OpenAi {
+                base_url: base_url.to_owned(),
+                model: "test-model".to_owned(),
+                api_key: "test-key".to_owned(),
+            },
+            ..AgentProfile::default()
+        }
+    }
+
     #[test]
-    fn chat_errors_have_stable_messages_and_convert_to_strings() {
-        assert_eq!(
-            String::from(ChatError::NoModels),
-            "the endpoint listed no models"
-        );
-        assert_eq!(
-            String::from(ChatError::CommandNotChat),
-            "this agent is a command, not a chat API"
-        );
+    fn opencode_requests_send_stable_session_header_and_fallback() {
+        let http_client = client(TURN_TIMEOUT).unwrap();
+        let body = openai_body("sys", &[ChatMessage::user("hi")], &[]);
+        for base_url in [
+            "https://opencode.ai/zen/go/v1",
+            "https://opencode.ai/inference/go/v1",
+            "https://api.opencode.ai/v1",
+        ] {
+            let profile = openai_profile(base_url);
+            let first = build_post_request(&http_client, &profile, &body, Some("session-123"))
+                .unwrap()
+                .build()
+                .unwrap();
+            let second = build_post_request(&http_client, &profile, &body, Some("session-123"))
+                .unwrap()
+                .build()
+                .unwrap();
+            assert_eq!(
+                first.headers().get(OPENCODE_SESSION_HEADER).unwrap(),
+                "session-123"
+            );
+            assert_eq!(
+                second.headers().get(OPENCODE_SESSION_HEADER).unwrap(),
+                "session-123"
+            );
+            assert_eq!(
+                first.headers().get(reqwest::header::AUTHORIZATION).unwrap(),
+                "Bearer test-key"
+            );
+
+            let fallback = build_post_request(&http_client, &profile, &body, None)
+                .unwrap()
+                .build()
+                .unwrap();
+            let fallback_id = fallback
+                .headers()
+                .get(OPENCODE_SESSION_HEADER)
+                .unwrap()
+                .to_str()
+                .unwrap();
+            assert!(!fallback_id.is_empty());
+
+            let blank_fallback = build_post_request(&http_client, &profile, &body, Some("   "))
+                .unwrap()
+                .build()
+                .unwrap();
+            let blank_id = blank_fallback
+                .headers()
+                .get(OPENCODE_SESSION_HEADER)
+                .unwrap()
+                .to_str()
+                .unwrap();
+            assert!(!blank_id.is_empty());
+        }
+    }
+
+    #[test]
+    fn non_opencode_hosts_omit_opencode_session_header() {
+        let http_client = client(TURN_TIMEOUT).unwrap();
+        let body = openai_body("sys", &[ChatMessage::user("hi")], &[]);
+        for base_url in [
+            "https://api.openai.com/v1",
+            "https://evil-opencode.ai/zen/go/v1",
+            "https://opencode.ai.example.com/v1",
+            "https://example.com/opencode.ai/zen/go/v1",
+        ] {
+            let profile = openai_profile(base_url);
+            let request = build_post_request(&http_client, &profile, &body, Some("session-123"))
+                .unwrap()
+                .build()
+                .unwrap();
+            assert!(
+                request.headers().get(OPENCODE_SESSION_HEADER).is_none(),
+                "unexpected session header for {base_url}"
+            );
+        }
     }
 
     #[tokio::test]
-    async fn command_profiles_fail_before_any_request() {
-        let profile = AgentProfile::default();
-        assert_eq!(
-            next_turn(&profile, "", &[], &[]).await.unwrap_err(),
-            "this agent is a command, not a chat API"
+    async fn chat_requests_send_rusty_teams_user_agent() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut raw = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                let read = socket.read(&mut chunk).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..read]);
+                if raw.windows(4).any(|w| w == b"\r\n\r\n") || raw.len() >= 16_384 {
+                    break;
+                }
+            }
+            let raw = String::from_utf8_lossy(&raw).into_owned();
+            let response_body = r#"{"choices":[{"message":{"content":"ok"}}]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                response_body.len(),
+                response_body
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            raw
+        });
+
+        let profile = openai_profile(&format!("http://{addr}/v1"));
+        let reply = next_turn(
+            &profile,
+            "sys",
+            &[ChatMessage::user("hi")],
+            &[],
+            Some("session-123"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply, ChatReply::Text("ok".to_owned()));
+
+        let raw_request = server.await.unwrap().to_ascii_lowercase();
+        let expected_ua = format!("user-agent: {}", USER_AGENT.to_ascii_lowercase());
+        assert!(
+            raw_request.contains(&expected_ua),
+            "missing expected user-agent in:\n{raw_request}"
         );
-        assert_eq!(
-            list_models(&profile).await.unwrap_err(),
-            "this agent is a command"
+        assert!(
+            !raw_request.contains(OPENCODE_SESSION_HEADER),
+            "unexpected opencode session header on localhost:\n{raw_request}"
         );
     }
 }

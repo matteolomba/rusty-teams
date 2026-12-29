@@ -18,26 +18,24 @@ pub struct BusyTime {
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
     pub status: String,
-    /// Only when the owner shares titles; free/busy-only calendars leave it out.
-    pub subject: Option<String>,
-    pub location: Option<String>,
 }
 
-impl BusyTime {
-    pub fn show_as(&self) -> ShowAs {
-        match self.status.to_ascii_lowercase().as_str() {
-            "tentative" => ShowAs::Tentative,
-            "oof" => ShowAs::OutOfOffice,
-            "workingelsewhere" => ShowAs::WorkingElsewhere,
-            _ => ShowAs::Busy,
-        }
-    }
+/// One entry of a person's calendar, free ones included. The subject is there only when the
+/// person shares it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduleItem {
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    pub show_as: ShowAs,
+    pub subject: Option<String>,
+    pub location: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersonSchedule {
     pub email: String,
     pub busy: Vec<BusyTime>,
+    pub items: Vec<ScheduleItem>,
     pub error: Option<String>,
 }
 
@@ -67,18 +65,35 @@ fn busy_time(item: &Value) -> Option<BusyTime> {
     if status.eq_ignore_ascii_case(FREE) {
         return None;
     }
-    let filled = |key: &str| {
-        item.get(key)
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-    };
     Some(BusyTime {
         start: utc_time(item.get("start")?)?,
         end: utc_time(item.get("end")?)?,
         status,
-        subject: filled("subject"),
-        location: filled("location"),
+    })
+}
+
+fn schedule_item(item: &Value) -> Option<ScheduleItem> {
+    let text = |name: &str| {
+        item.get(name)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let private = item.get("isPrivate").and_then(Value::as_bool) == Some(true);
+    let status = text("status").unwrap_or_default().to_ascii_lowercase();
+    Some(ScheduleItem {
+        start: utc_time(item.get("start")?)?,
+        end: utc_time(item.get("end")?)?,
+        show_as: match status.as_str() {
+            FREE => ShowAs::Free,
+            "tentative" => ShowAs::Tentative,
+            "oof" => ShowAs::OutOfOffice,
+            "workingelsewhere" => ShowAs::WorkingElsewhere,
+            _ => ShowAs::Busy,
+        },
+        subject: text("subject").filter(|_| !private),
+        location: text("location").filter(|_| !private),
     })
 }
 
@@ -96,6 +111,13 @@ pub fn parse_schedules(body: &Value) -> Vec<PersonSchedule> {
                     .into_iter()
                     .flatten()
                     .filter_map(busy_time)
+                    .collect(),
+                items: entry
+                    .get("scheduleItems")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(schedule_item)
                     .collect(),
                 error: entry
                     .pointer("/error/message")
@@ -174,21 +196,21 @@ mod tests {
             Utc.with_ymd_and_hms(2026, 11, 20, 9, 0, 0).unwrap()
         );
         assert_eq!(schedules[1].error.as_deref(), Some("not found"));
+        let shown: Vec<ShowAs> = schedules[0].items.iter().map(|item| item.show_as).collect();
+        assert_eq!(shown, [ShowAs::Busy, ShowAs::Free]);
     }
 
     #[test]
-    fn shared_titles_and_status_are_kept() {
-        let body = json!({"value": [
-            {"scheduleId": "mara@example.com", "scheduleItems": [
-                {"status": "oof", "subject": "Holiday", "location": "", "start": {"dateTime": "2026-11-20T09:00:00.0000000", "timeZone": "UTC"}, "end": {"dateTime": "2026-11-20T10:00:00.0000000", "timeZone": "UTC"}},
-                {"status": "busy", "start": {"dateTime": "2026-11-20T11:00:00.0000000", "timeZone": "UTC"}, "end": {"dateTime": "2026-11-20T12:00:00.0000000", "timeZone": "UTC"}}
-            ]}
-        ]});
-        let busy = &parse_schedules(&body)[0].busy;
-        assert_eq!(busy[0].subject.as_deref(), Some("Holiday"));
-        assert_eq!(busy[0].location, None);
-        assert_eq!(busy[0].show_as(), ShowAs::OutOfOffice);
-        assert_eq!(busy[1].subject, None);
-        assert_eq!(busy[1].show_as(), ShowAs::Busy);
+    fn a_private_entry_keeps_its_time_but_not_its_subject() {
+        let time = |hour: u32| json!({"dateTime": format!("2026-11-20T{hour:02}:00:00.0000000"), "timeZone": "UTC"});
+        let body = json!({"value": [{"scheduleId": "mara@example.com", "scheduleItems": [
+            {"status": "oof", "subject": "Dentist", "isPrivate": true, "start": time(9), "end": time(10)},
+            {"status": "tentative", "subject": "Planning", "location": "Room 1", "start": time(10), "end": time(11)}
+        ]}]});
+        let items = &parse_schedules(&body)[0].items;
+        assert_eq!(items[0].subject, None);
+        assert_eq!(items[0].show_as, ShowAs::OutOfOffice);
+        assert_eq!(items[1].subject.as_deref(), Some("Planning"));
+        assert_eq!(items[1].location.as_deref(), Some("Room 1"));
     }
 }

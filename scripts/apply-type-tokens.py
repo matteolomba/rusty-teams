@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Moves literal text sizes in the views to the type tokens in `app_base::theme`.
+"""Moves literal text sizes in the views to the type tokens in `app_ui_kit::theme`.
 
 Sizes without a token stay literal.
 
@@ -13,14 +13,16 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CRATES = {"app": "crate::theme", "app-ui-kit": "app_base::theme"}
+# Every crate with views names the theme in its `lib.rs`.
+THEME = "crate::theme"
 
 # Sizes tied to a fixed shape stay literal.
 SKIPPED_FILES = {
-    "crates/app/src/views/avatar.rs",
-    "crates/app/src/views/call_layouts.rs",
-    "crates/app/src/views/rail.rs",
-    "crates/app-ui-kit/src/widgets.rs",
+    "crates/app/src/layout_guard.rs",
+    "crates/ui/call/src/views/call_layouts.rs",
+    "crates/ui/sidebar/src/views/rail.rs",
+    "crates/ui/ui-kit/src/widgets.rs",
+    "crates/ui/widgets/src/views/avatar.rs",
 }
 
 TOKENS = {
@@ -36,6 +38,13 @@ TOKENS = {
     20.0: "text_title",
 }
 
+# An inline test module; `mod tests;` declarations are not one.
+TEST_MODULE = re.compile(r"^#\[cfg\(test\)\]\n(?:pub(?:\([^)]*\))? )?mod \w+ \{", re.M)
+# A top-level import that puts `theme` itself in scope.
+THEME_IMPORT = re.compile(
+    r"^use [^;]*\btheme(?:(?: as \w+)?(?:\s*[,}][^;]*)?|::\{[^}]*\bself\b[^}]*\}[^;]*);",
+    re.M,
+)
 CALL = re.compile(r"\.text_size\(px\((\d+(?:\.\d*)?)\)\)")
 
 
@@ -50,12 +59,12 @@ def convert(text):
 
 def split_tests(text):
     """Test modules assert exact sizes, so only the code before them is converted."""
-    marker = text.find("#[cfg(test)]\nmod ")
-    return (text, "") if marker < 0 else (text[:marker], text[marker:])
+    marker = TEST_MODULE.search(text)
+    return (text, "") if not marker else (text[: marker.start()], text[marker.start() :])
 
 
 def with_import(text, path):
-    if re.search(r"^\s*use [^;]*\btheme\b[^;]*;", text, re.M):
+    if THEME_IMPORT.search(text):
         return text
     first_use = re.search(r"^use ", text, re.M)
     line = f"use {path};\n"
@@ -64,20 +73,27 @@ def with_import(text, path):
     return text[: first_use.start()] + line + text[first_use.start() :]
 
 
+def sources():
+    roots = [ROOT / "crates" / "app" / "src", *(ROOT / "crates" / "ui").glob("*/src")]
+    for root in sorted(roots):
+        yield from sorted(root.rglob("*.rs"))
+
+
 def main():
     changed = 0
-    for crate, import_path in CRATES.items():
-        for file in sorted((ROOT / "crates" / crate / "src").rglob("*.rs")):
-            relative = file.relative_to(ROOT).as_posix()
-            if relative in SKIPPED_FILES:
-                continue
-            original = file.read_text()
-            code, tests = split_tests(original)
-            converted = convert(code)
-            if converted == code:
-                continue
-            file.write_text(with_import(converted, import_path) + tests)
-            changed += 1
+    for file in sources():
+        relative = file.relative_to(ROOT).as_posix()
+        if relative in SKIPPED_FILES or file.stem.endswith("tests"):
+            continue
+        with open(file, encoding="utf-8", newline="") as source:
+            original = source.read()
+        code, tests = split_tests(original)
+        converted = convert(code)
+        if converted == code:
+            continue
+        with open(file, "w", encoding="utf-8", newline="") as target:
+            target.write(with_import(converted, THEME) + tests)
+        changed += 1
     print(f"converted {changed} files")
 
 

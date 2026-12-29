@@ -1,7 +1,12 @@
 mod auth;
+mod command;
+mod events;
+mod history;
 mod hub;
 pub mod install;
 mod meetings;
+mod new_chat;
+mod outcomes;
 mod policy;
 mod remote;
 mod server;
@@ -10,22 +15,33 @@ mod skills;
 mod source;
 mod tools;
 
+pub use command::COMMAND_ROUTE;
 pub use hub::{
-    AgentHub, CaptionLine, Event, EventKind, FreeWriting, FreeWritingAsk, MeetingOutcome,
-    MeetingProposal, NewProposal, NewReactionProposal, Outcome, Proposal, ProposalImage,
-    ProposalMention, ReactionOutcome, ReactionProposal, Revision, UiEvent, Wakeup,
+    AbsenceChange, AgentHub, AppAnswer, AppRequest, AppSession, CallNow, CaptionLine,
+    ChangeOutcome, ChangeProposal, ChosenMeeting, DeliveryResult, DraftPerson, Event, EventKind,
+    FollowUp, ForwardedFrom, FreeWriting, FreeWritingAsk, MeetingAnswer, MeetingEdit,
+    MeetingForward, MeetingOutcome, MeetingProposal, MeetingResponse, MessageAction, NewChatDraft,
+    NewProposal, NewReactionProposal, Outcome, Proposal, ProposalFile, ProposalImage,
+    ProposalMention, ReactionOutcome, ReactionProposal, ReviewedChange, Revision, StatusChange,
+    StatusChoice, UiEvent, Wakeup, stored_attachments,
 };
+pub use outcomes::{LISTEN_WINDOW, UnseenOutcome};
 pub use policy::{Access, AgentPolicy, ConversationKind, DEFAULT_PORT};
 pub use remote::{ListedTool, ToolSession};
 pub use server::{ServerError, ServerHandle, start};
 pub use settings::{
-    load as load_policy, load_or_create_token, regenerate_token, save as save_policy,
+    LocalServer, load as load_policy, load_or_create_token, local_server, regenerate_token,
+    save as save_policy,
 };
 pub use source::{
-    BusySlot, CreatedMeeting, EncodedImage, FileInfo, ForwardedInfo, ImageInfo, ImageKind,
-    LinkInfo, Meeting, MeetingDraft, MentionInfo, MessageExtras, PersonAvailability, QuoteInfo,
-    ReactionInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CalendarInfo, CallInfo, CreatedMeeting,
+    DirectoryPerson, DraftInfo, EncodedImage, FileInfo, FilePicture, FolderEdit, ForwardedInfo,
+    ImageInfo, ImageKind, Invitation, LinkInfo, ListChange, Meeting, MeetingAttendee, MeetingDraft,
+    MentionInfo, MessageExtras, PersonAvailability, PersonDetails, PresenceInfo, QuoteInfo,
+    ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo,
+    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
+pub use tools::without_hidden_characters;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpEndpoint {
