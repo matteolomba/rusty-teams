@@ -2,11 +2,17 @@
 
 ## [Unreleased]
 
+
+## [0.13.0-rc.1] - 2026-12-29
+
 ### Changed
-- Synced with upstream main through 6b485027 (0.12.0 and the 0.13 nightlies). The app crates now live in `crates/ui`, as upstream.
+- Synced with upstream main through 8d32d913 (0.12.0 and the 0.13 nightlies). The app crates now live in `crates/ui`, as upstream.
 - Where upstream has its own version of something the fork carried, the fork's copy is gone: API keys in the keyring (upstream ADR 0128; keys the fork saved move over on the first start), people's calendars, slot drag in the calendar, compact chat rows, message links, spell check, chat list width, text sizes, host checks for the account token, and about 1300 unused texts.
 - Still the fork's own: update modes (Off, Manual, Automatic, Release page) with the fork's releases and issue tracker, Agents and MCP off until switched on, transcripts opt-in, accent colors and font pickers (kept per account, not in `settings.toml`), Italian wording, Greek texts for the fork's settings, and the hardening of WebRTC, WebView2 and CalDAV.
 - The live transcript keeps 10,000 lines instead of 200.
+
+### Security
+- Updated crates with advisories: heapless, rustix, webpki-root-certs (embedded onnxruntime), and the yanked field-offset.
 
 ### Fixed
 - Agents and MCP really stay off until they are switched on in Settings: no server, no entry in other programs, no agent menus. Whoever used them in 0.10.1-rc.1 has to switch them on once.
