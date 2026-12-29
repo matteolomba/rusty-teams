@@ -763,6 +763,28 @@ install:
   nightly_updates_detail: "عرض الإصدارات الليلية والتجريبية أيضًا"
   nightly_updates_stay_detail: "يبقى على هذا الإصدار حتى صدور إصدار مستقر أحدث"
 calls:
+  capture:
+    started_by: "بدأه %{name}."
+    started_by_you: "بدأته أنت."
+    consent_recording: "بحضورك هذا الاجتماع، فإنك توافق على تسجيلك."
+    consent_transcript: "بحضورك هذا الاجتماع، فإنك توافق على نسخ كلامك."
+    consent_both: "بحضورك هذا الاجتماع، فإنك توافق على تسجيلك ونسخ كلامك."
+    tell_recording: "أخبر الجميع أنه يتم تسجيلهم."
+    tell_transcript: "أخبر الجميع أنه يتم نسخ كلامهم."
+    tell_both: "أخبر الجميع أنه يتم تسجيلهم ونسخ كلامهم."
+    privacy: "سياسة الخصوصية"
+  confirm:
+    end_title: "هل تريد إنهاء الاجتماع؟"
+    end_detail: "ستُنهي الاجتماع للجميع."
+    mute_title: "هل تريد كتم صوت الجميع؟"
+    mute_detail: "سيؤدي هذا إلى كتم صوت جميع المشاركين في الاجتماع باستثنائك."
+    lower_title: "هل تريد خفض جميع الأيدي؟"
+    admit_title: "هل تريد السماح بدخول جميع من في ردهة الانتظار؟"
+    lock_title: "هل تريد تأمين الاجتماع؟"
+    lock_detail: "عند تأمين الاجتماع، لا يمكن لأي شخص آخر الانضمام إليه."
+    spotlight_title: "هل تريد تسليط الضوء للجميع؟"
+    spotlight_detail: "ستُبرز هذا الفيديو لجميع المشاركين في الاجتماع."
+    role_title: "هل تريد تغيير الدور؟"
   camera_blocked_by_windows: "يحظر Windows الكاميرا على تطبيقات سطح المكتب. اسمح بها في إعدادات Windows ضمن الخصوصية والأمان > الكاميرا."
   notice:
     card_outdated: "هذه البطاقة قديمة. لم يتم تنفيذ أي شيء."
@@ -837,6 +859,9 @@ calls:
     deny_failed: "تعذّر رفض هذا الشخص"
     remove_participant_failed: "تعذّرت إزالة هذا الشخص"
     mute_participant_failed: "تعذّر كتم صوت هذا الشخص"
+    muted_by_someone: "تم كتم صوتك. قام شخص ما في الاجتماع بكتم صوتك."
+    speaking_while_muted: "الميكروفون مكتوم."
+    unmute: "إلغاء كتم الصوت"
     mute_all_failed: تعذّر كتم صوت الجميع
     meeting_lock_failed: تعذّر تغيير قفل الاجتماع
     change_role_failed: تعذّر تغيير تلك الصلاحية
@@ -868,6 +893,7 @@ calls:
     stop_reason_system: "أوقف النظام الالتقاط"
     stop_reason_no_picture: "لم يقدّم النظام أي صورة"
   page:
+    details: "تفاصيل المكالمة"
     title: المكالمات
     history: السجل
     speed_dial: الاتصال السريع
@@ -1083,6 +1109,9 @@ calls:
     scheduler: "المجدول"
     time_zone: "المنطقة الزمنية"
     back_to_form: "رجوع"
+    discard_title: "تغييرات غير محفوظة"
+    discard_detail: "هل تريد تجاهل التعديلات أم متابعة التحرير؟"
+    keep_editing: "متابعة التحرير"
     required_people: "الحضور المطلوبون"
     availability: "التوفر"
     suggestions: "اقتراحات الوقت"
@@ -1389,6 +1418,8 @@ calls:
     size: "الحجم"
     spoken_language: "اللغة المنطوقة"
     speaker_name: "اسم المتحدث"
+    spoken_language_detail: "اختر اللغة التي يتحدث بها الجميع. يستخدمها النص المكتوب والتسميات التوضيحية للجميع."
+    start: "بدء"
     stop_detail: "يتم حفظ الملف في OneDrive الخاص بالمنظم ويصل الرابط في محادثة الاجتماع."
   stage:
     bring_back: "إعادة"
@@ -2872,6 +2903,13 @@ state:
     added_history_day: "أضاف %{initiator} %{targets} إلى الدردشة وشارك سجل الدردشة من اليوم الماضي."
     added_history_days: "أضاف %{initiator} %{targets} إلى الدردشة وشارك سجل الدردشة لآخر %{days} يوم."
 activity:
+  asked_to_join: "طلب %{actor} الانضمام إلى %{team}"
+  asked_to_add: "طلب %{actor} إضافة أعضاء إلى %{team}"
+  shared_channel_you: "شارك %{actor} قناة معك"
+  made_channel_owner: "جعلك %{actor} مالكًا لقناة"
+  shared_channel_team: "شارك %{actor} قناة مع فريقك"
+  unshared_channel_team: "أوقف %{actor} مشاركة قناة مع فريقك"
+  unshared_channel: "أوقف %{actor} مشاركة القناة مع فريق"
   a_team: "فريق"
   added_you: "أضافك %{actor} إلى %{team}"
   agent_proposals: "اقتراحات الوكيل"
@@ -3076,6 +3114,7 @@ members:
   remove_from_chat: "إزالة من المحادثة"
   remove_title: "إزالة %{name} من المحادثة؟"
   view_and_add: "عرض وإضافة المشاركين"
+  view_in_call: "عرض المشاركين"
 message_menu:
   edit_reminder: "تحرير التذكير"
   remind_me: "ذكّرني"
@@ -3260,6 +3299,7 @@ shared_tab:
   color_light_blue: "أزرق فاتح"
   color_light_purple: "أرجواني فاتح"
   color_light_pink: "وردي فاتح"
+  folder_archive_stopping: "جارٍ الإيقاف… في انتظار نظام الملفات"
   folder_archive_download: "تنزيل المجلد (ZIP)"
   folder_archive_destination: "اختر مجلدًا لملف ZIP (%{count} ملفات، %{size})"
   folder_archive_busy: "يتم حاليًا تنزيل مجلد آخر."

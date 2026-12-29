@@ -763,6 +763,28 @@ install:
   update_mode_release_page: Release page — never download
   download_failed: "Не вдалося завантажити оновлення: %{detail}"
 calls:
+  capture:
+    started_by: "Запустив(-ла) %{name}."
+    started_by_you: "Запущено вами."
+    consent_recording: "Беручи участь у цій нараді, ви погоджуєтеся на запис."
+    consent_transcript: "Беручи участь у цій нараді, ви погоджуєтеся на транскрибування."
+    consent_both: "Беручи участь у цій нараді, ви погоджуєтеся на запис і транскрибування."
+    tell_recording: "Повідомте всім, що ведеться запис."
+    tell_transcript: "Повідомте всім, що ведеться транскрибування."
+    tell_both: "Повідомте всім, що ведуться запис і транскрибування."
+    privacy: "Політика конфіденційності"
+  confirm:
+    end_title: "Завершити нараду?"
+    end_detail: "Ви завершите нараду для всіх."
+    mute_title: "Вимкнути мікрофони в усіх?"
+    mute_detail: "Мікрофони всіх учасників наради, крім вас, буде вимкнено."
+    lower_title: "Опустити всі руки?"
+    admit_title: "Впустити всіх із залу очікування?"
+    lock_title: "Заблокувати нараду?"
+    lock_detail: "Поки нараду заблоковано, ніхто більше не може приєднатися."
+    spotlight_title: "Виділити для всіх?"
+    spotlight_detail: "Ви виділите це відео для всіх учасників наради."
+    role_title: "Змінити роль?"
   camera_blocked_by_windows: "Windows блокує камеру для класичних програм. Дозвольте доступ у параметрах Windows: Конфіденційність і безпека > Камера."
   notice:
     card_outdated: "Ця картка застаріла. Нічого не зроблено."
@@ -837,6 +859,9 @@ calls:
     deny_failed: Не вдалося відхилити цю людину
     remove_participant_failed: "Не вдалося вилучити цю людину"
     mute_participant_failed: Не вдалося вимкнути мікрофон цій людині
+    muted_by_someone: "Ваш мікрофон вимкнено. Його вимкнув хтось з учасників наради."
+    speaking_while_muted: "Ваш мікрофон вимкнено."
+    unmute: "Увімкнути мікрофон"
     mute_all_failed: Не вдалося вимкнути мікрофони всім
     meeting_lock_failed: Не вдалося змінити блокування наради
     change_role_failed: Не вдалося змінити цю роль
@@ -868,6 +893,7 @@ calls:
     stop_reason_system: "система зупинила захоплення"
     stop_reason_no_picture: "система не надала зображення"
   page:
+    details: "Відомості про виклик"
     title: Виклики
     history: Історія
     speed_dial: Швидкий набір
@@ -1083,6 +1109,9 @@ calls:
     scheduler: "Планувальник"
     time_zone: "Часовий пояс"
     back_to_form: "Назад"
+    discard_title: "Незбережені зміни"
+    discard_detail: "Відхилити зміни чи продовжити редагування?"
+    keep_editing: "Продовжити редагування"
     required_people: "Обов'язкові учасники"
     availability: "Доступність"
     suggestions: "Пропозиції часу"
@@ -1389,6 +1418,8 @@ calls:
     size: "Розмір"
     spoken_language: "Мова мовлення"
     speaker_name: "Ім'я промовця"
+    spoken_language_detail: "Виберіть мову, якою говорять усі. Вона використовується в транскрипції та субтитрах для всіх учасників."
+    start: "Почати"
     stop_detail: "Файл буде збережено в OneDrive організатора, а посилання надійде в чат наради."
   stage:
     bring_back: "Повернути"
@@ -2872,6 +2903,13 @@ state:
     added_history_day: "%{initiator}: до чату додано %{targets}, надано доступ до історії чату за останній день."
     added_history_days: "%{initiator}: до чату додано %{targets}, надано доступ до історії чату за останні %{days} дн."
 activity:
+  asked_to_join: "%{actor} просить приєднатися до %{team}"
+  asked_to_add: "%{actor} просить додати учасників до %{team}"
+  shared_channel_you: "%{actor} ділиться з вами каналом"
+  made_channel_owner: "%{actor} призначає вас власником каналу"
+  shared_channel_team: "%{actor} ділиться каналом із вашою командою"
+  unshared_channel_team: "%{actor} більше не ділиться каналом із вашою командою"
+  unshared_channel: "%{actor} більше не ділиться каналом із командою"
   a_team: "без назви"
   added_you: "%{actor}: вас додано до команди %{team}"
   agent_proposals: "Пропозиції агентів"
@@ -3076,6 +3114,7 @@ members:
   remove_from_chat: "Вилучити з чату"
   remove_title: "Вилучити %{name} з розмови?"
   view_and_add: "Переглянути й додати учасників"
+  view_in_call: "Переглянути учасників"
 message_menu:
   read_by: "Прочитали %{count} з %{total}"
   edit_reminder: "Редагувати нагадування"
@@ -3260,6 +3299,7 @@ shared_tab:
   color_light_blue: "Світло-синій"
   color_light_purple: "Світло-фіолетовий"
   color_light_pink: "Світло-рожевий"
+  folder_archive_stopping: "Зупинення… очікування файлової системи"
   folder_archive_download: "Завантажити папку (ZIP)"
   folder_archive_destination: "Виберіть папку для ZIP (%{count} файлів, %{size})"
   folder_archive_busy: "Уже завантажується інша папка."

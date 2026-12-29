@@ -663,6 +663,8 @@ calls:
     print_all_people: "Mostrar todos los asistentes"
     print_more: "+%{count} más"
     print_failed: "No se pudo abrir la página de impresión."
+  model:
+    in_this_call: "En esta llamada"
 calendar:
   peek:
     all_day: Todo el día
@@ -1076,6 +1078,7 @@ shared_tab:
   color_light_blue: "Azul claro"
   color_light_purple: "Morado claro"
   color_light_pink: "Rosa claro"
+  folder_archive_stopping: "Deteniendo… esperando al sistema de archivos"
   folder_archive_download: "Descargar carpeta (ZIP)"
   folder_archive_destination: "Elegir carpeta para el ZIP (%{count} archivos, %{size})"
   folder_archive_busy: "Ya se está descargando otra carpeta."
@@ -1149,6 +1152,7 @@ members:
   agents_count: "Agentes (%{count})"
   agent: "Agente"
   remove_agent_detail: "La aplicación del agente se elimina de este chat."
+  view_in_call: "Ver participantes"
 errors:
   core:
     no_agent_entitlement: "este agente no tiene ninguna aplicación en el chat que eliminar"

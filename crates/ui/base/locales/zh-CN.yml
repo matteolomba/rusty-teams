@@ -763,6 +763,28 @@ install:
   update_mode_release_page: Release page — never download
   download_failed: "下载更新失败：%{detail}"
 calls:
+  capture:
+    started_by: "由 %{name} 启动。"
+    started_by_you: "由你启动。"
+    consent_recording: "参加此会议即表示你同意被录制。"
+    consent_transcript: "参加此会议即表示你同意被听录。"
+    consent_both: "参加此会议即表示你同意被录制和听录。"
+    tell_recording: "请告知所有人他们正在被录制。"
+    tell_transcript: "请告知所有人他们正在被听录。"
+    tell_both: "请告知所有人他们正在被录制和听录。"
+    privacy: "隐私策略"
+  confirm:
+    end_title: "结束会议?"
+    end_detail: "你将为所有人结束会议。"
+    mute_title: "将所有人静音?"
+    mute_detail: "这将使会议中除你以外的所有人静音。"
+    lower_title: "放下所有手?"
+    admit_title: "允许大厅中的所有人加入?"
+    lock_title: "锁定会议?"
+    lock_detail: "会议锁定后,其他人无法加入。"
+    spotlight_title: "为所有人设为焦点?"
+    spotlight_detail: "你将为会议中的所有人突出显示此视频。"
+    role_title: "更改角色?"
   camera_blocked_by_windows: "Windows 阻止桌面应用使用摄像头。请在 Windows 设置的“隐私和安全性”>“摄像头”中允许。"
   notice:
     card_outdated: "此卡片已过期。未执行任何操作。"
@@ -837,6 +859,9 @@ calls:
     deny_failed: 无法拒绝此人的加入请求
     remove_participant_failed: 无法移除此人
     mute_participant_failed: 无法将此人静音
+    muted_by_someone: "你已被静音。会议中有人将你静音。"
+    speaking_while_muted: "你的麦克风已静音。"
+    unmute: "取消静音"
     mute_all_failed: 无法将所有人静音
     meeting_lock_failed: 无法更改会议锁定状态
     change_role_failed: 无法更改该角色
@@ -868,6 +893,7 @@ calls:
     stop_reason_system: "系统已停止捕获"
     stop_reason_no_picture: "系统未提供画面"
   page:
+    details: "通话详细信息"
     title: 通话
     history: 历史记录
     speed_dial: 快速拨号
@@ -1083,6 +1109,9 @@ calls:
     scheduler: "日程安排"
     time_zone: "时区"
     back_to_form: "返回"
+    discard_title: "未保存的更改"
+    discard_detail: "要放弃编辑还是继续编辑?"
+    keep_editing: "继续编辑"
     required_people: "必需与会者"
     availability: "可用性"
     suggestions: "时间建议"
@@ -1389,6 +1418,8 @@ calls:
     size: "大小"
     spoken_language: "口述语言"
     speaker_name: "发言人姓名"
+    spoken_language_detail: "选择大家使用的语言。转录和字幕会对所有人使用该语言。"
+    start: "开始"
     stop_detail: "文件会保存到组织者的 OneDrive，链接会发送到会议聊天中。"
   stage:
     bring_back: "移回会议窗口"
@@ -2872,6 +2903,13 @@ state:
     added_history_day: "%{initiator} 已将 %{targets} 添加到聊天，并共享了过去一天的聊天记录。"
     added_history_days: "%{initiator} 已将 %{targets} 添加到聊天，并共享了过去 %{days} 天的聊天记录。"
 activity:
+  asked_to_join: "%{actor} 请求加入 %{team}"
+  asked_to_add: "%{actor} 请求将成员添加到 %{team}"
+  shared_channel_you: "%{actor} 与你共享了一个频道"
+  made_channel_owner: "%{actor} 已将你设为频道所有者"
+  shared_channel_team: "%{actor} 与你的团队共享了一个频道"
+  unshared_channel_team: "%{actor} 已停止与你的团队共享频道"
+  unshared_channel: "%{actor} 已停止与一个团队共享该频道"
   a_team: "某个团队"
   added_you: "%{actor} 已将你添加到 %{team}"
   agent_proposals: "智能体建议"
@@ -3076,6 +3114,7 @@ members:
   remove_from_chat: "从聊天中移除"
   remove_title: "要将 %{name} 从对话中移除吗？"
   view_and_add: "查看和添加参与者"
+  view_in_call: "查看参与者"
 message_menu:
   read_by: "%{total} 人中有 %{count} 人已读"
   edit_reminder: "编辑提醒"
@@ -3260,6 +3299,7 @@ shared_tab:
   color_light_blue: "浅蓝色"
   color_light_purple: "浅紫色"
   color_light_pink: "浅粉色"
+  folder_archive_stopping: "正在停止… 等待文件系统响应"
   folder_archive_download: "下载文件夹 (ZIP)"
   folder_archive_destination: "选择 ZIP 保存文件夹（%{count} 个文件，%{size}）"
   folder_archive_busy: "正在下载另一个文件夹。"

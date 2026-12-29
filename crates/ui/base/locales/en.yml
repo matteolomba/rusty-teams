@@ -763,6 +763,28 @@ install:
   update_mode_release_page: Release page — never download
   download_failed: "Update download failed: %{detail}"
 calls:
+  capture:
+    started_by: "Started by %{name}."
+    started_by_you: "Started by you."
+    consent_recording: "By attending this meeting, you consent to being recorded."
+    consent_transcript: "By attending this meeting, you consent to being transcribed."
+    consent_both: "By attending this meeting, you consent to being recorded and transcribed."
+    tell_recording: "Let everyone know they're being recorded."
+    tell_transcript: "Let everyone know they're being transcribed."
+    tell_both: "Let everyone know they're being recorded and transcribed."
+    privacy: "Privacy policy"
+  confirm:
+    end_title: "End the meeting?"
+    end_detail: "You'll end the meeting for everyone."
+    mute_title: "Mute everyone?"
+    mute_detail: "This will mute everyone in the meeting but you."
+    lower_title: "Lower all hands?"
+    admit_title: "Admit everyone in the lobby?"
+    lock_title: "Lock the meeting?"
+    lock_detail: "When the meeting is locked, nobody else can join the meeting."
+    spotlight_title: "Spotlight for everyone?"
+    spotlight_detail: "You'll highlight this video for everyone in the meeting."
+    role_title: "Change role?"
   camera_blocked_by_windows: "Windows blocks the camera for desktop apps. Allow it in Windows Settings under Privacy & security > Camera."
   notice:
     card_outdated: "This card is outdated. Nothing was done."
@@ -837,6 +859,9 @@ calls:
     deny_failed: Could not deny that person
     remove_participant_failed: Could not remove that person
     mute_participant_failed: Could not mute that person
+    muted_by_someone: "You've been muted. Someone in the meeting muted you."
+    speaking_while_muted: "Your microphone is muted."
+    unmute: "Unmute"
     mute_all_failed: Could not mute everyone
     meeting_lock_failed: Could not change the meeting lock
     change_role_failed: Could not change that role
@@ -868,6 +893,7 @@ calls:
     stop_reason_system: "the system stopped the capture"
     stop_reason_no_picture: "the system delivered no picture"
   page:
+    details: "Call details"
     title: Calls
     history: History
     speed_dial: Speed dial
@@ -1083,6 +1109,9 @@ calls:
     scheduler: "Scheduler"
     time_zone: "Time zone"
     back_to_form: "Back"
+    discard_title: "Unsaved changes"
+    discard_detail: "Do you want to discard edits or continue editing?"
+    keep_editing: "Continue editing"
     required_people: "Required attendees"
     availability: "Availability"
     suggestions: "Time suggestions"
@@ -1389,6 +1418,8 @@ calls:
     size: "Size"
     spoken_language: "Spoken language"
     speaker_name: "Speaker name"
+    spoken_language_detail: "Choose the language everyone speaks. The transcript and the captions use it for everyone."
+    start: "Start"
     stop_detail: "The file is saved to the organizer's OneDrive and the link arrives in the meeting chat."
   stage:
     bring_back: "Bring back"
@@ -2872,6 +2903,13 @@ state:
     added_history_day: "%{initiator} added %{targets} to the chat and shared chat history from the past day."
     added_history_days: "%{initiator} added %{targets} to the chat and shared chat history from the past %{days} days."
 activity:
+  asked_to_join: "%{actor} requested to join %{team}"
+  asked_to_add: "%{actor} requested to add members to %{team}"
+  shared_channel_you: "%{actor} shared a channel with you"
+  made_channel_owner: "%{actor} made you an owner of a channel"
+  shared_channel_team: "%{actor} shared a channel with your team"
+  unshared_channel_team: "%{actor} stopped sharing a channel with your team"
+  unshared_channel: "%{actor} stopped sharing the channel with a team"
   a_team: "a team"
   added_you: "%{actor} added you to %{team}"
   agent_proposals: "Agent proposals"
@@ -3076,6 +3114,7 @@ members:
   remove_from_chat: "Remove from chat"
   remove_title: "Remove %{name} from the conversation?"
   view_and_add: "View and add participants"
+  view_in_call: "View participants"
 message_menu:
   read_by: "Read by %{count} of %{total}"
   edit_reminder: "Edit reminder"
@@ -3260,6 +3299,7 @@ shared_tab:
   color_light_blue: "Light blue"
   color_light_purple: "Light purple"
   color_light_pink: "Light pink"
+  folder_archive_stopping: "Stopping… waiting for the filesystem"
   folder_archive_download: "Download folder (ZIP)"
   folder_archive_destination: "Choose a folder for the ZIP (%{count} files, %{size})"
   folder_archive_busy: "Another folder is being downloaded."

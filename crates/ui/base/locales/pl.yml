@@ -763,6 +763,28 @@ install:
   update_mode_release_page: Release page — never download
   download_failed: "Pobieranie aktualizacji nie powiodło się: %{detail}"
 calls:
+  capture:
+    started_by: "Rozpoczęte przez: %{name}."
+    started_by_you: "Rozpoczęte przez Ciebie."
+    consent_recording: "Biorąc udział w tym spotkaniu, wyrażasz zgodę na nagrywanie."
+    consent_transcript: "Biorąc udział w tym spotkaniu, wyrażasz zgodę na transkrypcję."
+    consent_both: "Biorąc udział w tym spotkaniu, wyrażasz zgodę na nagrywanie i transkrypcję."
+    tell_recording: "Poinformuj wszystkich, że są nagrywani."
+    tell_transcript: "Poinformuj wszystkich, że trwa transkrypcja."
+    tell_both: "Poinformuj wszystkich, że trwa nagrywanie i transkrypcja."
+    privacy: "Zasady ochrony prywatności"
+  confirm:
+    end_title: "Zakończyć spotkanie?"
+    end_detail: "Zakończysz spotkanie dla wszystkich."
+    mute_title: "Wyciszyć wszystkich?"
+    mute_detail: "Wszyscy uczestnicy spotkania oprócz Ciebie zostaną wyciszeni."
+    lower_title: "Opuścić wszystkie ręce?"
+    admit_title: "Wpuścić wszystkich z poczekalni?"
+    lock_title: "Zablokować spotkanie?"
+    lock_detail: "Gdy spotkanie jest zablokowane, nikt inny nie może dołączyć."
+    spotlight_title: "Wyróżnić dla wszystkich?"
+    spotlight_detail: "Wyróżnisz to wideo dla wszystkich uczestników spotkania."
+    role_title: "Zmienić rolę?"
   camera_blocked_by_windows: "System Windows blokuje kamerę dla aplikacji klasycznych. Zezwól na nią w Ustawieniach systemu Windows: Prywatność i zabezpieczenia > Kamera."
   notice:
     card_outdated: "Ta karta jest nieaktualna. Nic nie zrobiono."
@@ -837,6 +859,9 @@ calls:
     deny_failed: Nie udało się odmówić tej osobie
     remove_participant_failed: Nie udało się usunąć tej osoby
     mute_participant_failed: Nie udało się wyciszyć tej osoby
+    muted_by_someone: "Wyciszono Cię. Ktoś na spotkaniu wyciszył Twój mikrofon."
+    speaking_while_muted: "Twój mikrofon jest wyciszony."
+    unmute: "Wyłącz wyciszenie"
     mute_all_failed: Nie udało się wyciszyć wszystkich
     meeting_lock_failed: Nie udało się zmienić blokady spotkania
     change_role_failed: Nie udało się zmienić tej roli
@@ -868,6 +893,7 @@ calls:
     stop_reason_system: "system zatrzymał przechwytywanie"
     stop_reason_no_picture: "system nie dostarczył obrazu"
   page:
+    details: "Szczegóły połączenia"
     title: Połączenia
     history: Historia
     speed_dial: Szybkie wybieranie
@@ -1083,6 +1109,9 @@ calls:
     scheduler: "Planowanie"
     time_zone: "Strefa czasowa"
     back_to_form: "Wstecz"
+    discard_title: "Niezapisane zmiany"
+    discard_detail: "Czy chcesz odrzucić zmiany, czy kontynuować edycję?"
+    keep_editing: "Kontynuuj edycję"
     required_people: "Wymagani uczestnicy"
     availability: "Dostępność"
     suggestions: "Proponowane godziny"
@@ -1389,6 +1418,8 @@ calls:
     size: "Rozmiar"
     spoken_language: "Język mówiony"
     speaker_name: "Nazwa mówcy"
+    spoken_language_detail: "Wybierz język, którym mówią wszyscy. Transkrypcja i napisy używają go dla wszystkich."
+    start: "Rozpocznij"
     stop_detail: "Plik zostanie zapisany w usłudze OneDrive organizatora, a link pojawi się na czacie spotkania."
   stage:
     bring_back: "Przywróć"
@@ -2872,6 +2903,13 @@ state:
     added_history_day: "Użytkownik %{initiator} dodał do czatu: %{targets} i udostępnił historię czatu z ostatniego dnia."
     added_history_days: "Użytkownik %{initiator} dodał do czatu: %{targets} i udostępnił historię czatu z ostatnich dni: %{days}."
 activity:
+  asked_to_join: "%{actor} prosi o dołączenie do %{team}"
+  asked_to_add: "%{actor} prosi o dodanie członków do %{team}"
+  shared_channel_you: "%{actor} udostępnia Ci kanał"
+  made_channel_owner: "%{actor} nadaje Ci rolę właściciela kanału"
+  shared_channel_team: "%{actor} udostępnia kanał Twojemu zespołowi"
+  unshared_channel_team: "%{actor} nie udostępnia już kanału Twojemu zespołowi"
+  unshared_channel: "%{actor} nie udostępnia już tego kanału zespołowi"
   a_team: "zespołu"
   added_you: "%{actor} dodaje Cię do: %{team}"
   agent_proposals: "Propozycje agentów"
@@ -3076,6 +3114,7 @@ members:
   remove_from_chat: "Usuń z czatu"
   remove_title: "Usunąć osobę %{name} z rozmowy?"
   view_and_add: "Wyświetl i dodaj uczestników"
+  view_in_call: "Pokaż uczestników"
 message_menu:
   read_by: "Przeczytane przez %{count} z %{total}"
   edit_reminder: "Edytuj przypomnienie"
@@ -3260,6 +3299,7 @@ shared_tab:
   color_light_blue: "Jasnoniebieski"
   color_light_purple: "Jasnofioletowy"
   color_light_pink: "Jasnoróżowy"
+  folder_archive_stopping: "Zatrzymywanie… oczekiwanie na system plików"
   folder_archive_download: "Pobierz folder (ZIP)"
   folder_archive_destination: "Wybierz folder dla ZIP (%{count} plików, %{size})"
   folder_archive_busy: "Trwa pobieranie innego folderu."

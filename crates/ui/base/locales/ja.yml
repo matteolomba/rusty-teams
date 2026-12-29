@@ -641,6 +641,28 @@ install:
   update_failed: "更新を確認できませんでした: %{detail}"
   download_failed: "更新をダウンロードできませんでした: %{detail}"
 calls:
+  capture:
+    started_by: "%{name} さんが開始しました。"
+    started_by_you: "あなたが開始しました。"
+    consent_recording: "この会議に参加すると、記録されることに同意したことになります。"
+    consent_transcript: "この会議に参加すると、文字起こしされることに同意したことになります。"
+    consent_both: "この会議に参加すると、記録と文字起こしに同意したことになります。"
+    tell_recording: "記録中であることを全員に知らせてください。"
+    tell_transcript: "文字起こし中であることを全員に知らせてください。"
+    tell_both: "記録と文字起こしを行っていることを全員に知らせてください。"
+    privacy: "プライバシー ポリシー"
+  confirm:
+    end_title: "会議を終了しますか?"
+    end_detail: "全員の会議が終了します。"
+    mute_title: "全員をミュートしますか?"
+    mute_detail: "自分以外の会議の参加者全員がミュートされます。"
+    lower_title: "全員の手を下ろしますか?"
+    admit_title: "ロビーの全員の参加を許可しますか?"
+    lock_title: "会議をロックしますか?"
+    lock_detail: "会議がロックされている間は、ほかの人は参加できません。"
+    spotlight_title: "全員にスポットライトを表示しますか?"
+    spotlight_detail: "会議の全員に対してこのビデオを強調表示します。"
+    role_title: "役割を変更しますか?"
   camera_blocked_by_windows: "Windows がデスクトップ アプリのカメラ使用をブロックしています。Windows の設定の [プライバシーとセキュリティ] > [カメラ] で許可してください。"
   notice:
     not_connected: まだ Teams に接続していません
@@ -710,6 +732,9 @@ calls:
     deny_failed: このユーザーの参加を拒否できませんでした
     remove_participant_failed: このユーザーを削除できませんでした
     mute_participant_failed: このユーザーをミュートできませんでした
+    muted_by_someone: "ミュートされました。会議の参加者があなたをミュートしました。"
+    speaking_while_muted: "マイクがミュートになっています。"
+    unmute: "ミュート解除"
     mute_all_failed: 全員をミュートできませんでした
     meeting_lock_failed: 会議のロックを変更できませんでした
     change_role_failed: その役割を変更できませんでした
@@ -739,6 +764,7 @@ calls:
     stop_reason_system: "システムがキャプチャを停止しました"
     stop_reason_no_picture: "システムから画像が届きませんでした"
   page:
+    details: "通話の詳細"
     title: 通話
     history: 履歴
     speed_dial: 短縮ダイヤル
@@ -918,6 +944,9 @@ calls:
     err_repeat_until: "定期的な会議は最初の会議より前に終了できません。"
     scheduler: "スケジューラ"
     back_to_form: "戻る"
+    discard_title: "未保存の変更"
+    discard_detail: "変更を破棄しますか、それとも編集を続けますか?"
+    keep_editing: "編集を続ける"
     required_people: "必須出席者"
     availability: "空き状況"
     suggestions: "時間の候補"
@@ -1189,6 +1218,8 @@ calls:
     show_transcript: "トランスクリプトを表示"
     size: "サイズ"
     spoken_language: "音声言語"
+    spoken_language_detail: "全員が話している言語を選択してください。トランスクリプトと字幕は、全員に対してこの言語を使用します。"
+    start: "開始"
     stop_detail: "ファイルは開催者の OneDrive に保存され、リンクが会議チャットに届きます。"
   stage:
     bring_back: "元に戻す"
@@ -2498,6 +2529,13 @@ state:
     added_history_day: "%{initiator} が %{targets} をチャットに追加し、過去 1 日のチャット履歴を共有しました。"
     added_history_days: "%{initiator} が %{targets} をチャットに追加し、過去 %{days} 日間のチャット履歴を共有しました。"
 activity:
+  asked_to_join: "%{actor} さんが %{team} への参加をリクエストしました"
+  asked_to_add: "%{actor} さんが %{team} へのメンバーの追加をリクエストしました"
+  shared_channel_you: "%{actor} さんがあなたとチャネルを共有しました"
+  made_channel_owner: "%{actor} さんがあなたをチャネルの所有者にしました"
+  shared_channel_team: "%{actor} さんがあなたのチームとチャネルを共有しました"
+  unshared_channel_team: "%{actor} さんがあなたのチームとのチャネルの共有を停止しました"
+  unshared_channel: "%{actor} さんがチームとのチャネルの共有を停止しました"
   a_team: "チーム"
   added_you: "%{actor} があなたを %{team} に追加しました"
   agent_proposals: "エージェントの提案"
@@ -2681,6 +2719,7 @@ members:
   remove_from_chat: "チャットから削除"
   remove_title: "%{name} を会話から削除しますか?"
   view_and_add: "参加者を表示して追加"
+  view_in_call: "参加者を表示"
 message_menu:
   read_by: "%{total} 人中 %{count} 人が既読"
   agents: "エージェント"
@@ -2854,6 +2893,7 @@ shared_tab:
   color_light_blue: "水色"
   color_light_purple: "薄い紫"
   color_light_pink: "薄いピンク"
+  folder_archive_stopping: "停止中… ファイルシステムの応答を待っています"
   folder_archive_download: "フォルダーをダウンロード (ZIP)"
   folder_archive_destination: "ZIP の保存先を選択 (%{count} ファイル、%{size})"
   folder_archive_busy: "別のフォルダーをダウンロードしています。"

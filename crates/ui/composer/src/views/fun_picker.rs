@@ -703,7 +703,7 @@ impl FunPicker {
             .flex_none()
             .rounded(px(TILE_RADIUS))
             .overflow_hidden()
-            .bg(theme::surface_raised())
+            .bg(theme::popup_hover())
             .cursor_pointer()
             .hover(|tile| tile.opacity(0.85))
             .child(
@@ -747,7 +747,7 @@ impl FunPicker {
                                         .h(px(GIF_PLACEHOLDER_HEIGHTS[index]))
                                         .flex_none()
                                         .rounded(px(TILE_RADIUS))
-                                        .bg(theme::surface_raised())
+                                        .bg(theme::popup_hover())
                                         .into_any_element()
                                 })
                                 .collect()
@@ -876,13 +876,11 @@ impl FunPicker {
             .cursor_pointer()
             .text_size(theme::text_small())
             .when(selected, |button| {
-                button
-                    .bg(theme::accent_soft())
-                    .text_color(theme::accent_text())
+                button.bg(theme::accent()).text_color(theme::on_accent())
             })
             .when(!selected, |button| {
                 button
-                    .bg(theme::surface_raised())
+                    .bg(theme::popup_hover())
                     .text_color(theme::text_muted())
                     .hover(|button| button.text_color(theme::text_strong()))
             })

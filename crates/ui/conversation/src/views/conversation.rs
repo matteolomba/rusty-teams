@@ -47,6 +47,8 @@ mod activity_read;
 mod agent_menu_tests;
 mod appear_tracker;
 #[cfg(test)]
+mod chat_call_tests;
+#[cfg(test)]
 mod copilot_tests;
 mod header;
 mod header_fit;
@@ -109,6 +111,7 @@ use crate::agents::{AgentRun, StartRequest};
 use crate::app_state::{
     AppEvent, AppState, CalendarRequest, Selection, WebViewProfile, selection_title,
 };
+use crate::call::ChatCallRoster;
 use crate::card_state::CardScope;
 use crate::channel_files::DownloadSource;
 use crate::chat_settings_actions::ChannelPostOrder;
@@ -125,7 +128,7 @@ use crate::read_state::ReadTrigger;
 use crate::render::hooks::{QuoteJump, with_quote_jump};
 use crate::rows::{
     Delivery, LocalImage, MessageRow, PendingReactions, Row, RowContext, StartInfo, chat_rows,
-    message_text, placeholder_rows, thread_channel_rows, thread_list_rows, thread_rows,
+    message_copy, placeholder_rows, thread_channel_rows, thread_list_rows, thread_rows,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -424,6 +427,10 @@ pub struct ConversationView {
     header_fit: header_fit::HeaderFit,
     /// The header offers "Back to meeting" instead of Join.
     header_in_meeting: Cell<bool>,
+    /// The faces beside Join and how many digits count the others: both change its width.
+    header_call_faces: Cell<(usize, usize)>,
+    /// Who is in the call that runs in this group chat, followed while the header shows it.
+    chat_call: Option<ChatCallRoster>,
     header_has_copilot: Cell<bool>,
     toolbar_pinned: Option<String>,
     toolbar_suppressed: Option<String>,
@@ -1217,6 +1224,8 @@ impl ConversationView {
             header_buttons_width: RefCell::default(),
             header_fit: header_fit::HeaderFit::default(),
             header_in_meeting: Cell::default(),
+            header_call_faces: Cell::default(),
+            chat_call: None,
             header_has_copilot: Cell::default(),
             toolbar_pinned: None,
             toolbar_suppressed: None,
@@ -1330,6 +1339,7 @@ impl ConversationView {
                 .update(cx, |view, cx| view.set_covered(covered, cx));
         }
         if covered {
+            self.chat_call = None;
             self.shared.cover_bulk_delete_context();
             self.save_draft_now(cx);
         } else {
@@ -1503,7 +1513,11 @@ impl ConversationView {
             | AppEvent::Spellcheck
             | AppEvent::Org(_) => {}
             AppEvent::Call => self.refresh_join_button(cx),
-            AppEvent::Refresh | AppEvent::LiveMeeting => cx.notify(),
+            AppEvent::LiveMeeting => {
+                self.follow_chat_call(cx);
+                cx.notify();
+            }
+            AppEvent::Refresh => cx.notify(),
             AppEvent::Saved | AppEvent::Reminders => cx.notify(),
             AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.refresh_rows(cx),
@@ -1877,7 +1891,8 @@ impl ConversationView {
             .ok()
             .and_then(|mut found| found.remove(message_id));
         if let Some(record) = record {
-            cx.write_to_clipboard(ClipboardItem::new_string(message_text(&record)));
+            let (text, html) = message_copy(&record);
+            app_base::rich_clipboard::write(text, html, cx);
         }
     }
 
@@ -2336,6 +2351,7 @@ impl Render for ConversationView {
             .on_action(cx.listener(|this, _: &ScrollMessagesToBottom, _, cx| {
                 this.scroll_messages(MessageScroll::Bottom, cx)
             }));
+        self.follow_chat_call(cx);
         let drafting = self.draft_active;
         if self.current.is_none() && !drafting {
             self.hide_transcript(cx);

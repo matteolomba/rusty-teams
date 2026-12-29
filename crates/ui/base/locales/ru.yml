@@ -763,6 +763,28 @@ install:
   update_mode_release_page: "Страница релиза — не скачивать"
   download_failed: "Не удалось загрузить обновление: %{detail}"
 calls:
+  capture:
+    started_by: "Запустил(а) %{name}."
+    started_by_you: "Запущено вами."
+    consent_recording: "Участвуя в этом собрании, вы соглашаетесь на запись."
+    consent_transcript: "Участвуя в этом собрании, вы соглашаетесь на расшифровку."
+    consent_both: "Участвуя в этом собрании, вы соглашаетесь на запись и расшифровку."
+    tell_recording: "Сообщите всем, что ведется запись."
+    tell_transcript: "Сообщите всем, что ведется расшифровка."
+    tell_both: "Сообщите всем, что ведутся запись и расшифровка."
+    privacy: "Политика конфиденциальности"
+  confirm:
+    end_title: "Завершить собрание?"
+    end_detail: "Собрание будет завершено для всех."
+    mute_title: "Отключить микрофоны у всех?"
+    mute_detail: "Микрофоны всех участников собрания, кроме вас, будут отключены."
+    lower_title: "Опустить все руки?"
+    admit_title: "Впустить всех из зала ожидания?"
+    lock_title: "Заблокировать собрание?"
+    lock_detail: "Пока собрание заблокировано, никто больше не может присоединиться."
+    spotlight_title: "Выделить для всех?"
+    spotlight_detail: "Это видео будет выделено для всех участников собрания."
+    role_title: "Изменить роль?"
   camera_blocked_by_windows: "Windows блокирует камеру для классических приложений. Разрешите доступ в параметрах Windows: Конфиденциальность и защита > Камера."
   notice:
     card_outdated: "Эта карточка устарела. Ничего не сделано."
@@ -837,6 +859,9 @@ calls:
     deny_failed: Не удалось отклонить этого человека
     remove_participant_failed: Не удалось удалить этого человека
     mute_participant_failed: Не удалось отключить звук этому участнику
+    muted_by_someone: "Ваш микрофон выключен. Его выключил кто-то из участников собрания."
+    speaking_while_muted: "Ваш микрофон выключен."
+    unmute: "Включить микрофон"
     mute_all_failed: Не удалось отключить звук у всех участников
     meeting_lock_failed: Не удалось изменить блокировку собрания
     change_role_failed: Не удалось изменить эту роль
@@ -868,6 +893,7 @@ calls:
     stop_reason_system: "система остановила захват"
     stop_reason_no_picture: "система не передала изображение"
   page:
+    details: "Сведения о звонке"
     title: Звонки
     history: История
     speed_dial: Быстрый набор
@@ -1083,6 +1109,9 @@ calls:
     scheduler: "Планировщик"
     time_zone: "Часовой пояс"
     back_to_form: "Назад"
+    discard_title: "Несохраненные изменения"
+    discard_detail: "Отменить изменения или продолжить редактирование?"
+    keep_editing: "Продолжить редактирование"
     required_people: "Обязательные участники"
     availability: "Доступность"
     suggestions: "Варианты времени"
@@ -1389,6 +1418,8 @@ calls:
     size: "Размер"
     spoken_language: "Язык речи"
     speaker_name: "Имя говорящего"
+    spoken_language_detail: "Выберите язык, на котором говорят все. Он используется в расшифровке и субтитрах для всех участников."
+    start: "Начать"
     stop_detail: "Файл сохраняется в OneDrive организатора, а ссылка приходит в чат собрания."
   stage:
     bring_back: "Вернуть"
@@ -2872,6 +2903,13 @@ state:
     added_history_day: "%{initiator} добавил(а) %{targets} в чат и предоставил доступ к истории чата за последние сутки."
     added_history_days: "%{initiator} добавил(а) %{targets} в чат и предоставил доступ к истории чата за последние %{days} дн."
 activity:
+  asked_to_join: "%{actor} запрашивает присоединение к %{team}"
+  asked_to_add: "%{actor} запрашивает добавление участников в %{team}"
+  shared_channel_you: "%{actor} делится с вами каналом"
+  made_channel_owner: "%{actor} назначает вас владельцем канала"
+  shared_channel_team: "%{actor} делится каналом с вашей командой"
+  unshared_channel_team: "%{actor} больше не делится каналом с вашей командой"
+  unshared_channel: "%{actor} больше не делится каналом с командой"
   a_team: "команды"
   added_you: "%{actor} добавил(а) вас в состав %{team}"
   agent_proposals: "Предложения агентов"
@@ -3076,6 +3114,7 @@ members:
   remove_from_chat: "Удалить из чата"
   remove_title: "Удалить %{name} из беседы?"
   view_and_add: "Просмотр и добавление участников"
+  view_in_call: "Просмотреть участников"
 message_menu:
   read_by: "Прочитали: %{count} из %{total}"
   edit_reminder: "Изменить напоминание"
@@ -3260,6 +3299,7 @@ shared_tab:
   color_light_blue: "Голубой"
   color_light_purple: "Светло-фиолетовый"
   color_light_pink: "Светло-розовый"
+  folder_archive_stopping: "Остановка… ожидание файловой системы"
   folder_archive_download: "Скачать папку (ZIP)"
   folder_archive_destination: "Выберите папку для ZIP (%{count} файлов, %{size})"
   folder_archive_busy: "Уже скачивается другая папка."

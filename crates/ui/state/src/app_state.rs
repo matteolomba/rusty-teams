@@ -512,6 +512,9 @@ pub struct AppState {
     pub(crate) call_share_sound_once: Option<bool>,
     pub recording_policy: teams_core::RecordingPolicy,
     pub allow_priority_messages: bool,
+    /// The user ids of the people who come through "Do not disturb".
+    pub priority_contacts: std::collections::HashSet<String>,
+    pub(crate) priority_contacts_task: Option<Task<()>>,
     pub account_sounds: Option<chatsvc::sound_settings::SoundSettings>,
     pub chat_settings: teams_core::ChatSettingsDocument,
     pub markdown_mode: bool,
@@ -556,8 +559,8 @@ pub struct AppState {
     pub call_effects: calling::CameraEffects,
     pub meet_now_pending: bool,
     pub prejoin: Option<crate::call::PendingJoin>,
-    /// Only the visible banner owns this observation. Prejoin may take a receiver.
-    pub(crate) banner_roster: std::rc::Weak<crate::call::prejoin::BannerRoster>,
+    /// Only the views that show a roster own its observation. Prejoin may take a receiver.
+    pub(crate) live_rosters: Vec<std::rc::Weak<crate::call::prejoin::BannerRoster>>,
     pub(crate) preview_capture: std::cell::RefCell<crate::call::preview::PreviewCapture>,
     pub(crate) camera_starting: std::cell::Cell<Option<u64>>,
     pub prejoin_count: u64,
@@ -702,6 +705,7 @@ impl AppState {
         self.refresh_translation_settings(cx);
         self.refresh_recording_policy(cx);
         self.refresh_messaging_policy(cx);
+        self.follow_priority_contacts(cx);
         self.refresh_sound_settings(cx);
         self.refresh_chat_settings(cx);
         self.refresh_app_bar_order(cx);
@@ -1033,6 +1037,8 @@ impl AppState {
             call_share_sound_once: None,
             recording_policy: teams_core::RecordingPolicy::default(),
             allow_priority_messages: true,
+            priority_contacts: Default::default(),
+            priority_contacts_task: None,
             account_sounds: None,
             chat_settings,
             markdown_mode,
@@ -1073,7 +1079,7 @@ impl AppState {
             call_effects: calling::CameraEffects::default(),
             meet_now_pending: false,
             prejoin: None,
-            banner_roster: Default::default(),
+            live_rosters: Vec::new(),
             preview_capture: Default::default(),
             camera_starting: Default::default(),
             prejoin_count: 0,

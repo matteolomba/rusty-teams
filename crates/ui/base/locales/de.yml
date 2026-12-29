@@ -763,6 +763,28 @@ install:
   update_mode_release_page: Release-Seite — niemals herunterladen
   download_failed: "Update-Download fehlgeschlagen: %{detail}"
 calls:
+  capture:
+    started_by: "Gestartet von %{name}."
+    started_by_you: "Von Ihnen gestartet."
+    consent_recording: "Mit Ihrer Teilnahme an dieser Besprechung stimmen Sie der Aufzeichnung zu."
+    consent_transcript: "Mit Ihrer Teilnahme an dieser Besprechung stimmen Sie der Transkription zu."
+    consent_both: "Mit Ihrer Teilnahme an dieser Besprechung stimmen Sie der Aufzeichnung und Transkription zu."
+    tell_recording: "Informieren Sie alle, dass sie aufgezeichnet werden."
+    tell_transcript: "Informieren Sie alle, dass sie transkribiert werden."
+    tell_both: "Informieren Sie alle, dass sie aufgezeichnet und transkribiert werden."
+    privacy: "Datenschutzrichtlinie"
+  confirm:
+    end_title: "Besprechung beenden?"
+    end_detail: "Sie beenden die Besprechung für alle."
+    mute_title: "Alle stummschalten?"
+    mute_detail: "Alle in der Besprechung ausser Ihnen werden stummgeschaltet."
+    lower_title: "Alle Hände senken?"
+    admit_title: "Alle Personen im Wartebereich zulassen?"
+    lock_title: "Besprechung sperren?"
+    lock_detail: "Solange die Besprechung gesperrt ist, kann niemand mehr teilnehmen."
+    spotlight_title: "Für alle hervorheben?"
+    spotlight_detail: "Sie heben dieses Video für alle in der Besprechung hervor."
+    role_title: "Rolle ändern?"
   camera_blocked_by_windows: "Windows sperrt die Kamera für Desktop-Apps. Erlauben Sie sie in den Windows-Einstellungen unter Datenschutz und Sicherheit > Kamera."
   notice:
     card_outdated: "Diese Karte ist veraltet. Es wurde nichts getan."
@@ -837,6 +859,9 @@ calls:
     deny_failed: Diese Person konnte nicht abgewiesen werden
     remove_participant_failed: Diese Person konnte nicht entfernt werden
     mute_participant_failed: Diese Person konnte nicht stummgeschaltet werden
+    muted_by_someone: "Sie wurden stummgeschaltet. Jemand in der Besprechung hat Sie stummgeschaltet."
+    speaking_while_muted: "Ihr Mikrofon ist stummgeschaltet."
+    unmute: "Stummschaltung aufheben"
     mute_all_failed: Nicht alle konnten stummgeschaltet werden
     meeting_lock_failed: Besprechungssperre konnte nicht geändert werden
     change_role_failed: Diese Rolle konnte nicht geändert werden
@@ -868,6 +893,7 @@ calls:
     stop_reason_system: "das System hat die Aufnahme beendet"
     stop_reason_no_picture: "das System hat kein Bild geliefert"
   page:
+    details: "Anrufdetails"
     title: Anrufe
     history: Verlauf
     speed_dial: Kurzwahl
@@ -1083,6 +1109,9 @@ calls:
     scheduler: "Terminplaner"
     time_zone: "Zeitzone"
     back_to_form: "Zurück"
+    discard_title: "Nicht gespeicherte Änderungen"
+    discard_detail: "Möchten Sie die Änderungen verwerfen oder weiter bearbeiten?"
+    keep_editing: "Weiter bearbeiten"
     required_people: "Erforderliche Teilnehmer"
     availability: "Verfügbarkeit"
     suggestions: "Zeitvorschläge"
@@ -1389,6 +1418,8 @@ calls:
     size: "Grösse"
     spoken_language: "Gesprochene Sprache"
     speaker_name: "Sprechername"
+    spoken_language_detail: "Wählen Sie die Sprache, die alle sprechen. Transkript und Untertitel verwenden sie für alle."
+    start: "Starten"
     stop_detail: "Die Datei wird im OneDrive der organisierenden Person gespeichert und der Link erscheint im Besprechungschat."
   stage:
     bring_back: "Zurückholen"
@@ -2872,6 +2903,13 @@ state:
     added_history_day: "%{initiator} hat %{targets} zum Chat hinzugefügt und den Chatverlauf des letzten Tages geteilt."
     added_history_days: "%{initiator} hat %{targets} zum Chat hinzugefügt und den Chatverlauf der letzten %{days} Tage geteilt."
 activity:
+  asked_to_join: "%{actor} möchte %{team} beitreten"
+  asked_to_add: "%{actor} möchte Mitglieder zu %{team} hinzufügen"
+  shared_channel_you: "%{actor} hat einen Kanal für Sie freigegeben"
+  made_channel_owner: "%{actor} hat Sie zum Besitzer eines Kanals gemacht"
+  shared_channel_team: "%{actor} hat einen Kanal für Ihr Team freigegeben"
+  unshared_channel_team: "%{actor} gibt einen Kanal nicht mehr für Ihr Team frei"
+  unshared_channel: "%{actor} gibt den Kanal nicht mehr für ein Team frei"
   a_team: "einem Team"
   added_you: "%{actor} hat Sie zu %{team} hinzugefügt"
   agent_proposals: "Vorschläge der Agenten"
@@ -3076,6 +3114,7 @@ members:
   remove_from_chat: "Aus dem Chat entfernen"
   remove_title: "%{name} aus der Unterhaltung entfernen?"
   view_and_add: "Teilnehmende anzeigen und hinzufügen"
+  view_in_call: "Teilnehmende anzeigen"
 message_menu:
   read_by: "Gelesen von %{count} von %{total}"
   edit_reminder: "Erinnerung bearbeiten"
@@ -3260,6 +3299,7 @@ shared_tab:
   color_light_blue: "Hellblau"
   color_light_purple: "Hellviolett"
   color_light_pink: "Hellrosa"
+  folder_archive_stopping: "Wird beendet… Warte auf das Dateisystem"
   folder_archive_download: "Ordner herunterladen (ZIP)"
   folder_archive_destination: "Zielordner für ZIP auswählen (%{count} Dateien, %{size})"
   folder_archive_busy: "Ein anderer Ordner wird gerade heruntergeladen."

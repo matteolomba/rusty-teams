@@ -763,6 +763,28 @@ install:
   update_mode_release_page: Pagina release — nessun download
   download_failed: "Download dell'aggiornamento non riuscito: %{detail}"
 calls:
+  capture:
+    started_by: "Avviata da %{name}."
+    started_by_you: "Avviata da te."
+    consent_recording: "Partecipando a questa riunione, acconsenti alla registrazione."
+    consent_transcript: "Partecipando a questa riunione, acconsenti alla trascrizione."
+    consent_both: "Partecipando a questa riunione, acconsenti alla registrazione e alla trascrizione."
+    tell_recording: "Informa tutti che la riunione viene registrata."
+    tell_transcript: "Informa tutti che la riunione viene trascritta."
+    tell_both: "Informa tutti che la riunione viene registrata e trascritta."
+    privacy: "Informativa sulla privacy"
+  confirm:
+    end_title: "Terminare la riunione?"
+    end_detail: "La riunione terminerà per tutti."
+    mute_title: "Disattivare l’audio di tutti?"
+    mute_detail: "L’audio di tutti i partecipanti tranne te verrà disattivato."
+    lower_title: "Abbassare tutte le mani?"
+    admit_title: "Ammettere tutti dalla sala di attesa?"
+    lock_title: "Bloccare la riunione?"
+    lock_detail: "Quando la riunione è bloccata, nessun altro può partecipare."
+    spotlight_title: "Mettere in evidenza per tutti?"
+    spotlight_detail: "Questo video verrà messo in evidenza per tutti i partecipanti."
+    role_title: "Cambiare ruolo?"
   camera_blocked_by_windows: "Windows blocca la fotocamera per le app desktop. Consentila nelle impostazioni di Windows in Privacy e sicurezza > Fotocamera."
   notice:
     card_outdated: "Questa scheda non è più aggiornata. Non è stato fatto nulla."
@@ -837,6 +859,9 @@ calls:
     deny_failed: Impossibile rifiutare quella persona
     remove_participant_failed: Impossibile rimuovere quella persona
     mute_participant_failed: Impossibile disattivare l'audio di quella persona
+    muted_by_someone: "Il microfono è stato disattivato. Qualcuno nella riunione ti ha disattivato l’audio."
+    speaking_while_muted: "Il microfono è disattivato."
+    unmute: "Riattiva microfono"
     mute_all_failed: "Impossibile disattivare l'audio di tutti"
     meeting_lock_failed: Impossibile modificare il blocco della riunione
     change_role_failed: Impossibile modificare quel ruolo
@@ -868,6 +893,7 @@ calls:
     stop_reason_system: "il sistema ha interrotto l'acquisizione"
     stop_reason_no_picture: "il sistema non ha fornito alcuna immagine"
   page:
+    details: "Dettagli chiamata"
     title: Chiamate
     history: Cronologia
     speed_dial: Chiamata rapida
@@ -1083,6 +1109,9 @@ calls:
     scheduler: "Pianificazione"
     time_zone: "Fuso orario"
     back_to_form: "Indietro"
+    discard_title: "Modifiche non salvate"
+    discard_detail: "Vuoi eliminare le modifiche o continuare a modificare?"
+    keep_editing: "Continua a modificare"
     required_people: "Partecipanti obbligatori"
     availability: "Disponibilità"
     suggestions: "Orari suggeriti"
@@ -1389,6 +1418,8 @@ calls:
     size: Dimensione
     spoken_language: Lingua parlata
     speaker_name: "Nome del relatore"
+    spoken_language_detail: "Scegli la lingua parlata da tutti. La trascrizione e i sottotitoli la usano per tutti."
+    start: "Avvia"
     stop_detail: "Il file viene salvato su OneDrive dell'organizzatore e il link viene condiviso nella chat della riunione."
   stage:
     bring_back: Ripristina
@@ -2872,6 +2903,13 @@ state:
     added_history_day: "%{initiator} ha aggiunto %{targets} alla chat e ha condiviso la cronologia della chat dell'ultimo giorno."
     added_history_days: "%{initiator} ha aggiunto %{targets} alla chat e ha condiviso la cronologia della chat degli ultimi %{days} giorni."
 activity:
+  asked_to_join: "%{actor} ha chiesto di partecipare a %{team}"
+  asked_to_add: "%{actor} ha chiesto di aggiungere membri a %{team}"
+  shared_channel_you: "%{actor} ha condiviso un canale con te"
+  made_channel_owner: "%{actor} ti ha reso proprietario di un canale"
+  shared_channel_team: "%{actor} ha condiviso un canale con il tuo team"
+  unshared_channel_team: "%{actor} ha interrotto la condivisione di un canale con il tuo team"
+  unshared_channel: "%{actor} ha interrotto la condivisione del canale con un team"
   a_team: un team
   added_you: "%{actor} ti ha aggiunto a %{team}"
   agent_proposals: Proposte degli agenti
@@ -3076,6 +3114,7 @@ members:
   remove_from_chat: Rimuovi dalla chat
   remove_title: "Rimuovere %{name} dalla conversazione?"
   view_and_add: Visualizza e aggiungi partecipanti
+  view_in_call: "Visualizza partecipanti"
 message_menu:
   read_by: "Letto da %{count} su %{total}"
   edit_reminder: "Modifica promemoria"
@@ -3260,6 +3299,7 @@ shared_tab:
   color_light_blue: "Azzurro"
   color_light_purple: "Viola chiaro"
   color_light_pink: "Rosa chiaro"
+  folder_archive_stopping: "Arresto in corso… in attesa del file system"
   folder_archive_download: "Scarica cartella (ZIP)"
   folder_archive_destination: "Scegli una cartella per lo ZIP (%{count} file, %{size})"
   folder_archive_busy: "È già in corso il download di un'altra cartella."

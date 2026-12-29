@@ -763,6 +763,28 @@ install:
   update_mode_release_page: Release page — never download
   download_failed: "Sťahovanie aktualizácie zlyhalo: %{detail}"
 calls:
+  capture:
+    started_by: "Spustil(a) %{name}."
+    started_by_you: "Spustili ste vy."
+    consent_recording: "Účasťou na tejto schôdzi súhlasíte s nahrávaním."
+    consent_transcript: "Účasťou na tejto schôdzi súhlasíte s prepisom."
+    consent_both: "Účasťou na tejto schôdzi súhlasíte s nahrávaním a prepisom."
+    tell_recording: "Informujte všetkých, že sú nahrávaní."
+    tell_transcript: "Informujte všetkých, že prebieha prepis."
+    tell_both: "Informujte všetkých, že prebieha nahrávanie a prepis."
+    privacy: "Zásady ochrany osobných údajov"
+  confirm:
+    end_title: "Ukončiť schôdzu?"
+    end_detail: "Ukončíte schôdzu pre všetkých."
+    mute_title: "Stlmiť všetkých?"
+    mute_detail: "Všetci na schôdzi okrem vás budú stlmení."
+    lower_title: "Spustiť všetky ruky?"
+    admit_title: "Pustiť všetkých z čakárne?"
+    lock_title: "Uzamknúť schôdzu?"
+    lock_detail: "Kým je schôdza uzamknutá, nikto ďalší sa nemôže pripojiť."
+    spotlight_title: "Zvýrazniť pre všetkých?"
+    spotlight_detail: "Toto video zvýrazníte pre všetkých na schôdzi."
+    role_title: "Zmeniť rolu?"
   camera_blocked_by_windows: "Systém Windows blokuje kameru pre počítačové aplikácie. Povoľte ju v Nastaveniach Windowsu v časti Ochrana osobných údajov a zabezpečenie > Kamera."
   notice:
     card_outdated: "Táto karta je neaktuálna. Nič sa nevykonalo."
@@ -837,6 +859,9 @@ calls:
     deny_failed: Tejto osobe sa nepodarilo odmietnuť vstup
     remove_participant_failed: Túto osobu sa nepodarilo odstrániť
     mute_participant_failed: Túto osobu sa nepodarilo stíšiť
+    muted_by_someone: "Váš mikrofón bol stlmený. Stlmil vás niekto na schôdzi."
+    speaking_while_muted: "Váš mikrofón je stlmený."
+    unmute: "Zrušiť stlmenie"
     mute_all_failed: Nepodarilo sa stíšiť všetkých
     meeting_lock_failed: Nepodarilo sa zmeniť uzamknutie schôdzky
     change_role_failed: Túto rolu sa nepodarilo zmeniť
@@ -868,6 +893,7 @@ calls:
     stop_reason_system: "systém zastavil zachytávanie"
     stop_reason_no_picture: "systém nedodal žiadny obraz"
   page:
+    details: "Podrobnosti o hovore"
     title: Hovory
     history: História
     speed_dial: Rýchla voľba
@@ -1083,6 +1109,9 @@ calls:
     scheduler: "Plánovač"
     time_zone: "Časové pásmo"
     back_to_form: "Späť"
+    discard_title: "Neuložené zmeny"
+    discard_detail: "Chcete zahodiť zmeny alebo pokračovať v úpravách?"
+    keep_editing: "Pokračovať v úpravách"
     required_people: "Povinní účastníci"
     availability: "Dostupnosť"
     suggestions: "Návrhy času"
@@ -1389,6 +1418,8 @@ calls:
     size: "Veľkosť"
     spoken_language: "Hovorený jazyk"
     speaker_name: "Meno rečníka"
+    spoken_language_detail: "Vyberte jazyk, ktorým všetci hovoria. Prepis a titulky ho použijú pre všetkých."
+    start: "Spustiť"
     stop_detail: "Súbor sa uloží do OneDrivu organizátora a odkaz sa zobrazí v chate schôdze."
   stage:
     bring_back: "Obnoviť"
@@ -2872,6 +2903,13 @@ state:
     added_history_day: "Používateľ %{initiator} pridal %{targets} do chatu a zdieľal históriu chatu za posledný deň."
     added_history_days: "Používateľ %{initiator} pridal %{targets} do chatu a zdieľal históriu chatu za posledných %{days} dní."
 activity:
+  asked_to_join: "%{actor} žiada o pripojenie k tímu %{team}"
+  asked_to_add: "%{actor} žiada o pridanie členov do tímu %{team}"
+  shared_channel_you: "%{actor} s vami zdieľa kanál"
+  made_channel_owner: "%{actor} vás určuje za vlastníka kanála"
+  shared_channel_team: "%{actor} zdieľa kanál s vaším tímom"
+  unshared_channel_team: "%{actor} už nezdieľa kanál s vaším tímom"
+  unshared_channel: "%{actor} už nezdieľa kanál s tímom"
   a_team: "tím"
   added_you: "Používateľ %{actor} vás pridal do tímu %{team}"
   agent_proposals: "Návrhy agentov"
@@ -3076,6 +3114,7 @@ members:
   remove_from_chat: "Odstrániť z chatu"
   remove_title: "Odstrániť používateľa %{name} z konverzácie?"
   view_and_add: "Zobraziť a pridať účastníkov"
+  view_in_call: "Zobraziť účastníkov"
 message_menu:
   read_by: "Prečítalo %{count} z %{total}"
   edit_reminder: "Upraviť pripomienku"
@@ -3260,6 +3299,7 @@ shared_tab:
   color_light_blue: "Svetlomodrá"
   color_light_purple: "Svetlofialová"
   color_light_pink: "Svetloružová"
+  folder_archive_stopping: "Zastavovanie… čakanie na súborový systém"
   folder_archive_download: "Stiahnuť priečinok (ZIP)"
   folder_archive_destination: "Vyberte priečinok pre ZIP (%{count} súborov, %{size})"
   folder_archive_busy: "Sťahuje sa iný priečinok."

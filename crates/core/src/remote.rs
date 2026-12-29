@@ -866,6 +866,10 @@ pub trait Remote {
         Err(Error::Unsupported("recording policy"))
     }
 
+    async fn priority_contacts(&self) -> Result<Vec<String>> {
+        Err(Error::Unsupported("priority contacts"))
+    }
+
     async fn allow_priority_messages(&self) -> Result<bool> {
         Err(Error::Unsupported("messaging policy"))
     }
@@ -930,7 +934,7 @@ pub trait Remote {
         Err(Error::Unsupported("sound settings"))
     }
 
-    async fn search_gifs(&self, _query: &str) -> Result<Vec<Gif>> {
+    async fn search_gifs(&self, _query: &str, _language: &str) -> Result<Vec<Gif>> {
         Err(Error::Unsupported("GIF search"))
     }
 
@@ -2287,6 +2291,10 @@ impl Remote for Graph {
             .await?)
     }
 
+    async fn priority_contacts(&self) -> Result<Vec<String>> {
+        Ok(chatsvc::list_priority_contacts(self.session()).await?)
+    }
+
     async fn allow_priority_messages(&self) -> Result<bool> {
         Ok(LanguageSettingsClient::new(self.session())
             .read_allow_priority_messages()
@@ -2374,8 +2382,8 @@ impl Remote for Graph {
             .await?)
     }
 
-    async fn search_gifs(&self, query: &str) -> Result<Vec<Gif>> {
-        Ok(Gifs::new(self.session()).search(query).await?)
+    async fn search_gifs(&self, query: &str, language: &str) -> Result<Vec<Gif>> {
+        Ok(Gifs::new(self.session()).search(query, language).await?)
     }
 
     async fn my_tenant_id(&self) -> Result<String> {
