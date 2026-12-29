@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- Synced with upstream main through adcf6e93: blocked contacts and accepting chats from new people, emoji categories, bot answers with their sources, and fixes to calls, calendar, channels and the composer.
+
 
 ## [0.13.0-rc.1] - 2026-12-29
 

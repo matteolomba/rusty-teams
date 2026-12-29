@@ -30,6 +30,8 @@ use crate::views::widgets::icon;
 use crate::window_corners::WindowCorners as _;
 use app_calendar_state::CalendarState;
 
+use super::blocked_contacts::BlockedContactsView;
+
 pub const BODY_SCROLL_DIVIDER: &str = "settings/main/body/divider-scroll";
 const BACKDROP_OPACITY: f32 = 0.55;
 pub(super) const PANEL_RADIUS: f32 = 10.;
@@ -83,6 +85,7 @@ pub struct SettingsDialog {
     section: SettingsSection,
     devices: Option<Entity<DevicesView>>,
     help: Option<Entity<HelpView>>,
+    blocked_contacts: Option<Entity<BlockedContactsView>>,
     mcp: Option<Entity<McpView>>,
     agents: Option<Entity<AgentsSettings>>,
     google_client: Option<Entity<GoogleClientForm>>,
@@ -142,6 +145,7 @@ impl SettingsDialog {
             section,
             devices: None,
             help: None,
+            blocked_contacts: None,
             mcp: None,
             agents: None,
             google_client: None,
@@ -193,6 +197,14 @@ impl SettingsDialog {
             }
         } else {
             self.help = None;
+        }
+        if section == SettingsSection::Chats {
+            if self.blocked_contacts.is_none() {
+                let app = self.app.clone();
+                self.blocked_contacts = Some(cx.new(|cx| BlockedContactsView::new(app, cx)));
+            }
+        } else {
+            self.blocked_contacts = None;
         }
         if section == SettingsSection::Calls {
             self.app
@@ -320,7 +332,9 @@ impl SettingsDialog {
                 || div().into_any_element(),
                 |picker| appearance::render(&self.app, picker, cx).into_any_element(),
             ),
-            SettingsSection::Chats => chats::render(&self.app, cx).into_any_element(),
+            SettingsSection::Chats => chats::render(&self.app, cx)
+                .children(self.blocked_contacts.clone())
+                .into_any_element(),
             SettingsSection::Files => files::render(&self.app, cx).into_any_element(),
             SettingsSection::Calls => calls::render(&self.center, &self.app, cx).into_any_element(),
             SettingsSection::Calendar => {
