@@ -99,6 +99,10 @@ impl MonoResampler {
     }
 
     pub fn convert(&mut self, interleaved: &[f32], channels: usize, output: &mut Vec<i16>) {
+        // A device reporting 0 Hz cannot be resampled: the interpolation would never advance.
+        if self.step <= 0.0 {
+            return;
+        }
         let channels = channels.max(1);
         let speech = self.downmix == Downmix::Speech && channels > 1;
         if speech {

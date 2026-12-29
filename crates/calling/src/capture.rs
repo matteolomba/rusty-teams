@@ -5,6 +5,9 @@ use std::time::{Duration, Instant};
 
 use tokio::task::JoinHandle as TaskHandle;
 
+/// How long a caller waits for an audio capture to report that it started. A driver that never
+/// answers would otherwise block the call setup forever.
+pub const CAPTURE_START_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_WAIT: Duration = Duration::from_secs(2);
 const STOP_POLL: Duration = Duration::from_millis(5);
 

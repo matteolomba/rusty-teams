@@ -278,7 +278,7 @@ fn start_cpal_input(
     })
     .map_err(|error| audio_error("input thread", error))?;
     ready
-        .recv()
+        .recv_timeout(crate::capture::CAPTURE_START_TIMEOUT)
         .map_err(|_| Error::Audio("input thread ended".into()))??;
     Ok(capture)
 }
