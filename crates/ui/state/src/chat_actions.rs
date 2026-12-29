@@ -266,6 +266,63 @@ impl AppState {
         );
     }
 
+    pub fn remove_chat_agent(&mut self, chat_id: &str, bot_id: &str, cx: &mut Context<Self>) {
+        let Some(chat) = self.chat_record(chat_id) else {
+            return;
+        };
+        let Some(engine_or_demo) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let agent = chat
+            .bots
+            .iter()
+            .chain(&chat.members)
+            .find(|bot| bot.user_id.as_deref() == Some(bot_id))
+            .cloned();
+        let mut without_agent = chat;
+        without_agent
+            .bots
+            .retain(|bot| bot.user_id.as_deref() != Some(bot_id));
+        without_agent
+            .members
+            .retain(|member| member.user_id.as_deref() != Some(bot_id));
+        let _ = self
+            .store
+            .upsert_chats(std::slice::from_ref(&without_agent));
+        self.reload_sidebar(cx);
+        let Some(engine) = engine_or_demo else {
+            return;
+        };
+        let (owned_chat_id, owned_bot_id) = (chat_id.to_owned(), bot_id.to_owned());
+        self.run_chat_action(
+            app_base::ui_locale::tr("state.label.remove_from_chat"),
+            async move {
+                engine
+                    .remove_chat_agent(&owned_chat_id, &owned_bot_id)
+                    .await
+            },
+            move |state, cx| state.put_agent_back(&without_agent.id, agent, cx),
+            |_, _| {},
+            cx,
+        );
+    }
+
+    /// Only this one: other people or agents may have come or gone while the request ran.
+    fn put_agent_back(
+        &mut self,
+        chat_id: &str,
+        agent: Option<MemberRecord>,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(mut chat), Some(agent)) = (self.chat_record(chat_id), agent) else {
+            return;
+        };
+        if !chat.bots.iter().any(|bot| bot.user_id == agent.user_id) {
+            chat.bots.push(agent);
+        }
+        self.restore_chat_locally(&chat, cx);
+    }
+
     pub fn add_chat_members(
         &mut self,
         chat_id: &str,
@@ -359,6 +416,8 @@ impl AppState {
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
+        // Teams removes the history up to the last message, which only the chat's row knows.
+        let last_message_at = self.store.newest_known_at(chat_id).ok().flatten();
         self.remove_chat_locally(chat_id, cx);
         let Some(engine) = engine_or_demo else {
             return;
@@ -368,7 +427,7 @@ impl AppState {
             app_base::ui_locale::tr("state.label.remove_history"),
             async move {
                 engine
-                    .remove_chat_history(&clear_chat.id)
+                    .remove_chat_history_until(&clear_chat.id, last_message_at)
                     .await
                     .or_else(|error| ignore_missing_one_on_one(&engine, &clear_chat, error))
             },
@@ -447,6 +506,7 @@ impl AppState {
                 &teams_core::chat_picture_key(&url),
                 crate::data::avatar_state_from("image/jpeg", picture.jpeg, false),
             );
+            self.release_retired_avatar_textures(cx);
             chat.picture_url = Some(url);
             chat.picture_known = true;
             let _ = self.store.upsert_chats(std::slice::from_ref(&chat));
@@ -458,12 +518,13 @@ impl AppState {
         self.pictures_in_flight.insert(chat_id.to_owned());
         let owned_id = chat_id.to_owned();
         let (failed_id, done_id) = (owned_id.clone(), owned_id.clone());
+        let log = self.diagnostics.clone();
         self.run_chat_action(
             app_base::ui_locale::tr("state.label.change_picture"),
             async move {
                 let outcome = engine.set_chat_picture(&owned_id, picture).await;
                 if let Err(error) = &outcome {
-                    crate::diagnostics::record(format!("group picture: not set: {error}"));
+                    log.record(format!("group picture: not set: {error}"));
                 }
                 outcome
             },

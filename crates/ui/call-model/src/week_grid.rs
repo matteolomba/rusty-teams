@@ -564,6 +564,36 @@ pub fn hour_label(hour: u32, twelve_hour: bool) -> String {
     }
 }
 
+/// The label of an hour row in another time zone, which can be some minutes past the hour.
+pub fn secondary_hour_label(hour: u32, minute: u32, twelve_hour: bool) -> String {
+    if minute == 0 {
+        return hour_label(hour, twelve_hour);
+    }
+    let time = NaiveTime::from_hms_opt(hour, minute, 0).unwrap_or_default();
+    app_base::format::clock_label(&time)
+}
+
+/// What the clock in `zone` shows at each full hour of `date` in `local`.
+pub fn hours_in_zone<Zone: TimeZone>(
+    local: impl TimeZone + Copy,
+    zone: &Zone,
+    date: NaiveDate,
+) -> Vec<DateTime<Zone>> {
+    let moment = |hour: u32| {
+        let wall = date.and_hms_opt(hour, 0, 0)?;
+        let moment = local.from_local_datetime(&wall).earliest()?;
+        Some(moment.with_timezone(&Utc))
+    };
+    let mut before = local_midnight(date, local) - Duration::hours(1);
+    (0..24)
+        .map(|hour| {
+            // The hour that is skipped when the clocks go forward.
+            before = moment(hour).unwrap_or(before + Duration::hours(1));
+            before.with_timezone(zone)
+        })
+        .collect()
+}
+
 /// One all-day event, or timed event of a day or longer, drawn as a single bar across the days
 /// of a row, as Outlook does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -620,6 +650,21 @@ pub fn all_day_bars(days: &[WeekDay]) -> Vec<AllDayBar> {
     bars
 }
 
+/// The lowest line on which nothing covers the columns `first..=last`. `moving` is the event that
+/// is dragged there and leaves its own line.
+pub fn free_all_day_lane(bars: &[AllDayBar], first: usize, last: usize, moving: usize) -> usize {
+    (0..)
+        .find(|lane| {
+            !bars.iter().any(|bar| {
+                bar.lane == *lane
+                    && bar.event_index != moving
+                    && bar.first <= last
+                    && bar.last >= first
+            })
+        })
+        .unwrap_or(0)
+}
+
 /// How many lines the bars of a row use.
 pub fn all_day_lanes(bars: &[AllDayBar]) -> usize {
     bars.iter().map(|bar| bar.lane + 1).max().unwrap_or(0)
@@ -630,6 +675,25 @@ mod tests {
     use chrono::{FixedOffset, TimeZone};
 
     use super::*;
+
+    #[test]
+    fn a_dragged_bar_takes_a_line_that_is_free_on_its_new_days() {
+        let bar = |event_index, first, last, lane| AllDayBar {
+            event_index,
+            first,
+            last,
+            lane,
+        };
+        let bars = [
+            bar(0, 0, 1, 0),
+            bar(1, 2, 2, 0),
+            bar(2, 3, 4, 0),
+            bar(3, 4, 4, 1),
+        ];
+        assert_eq!(free_all_day_lane(&bars, 2, 3, 2), 1);
+        assert_eq!(free_all_day_lane(&bars, 3, 4, 2), 0);
+        assert_eq!(free_all_day_lane(&bars, 1, 4, 9), 2);
+    }
 
     fn event(start_hour: u32, start_minute: u32, minutes: i64) -> CalendarEvent {
         let start = Utc
@@ -1342,5 +1406,26 @@ mod tests {
         let jump = Utc.with_ymd_and_hms(2011, 12, 30, 10, 0, 0).unwrap();
         assert_eq!(local_midnight(date(2011, 12, 30), apia), jump);
         assert_eq!(local_midnight(date(2011, 12, 31), apia), jump);
+    }
+
+    #[test]
+    fn the_hours_of_another_zone_follow_the_clock_of_the_day() {
+        use chrono::Timelike as _;
+        use chrono_tz::{Asia, Europe, UTC};
+        let labels = |zone: chrono_tz::Tz, date: NaiveDate| -> Vec<String> {
+            (hours_in_zone(Europe::Rome, &zone, date).iter())
+                .map(|time| secondary_hour_label(time.hour(), time.minute(), false))
+                .collect()
+        };
+        let winter = labels(UTC, date(2027, 1, 15));
+        assert_eq!((&*winter[0], &*winter[10]), ("23:00", "09:00"));
+        // The clocks go forward at 2:00: 10:00 in Rome is 8:00 UTC from then on.
+        let change = labels(UTC, date(2027, 3, 28));
+        assert_eq!((&*change[1], &*change[3]), ("00:00", "01:00"));
+        assert_eq!(change[10], "08:00");
+        assert_eq!(change.len(), 24);
+        let back = labels(UTC, date(2027, 10, 31));
+        assert_eq!((&*back[2], &*back[10]), ("00:00", "09:00"));
+        assert_eq!(labels(Asia::Kolkata, date(2027, 1, 15))[9], "13:30");
     }
 }

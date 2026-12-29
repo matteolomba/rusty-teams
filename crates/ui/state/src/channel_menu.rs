@@ -30,6 +30,7 @@ pub enum TeamMenuItem {
     Show,
     Hide,
     ManageTeam,
+    ManageTags,
     CopyLink,
     Leave,
 }
@@ -70,6 +71,7 @@ impl TeamMenuItem {
             TeamMenuItem::Show => app_base::ui_locale::tr("state.channel.show"),
             TeamMenuItem::Hide => app_base::ui_locale::tr("state.channel.hide"),
             TeamMenuItem::ManageTeam => app_base::ui_locale::tr("state.channel.manage_team"),
+            TeamMenuItem::ManageTags => app_base::ui_locale::tr("state.channel.manage_tags"),
             TeamMenuItem::CopyLink => app_base::ui_locale::tr("common.copy_link"),
             TeamMenuItem::Leave => app_base::ui_locale::tr("state.channel.leave_team"),
         }
@@ -158,6 +160,8 @@ pub struct TeamMenuState {
     pub hidden: bool,
     pub can_add_channel: bool,
     pub can_leave: bool,
+    /// The organization turned tags off.
+    pub tags_off: bool,
 }
 
 pub fn team_menu_entries(state: TeamMenuState) -> Vec<MenuEntry<TeamMenuItem>> {
@@ -173,8 +177,11 @@ pub fn team_menu_entries(state: TeamMenuState) -> Vec<MenuEntry<TeamMenuItem>> {
         }),
         MenuEntry::Separator,
         MenuEntry::Item(TeamMenuItem::ManageTeam),
-        MenuEntry::Item(TeamMenuItem::CopyLink),
     ]);
+    if !state.tags_off {
+        entries.push(MenuEntry::Item(TeamMenuItem::ManageTags));
+    }
+    entries.push(MenuEntry::Item(TeamMenuItem::CopyLink));
     if state.can_leave {
         entries.push(MenuEntry::Item(TeamMenuItem::Leave));
     }
@@ -486,14 +493,29 @@ impl AppState {
         success: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.run_channel_action_settled(failure, call, revert, |_, _| {}, success, cx);
+    }
+
+    /// Like `run_channel_action`, and `succeeded` runs when the call went through, before the
+    /// notice: for state that only stood in for the answer.
+    pub(crate) fn run_channel_action_settled(
+        &mut self,
+        failure: String,
+        call: impl Future<Output = teams_core::Result<()>> + Send + 'static,
+        revert: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        succeeded: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        success: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let receiver = crate::runtime::spawn(call);
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let failed = match receiver.await {
                 Ok(Ok(())) => false,
                 Ok(Err(error)) => {
                     // The notice says only what failed; the reason goes to the diagnostics log.
-                    log::warn!("{failure}: {error}");
-                    crate::diagnostics::record(format!("channel action: {failure}: {error}"));
+                    log.record_debug(format!("{failure}: {error}"));
+                    log.record(format!("channel action: {failure}: {error}"));
                     true
                 }
                 Err(_) => true,
@@ -502,8 +524,11 @@ impl AppState {
                 if failed {
                     revert(state, cx);
                     state.raise_notice(failure, None, cx);
-                } else if let Some(text) = success {
-                    state.raise_notice(text, None, cx);
+                } else {
+                    succeeded(state, cx);
+                    if let Some(text) = success {
+                        state.raise_notice(text, None, cx);
+                    }
                 }
             })
             .ok();
@@ -681,7 +706,7 @@ mod tests {
         let shown = TeamMenuState::default();
         assert_eq!(
             labels(&team_menu_entries(shown), TeamMenuItem::label),
-            ["Hide", "-", "Manage team", "Copy link"]
+            ["Hide", "-", "Manage team", "Manage tags", "Copy link"]
         );
         let hidden = TeamMenuState {
             hidden: true,
@@ -689,7 +714,15 @@ mod tests {
         };
         assert_eq!(
             labels(&team_menu_entries(hidden), TeamMenuItem::label),
-            ["Show", "-", "Manage team", "Copy link"]
+            ["Show", "-", "Manage team", "Manage tags", "Copy link"]
+        );
+        let without_tags = TeamMenuState {
+            tags_off: true,
+            ..shown
+        };
+        assert_eq!(
+            labels(&team_menu_entries(without_tags), TeamMenuItem::label),
+            ["Hide", "-", "Manage team", "Copy link"]
         );
     }
 
@@ -701,7 +734,14 @@ mod tests {
         };
         assert_eq!(
             labels(&team_menu_entries(state), TeamMenuItem::label),
-            ["Add channel", "Hide", "-", "Manage team", "Copy link"]
+            [
+                "Add channel",
+                "Hide",
+                "-",
+                "Manage team",
+                "Manage tags",
+                "Copy link"
+            ]
         );
         let state = TeamMenuState {
             can_leave: true,
@@ -709,7 +749,14 @@ mod tests {
         };
         assert_eq!(
             labels(&team_menu_entries(state), TeamMenuItem::label),
-            ["Hide", "-", "Manage team", "Copy link", "Leave team"]
+            [
+                "Hide",
+                "-",
+                "Manage team",
+                "Manage tags",
+                "Copy link",
+                "Leave team"
+            ]
         );
     }
 

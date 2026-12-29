@@ -1,11 +1,13 @@
+mod agent_runs;
 mod app_requests;
+mod app_settings;
 pub mod body;
 pub mod bridge;
 pub mod changes;
 mod demo;
-pub mod extras;
 pub mod files;
 pub mod image_scale;
+mod meeting_options;
 pub mod meetings;
 mod new_chat;
 pub mod pending;
@@ -26,6 +28,7 @@ use store::Store;
 
 use crate::app_state::{AppEvent, AppState, CaptionLine};
 use crate::runtime;
+pub use app_requests::AppControl;
 use pending::PendingProposal;
 use source::AppSource;
 use state::account_context::TeamsContext;
@@ -57,6 +60,7 @@ pub struct ProposalPicture {
 pub struct ProposalEntry {
     pub proposal: Proposal,
     pub body: Arc<Vec<crate::render::Block>>,
+    pub message_bodies: Vec<Arc<Vec<crate::render::Block>>>,
     pub mention_labels: Vec<String>,
     pub images: Vec<ProposalPicture>,
     pub status: ProposalStatus,
@@ -82,6 +86,8 @@ pub struct AgentApi {
     seen_proposals: HashSet<String>,
     server: Option<ServerHandle>,
     status: ServerStatus,
+    policy_save_failed: bool,
+    running_host: Option<String>,
     generation: u64,
     reinstall_note: Option<String>,
     demo: bool,
@@ -165,7 +171,7 @@ pub fn describe_server_error(error: &mcp::ServerError) -> String {
             "agent_api.cannot_start_server",
             &[("port", &port.to_string()), ("error", &source.to_string())],
         ),
-        mcp::ServerError::MissingToken => tr("agent_api.missing_token"),
+        mcp::ServerError::NoToken => error.to_string(),
     }
 }
 
@@ -181,9 +187,34 @@ pub fn agent_label(agent: Option<&str>) -> &'static str {
     }
 }
 
+pub use mcp::normalize_allowed_host;
+
+/// Tells the hub what this start can do and whether Teams wants a new sign-in.
+pub fn follow_state(state: &Entity<AppState>, cx: &mut App) {
+    let Some(hub) = cx
+        .try_global::<AgentApiHandle>()
+        .map(|api| api.0.read(cx).hub.clone())
+    else {
+        return;
+    };
+    hub.set_headless(state.read(cx).mode.no_window);
+    let tell = move |state: &AppState| {
+        let needed = state.connection == crate::backend::ConnectionState::LoginRequired;
+        hub.set_sign_in_needed(needed);
+    };
+    tell(state.read(cx));
+    cx.observe(state, move |state, cx| tell(state.read(cx)))
+        .detach();
+}
+
 pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
     if demo {
         demo::seed(&store);
+    } else if let Err(error) = store.recover_agent_uploads() {
+        eprintln!(
+            "mcp: could not recover interrupted uploads: {}",
+            error.without_path()
+        );
     }
     // Before the first reconcile, which starts the server only when switched on.
     crate::agents::load_switch(&store, cx);
@@ -207,6 +238,8 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         seen_proposals,
         server: None,
         status: ServerStatus::Off,
+        policy_save_failed: false,
+        running_host: None,
         generation: 0,
         reinstall_note: None,
         demo,
@@ -236,7 +269,13 @@ pub fn watch(app: &Entity<AppState>, cx: &mut App) {
     session_ready(app, cx);
     cx.subscribe(app, |app, event: &AppEvent, cx| match event {
         AppEvent::EngineReady | AppEvent::PersonalSessionChanged => session_ready(&app, cx),
+        AppEvent::Call => expire_call_changes(&app, cx),
         AppEvent::Messages(chat_id) => personal_chat_changed(&app, chat_id, cx),
+        AppEvent::Outbox {
+            posted: Some(sent), ..
+        } if owns_store(&app.read(cx).store, cx) => {
+            settle_delivery(&sent.outbox_id, Ok(sent.message_id.clone()), cx);
+        }
         AppEvent::Caption(line) => note_caption(line, cx),
         AppEvent::CaptionsEnded { thread, call_id } => clear_captions(thread, *call_id, cx),
         _ => {}
@@ -270,6 +309,18 @@ fn personal_chat_changed(app: &Entity<AppState>, chat_id: &str, cx: &mut App) {
         api.personal_messages
             .chat_changed(&api.store, &api.hub, chat_id, my_id.as_deref());
     });
+}
+
+fn expire_call_changes(app: &Entity<AppState>, cx: &mut App) {
+    let Some(api) = handle(cx) else {
+        return;
+    };
+    // The hub belongs to the home org; a guest org has calls of its own.
+    if !Arc::ptr_eq(&api.read(cx).store, &app.read(cx).store) {
+        return;
+    }
+    let active_call_id = app.read(cx).active_call_id();
+    api.read(cx).hub.expire_stale_call_changes(active_call_id);
 }
 
 fn session_ready(app: &Entity<AppState>, cx: &mut App) {
@@ -375,6 +426,10 @@ pub fn policy(cx: &App) -> AgentPolicy {
     handle(cx)
         .map(|api| api.read(cx).hub.saved_policy())
         .unwrap_or_default()
+}
+
+pub fn policy_save_failed(cx: &App) -> bool {
+    handle(cx).is_some_and(|api| api.read(cx).policy_save_failed)
 }
 
 pub fn chat_allowed(conversation_id: &str, cx: &App) -> bool {
@@ -551,6 +606,27 @@ pub fn owns_store(store: &Arc<Store>, cx: &App) -> bool {
     handle(cx).is_some_and(|api| Arc::ptr_eq(&api.read(cx).store, store))
 }
 
+/// Opens the message of a draft or an agent run in the home org while `app` shows a guest org. `false` when `app` is
+/// the home org itself, or does not know it.
+pub fn open_in_home_org(
+    app: &Entity<AppState>,
+    conversation_id: &str,
+    message_id: &str,
+    cx: &mut App,
+) -> bool {
+    let state = app.read(cx);
+    if owns_store(&state.store, cx) {
+        return false;
+    }
+    let Some(home) = state.orgs.list.iter().find(|org| !org.guest).cloned() else {
+        return false;
+    };
+    app.update(cx, |state, cx| {
+        state.switch_org_to_message(&home, conversation_id.into(), message_id.into(), cx)
+    });
+    true
+}
+
 pub fn take_for_edit(proposal: &Proposal, cx: &mut App) -> bool {
     handle(cx).is_some_and(|api| {
         api.update(cx, |api, cx| {
@@ -582,6 +658,31 @@ pub fn take_sent(proposal: &Proposal, cx: &mut App) -> bool {
             api.proposals.remove(&proposal.conversation_id);
             cx.notify();
             true
+        })
+    })
+}
+
+/// Right before a draft goes out: resolves it as sent. False when the user took the right to
+/// write without a review away meanwhile; then it stays as a draft that waits for them.
+pub fn take_for_sending(proposal: &Proposal, target: store::OutboxTarget, cx: &mut App) -> bool {
+    if !proposal.direct {
+        resolve_proposal(&proposal.conversation_id, Outcome::Sent, cx);
+        return true;
+    }
+    handle(cx).is_some_and(|api| {
+        api.update(cx, |api, cx| {
+            let taken = api.hub.take_direct(proposal, target);
+            let conversation_id = &proposal.conversation_id;
+            let current = (api.proposals.get_mut(conversation_id))
+                .filter(|entry| entry.proposal.id == proposal.id);
+            if let Some(entry) = current {
+                entry.proposal.direct = false;
+                if taken {
+                    api.proposals.remove(conversation_id);
+                }
+            }
+            cx.notify();
+            taken
         })
     })
 }
@@ -754,10 +855,38 @@ pub fn expect_delivery(proposal_id: &str, outbox_id: &str, cx: &App) {
     }
 }
 
-pub fn settle_delivery(outbox_id: &str, result: mcp::DeliveryResult, cx: &App) {
+pub fn recent_attachment_sends(cx: &App) -> Vec<(String, Vec<String>)> {
+    handle(cx)
+        .map(|api| api.read(cx).hub.recent_attachment_sends())
+        .unwrap_or_default()
+}
+
+pub fn settle_delivery(outbox_id: &str, result: mcp::DeliveryResult, cx: &mut App) {
     if let Some(api) = handle(cx) {
-        api.read(cx).hub.settle_delivery(outbox_id, result);
+        api.update(cx, |api, cx| {
+            api.hub.settle_delivery(outbox_id, result);
+            cx.notify();
+        });
     }
+}
+
+pub fn report_message_batch(
+    proposal_id: &str,
+    conversation_id: &str,
+    sent: Vec<String>,
+    held: Vec<String>,
+    reason: Option<String>,
+    cx: &App,
+) {
+    if let Some(api) = handle(cx) {
+        api.read(cx)
+            .hub
+            .report_message_batch(proposal_id, conversation_id, sent, held, reason);
+    }
+}
+
+pub fn may_continue_direct(proposal: &Proposal, target: store::OutboxTarget, cx: &App) -> bool {
+    handle(cx).is_some_and(|api| api.read(cx).hub.may_continue_direct(proposal, target))
 }
 
 pub fn resolve_proposal(conversation_id: &str, outcome: Outcome, cx: &mut App) {
@@ -1057,12 +1186,17 @@ impl AgentApi {
         let previous_port = policy.port;
         change(&mut policy);
         let port_changed = policy.port != previous_port;
-        mcp::save_policy(&self.store, &policy);
+        // Revocations must take effect even when the database cannot be written.
         self.hub.set_policy(policy);
+        self.save_policy(cx);
         self.reconcile(cx);
         if port_changed {
             self.reinstall_agent_configs(cx);
         }
+    }
+
+    pub fn save_policy(&mut self, cx: &mut Context<Self>) {
+        self.policy_save_failed = mcp::save_policy(&self.store, &self.hub.saved_policy()).is_err();
         cx.notify();
     }
 
@@ -1217,7 +1351,8 @@ impl AgentApi {
         match (wanted, &self.status) {
             (false, ServerStatus::Off) => {}
             (false, _) => self.stop_server(cx),
-            (true, ServerStatus::Running(port)) if *port == policy.port => {}
+            (true, ServerStatus::Running(port))
+                if *port == policy.port && self.running_host == policy.allowed_host => {}
             (true, _) => self.start_server(cx),
         }
     }
@@ -1227,6 +1362,7 @@ impl AgentApi {
         if let Some(server) = self.server.take() {
             drop(runtime::spawn(server.shutdown()));
         }
+        self.running_host = None;
         self.status = ServerStatus::Off;
         cx.notify();
     }
@@ -1235,8 +1371,14 @@ impl AgentApi {
         self.generation += 1;
         let generation = self.generation;
         let previous = self.server.take();
+        if self.token.is_empty() {
+            // It could not be read or saved when the app started.
+            self.token = mcp::load_or_create_token(&self.store).unwrap_or_default();
+        }
         let (hub, source, token) = (self.hub.clone(), self.source.clone(), self.token.clone());
-        let port = self.hub.policy().port;
+        let policy = self.hub.policy();
+        let port = policy.port;
+        let host = policy.allowed_host;
         self.status = ServerStatus::Starting;
         let receiver = runtime::spawn(async move {
             if let Some(previous) = previous {
@@ -1249,7 +1391,7 @@ impl AgentApi {
                 return;
             };
             this.update(cx, |this, cx| {
-                this.finish_start(generation, port, result, cx)
+                this.finish_start(generation, port, host, result, cx)
             })
             .ok();
         })
@@ -1261,6 +1403,7 @@ impl AgentApi {
         &mut self,
         generation: u64,
         port: u16,
+        host: Option<String>,
         result: Result<ServerHandle, mcp::ServerError>,
         cx: &mut Context<Self>,
     ) {
@@ -1276,6 +1419,7 @@ impl AgentApi {
                     println!("mcp: {} token={}", endpoint_url(port), self.token);
                 }
                 self.server = Some(server);
+                self.running_host = host;
                 self.status = ServerStatus::Running(port);
             }
             Err(mcp::ServerError::PortInUse { port }) => {
@@ -1307,6 +1451,62 @@ mod tests {
     fn start_demo(store: Arc<Store>, cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(|cx| init(store, true, cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_folder_stays_revoked_while_saving_fails_and_after_retry(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("teams.db");
+        let store = Arc::new(Store::open(&path).unwrap());
+        let original = mcp::AgentPolicy {
+            send_local_attachments: true,
+            attachment_folders: ["reports".to_owned()].into(),
+            ..Default::default()
+        };
+        mcp::save_policy(&store, &original).unwrap();
+        let read_only = Arc::new(Store::open_read_only(&path).unwrap().unwrap());
+        cx.update(|cx| {
+            init(read_only.clone(), false, cx);
+            update_policy(cx, |policy| policy.attachment_folders.clear());
+            assert!(super::policy(cx).attachment_folders.is_empty());
+            assert!(super::policy_save_failed(cx));
+            assert_eq!(mcp::load_policy(&store), original);
+
+            read_only.take_app_settings_from(store.clone());
+            handle(cx)
+                .unwrap()
+                .update(cx, |api, cx| api.save_policy(cx));
+            assert!(!super::policy_save_failed(cx));
+            assert!(mcp::load_policy(&store).attachment_folders.is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
+    async fn a_recovered_post_confirms_the_original_delivery(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (app, hub) = cx.update(|cx| {
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            init(store.clone(), false, cx);
+            let app = cx.new(|_| AppState::new(store, Mode::default()));
+            watch(&app, cx);
+            (app, handle(cx).unwrap().read(cx).hub.clone())
+        });
+        hub.expect_delivery("proposal", "out");
+        hub.settle_delivery("out", Err("interrupted".into()));
+        app.update(cx, |_, cx| {
+            cx.emit(AppEvent::Outbox {
+                conversation_id: "rekeyed".into(),
+                posted: Some(state::outbox::ResentMessage {
+                    outbox_id: "out".into(),
+                    message_id: Some("message".into()),
+                }),
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            hub.delivery("proposal", Duration::ZERO).await,
+            Some(Ok(Some("message".into())))
+        );
     }
 
     fn propose_file(cx: &mut TestAppContext) -> Proposal {

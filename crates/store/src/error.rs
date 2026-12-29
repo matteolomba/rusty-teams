@@ -9,8 +9,6 @@ pub enum Error {
         path: String,
         source: std::io::Error,
     },
-    #[error("secret vault unavailable: {0}")]
-    Vault(String),
     #[error("no platform data directory available")]
     NoDataDirectory,
     #[error("database schema version {found} is newer than this build supports ({supported})")]
@@ -21,6 +19,8 @@ pub enum Error {
     GoogleCredentials,
     #[error("database lock poisoned")]
     Poisoned,
+    #[error("cannot lock the file upload queue")]
+    UploadLock,
 }
 
 impl Error {

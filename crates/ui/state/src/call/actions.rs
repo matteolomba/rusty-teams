@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use app_base::diagnostics::SessionDiagnostics;
 use app_base::ui_locale::{localize_notice, tr, tr_with};
 use calling::camera::CameraStart;
 use calling::meeting::LiveMeeting;
@@ -32,12 +33,13 @@ use super::report::{
     SETTING_META_KEY, SharedFiles, SharedRecorder, missing_diagnostics_notice, shared,
 };
 use super::ring::{MissedCall, RingOutcome};
-use super::speaker_level::SpeakerLevel;
+use super::summary::ShareTarget;
 use super::target::{
     CallPlan, has_group_room, is_echo_chat, is_organizer, organized_by, plan_for_chat,
 };
 use crate::app_state::{AppEvent, AppState, CaptionLine, Selection, chat_title, selection_for};
 use crate::notice::NoticeAction;
+use app_call_model::speaker_level::SpeakerLevel;
 
 const LOBBY_TONE_THROTTLE: Duration = Duration::from_secs(30);
 const TIMER_REFRESH: Duration = Duration::from_millis(500);
@@ -133,7 +135,11 @@ impl ReportJobs {
 /// Writes the report for one call. Jobs run one after the other, so a rewrite always
 /// lands on the files of the write before it. A quit writes what is still owed itself
 /// ([`AppState::write_call_reports_on_quit`]); a job it covered is skipped.
-fn spawn_report_writer(report: &PendingReport, cx: &mut Context<AppState>) -> ReportJobs {
+fn spawn_report_writer(
+    report: &PendingReport,
+    log: SessionDiagnostics,
+    cx: &mut Context<AppState>,
+) -> ReportJobs {
     let (queue, mut jobs) = tokio::sync::mpsc::unbounded_channel::<u64>();
     let (recorder, files) = (report.recorder.clone(), report.files.clone());
     let writer_files = files.clone();
@@ -150,7 +156,7 @@ fn spawn_report_writer(report: &PendingReport, cx: &mut Context<AppState>) -> Re
                 })
                 .await;
             if let Some(Err(error)) = outcome {
-                report_not_saved(&error, "");
+                report_not_saved(&log, &error, "");
             }
         }
     })
@@ -160,12 +166,12 @@ fn spawn_report_writer(report: &PendingReport, cx: &mut Context<AppState>) -> Re
 
 /// A report write failed: the diagnostics log keeps the error kind (no path, no
 /// names), the debug log the full error. `when` names the moment, e.g. " on quit".
-fn report_not_saved(error: &std::io::Error, when: &str) {
-    crate::diagnostics::record(format!(
+fn report_not_saved(log: &SessionDiagnostics, error: &std::io::Error, when: &str) {
+    log.record(format!(
         "calls: report not saved{when} kind={:?}",
         error.kind()
     ));
-    log::warn!("call test report not saved{when}: {error}");
+    log.record_debug(format!("call test report not saved{when}: {error}"));
 }
 
 pub fn apply_sound_output(choice: &DeviceChoice) {
@@ -571,9 +577,11 @@ impl AppState {
             );
             return false;
         }
-        if self.mode.demo {
-            return true;
-        }
+        self.mode.demo || self.calls_available(cx)
+    }
+
+    /// Says why not when this start of the app cannot take part in calls.
+    fn calls_available(&mut self, cx: &mut Context<Self>) -> bool {
         if self.mode.read_only {
             self.raise_notice(app_base::ui_locale::tr("calls.notice.read_only"), None, cx);
             return false;
@@ -649,7 +657,7 @@ impl AppState {
         ));
         self.sync_call_presence();
         if let Some(call) = self.call.as_ref() {
-            crate::diagnostics::record(format!(
+            self.diagnostics.record(format!(
                 "calls: start kind={:?} incoming={} peer_chars={}",
                 call.model.kind,
                 call.model.incoming,
@@ -686,7 +694,13 @@ impl AppState {
         if self.call_output != DeviceChoice::SystemDefault {
             self.send_call_command(CallCommand::SelectOutput(self.call_output.clone()));
         }
-        self.call_speaker = SpeakerLevel::default();
+        let speaker = SpeakerLevel::at(self.call_volume);
+        if let Some(call) = self.call.as_mut() {
+            call.speaker = speaker;
+        }
+        // Every call opens the output at full volume.
+        self.call_heard = SpeakerLevel::default().heard();
+        self.play_at(speaker);
         self.send_background_command(cx);
         self.send_call_command(CallCommand::SetCameraEffects(self.call_effects));
         self.refresh_call_backgrounds(cx);
@@ -759,7 +773,7 @@ impl AppState {
     pub fn write_call_reports_on_quit(&mut self) {
         for report in std::mem::take(&mut self.call_reports) {
             if let Some(Err(error)) = report.write_on_quit() {
-                report_not_saved(&error, " on quit");
+                report_not_saved(&self.diagnostics, &error, " on quit");
             }
         }
     }
@@ -786,7 +800,7 @@ impl AppState {
             // fallback wrote it. A later quit has nothing left to write for it.
             self.call_reports.retain(|report| !report.settled());
             self.call_reports.push(pending.clone());
-            spawn_report_writer(pending, cx)
+            spawn_report_writer(pending, self.diagnostics.clone(), cx)
         });
         let report = pending.as_ref().map(|pending| pending.recorder.clone());
         let finish = pending.map(|pending| pending.finish);
@@ -983,6 +997,14 @@ impl AppState {
             self.apply_held_call_update(update, cx);
             return;
         }
+        if let (CallUpdate::LocalShare(shared), Some(sound)) = (&update, self.call_share_sound_once)
+        {
+            self.call_share_sound = if shared.is_some() {
+                sound
+            } else {
+                load_share_sound(&self.store)
+            };
+        }
         let media = self.call_media.clone();
         let mic_level = self.call_mic_level.clone();
         let Some(call) = self.call.as_mut().filter(|call| call.id == call_id) else {
@@ -1043,10 +1065,12 @@ impl AppState {
                 return;
             }
             CallUpdate::ReplacementLink(replacement) => {
-                if let Some(consult) = call.consult.as_mut() {
-                    consult.replacement = Some(replacement);
-                    cx.notify();
-                }
+                call.replacement = Some(replacement);
+                cx.notify();
+                return;
+            }
+            CallUpdate::MergeResult { succeeded } => {
+                self.settle_merge(succeeded, cx);
                 return;
             }
             CallUpdate::MeetingOptionsSaved(result) => {
@@ -1126,6 +1150,7 @@ impl AppState {
             call.people_open = false;
             call.meeting_info_open = false;
             self.transcript_panel = None;
+            self.breakout_panel = None;
         }
         if call.model.screen_sharer != sharer_before {
             call.pictures.forget(&VideoKey::Screen, cx);
@@ -1159,7 +1184,7 @@ impl AppState {
             return;
         };
         let elapsed = call.model.elapsed(Instant::now());
-        crate::diagnostics::record(format!(
+        self.diagnostics.record(format!(
             "calls: end kind={:?} reason={reason:?} elapsed_ms={}",
             call.model.kind,
             elapsed.map(|value| value.as_millis()).unwrap_or(0)
@@ -1213,6 +1238,7 @@ impl AppState {
         self.save_call_side_panel_width();
         self.call = None;
         self.transcript_panel = None;
+        self.breakout_panel = None;
         if back_to_held && let Some(held) = self.held_call.take() {
             self.restore_held_call(held, cx);
         }
@@ -1419,17 +1445,39 @@ impl AppState {
         Some(migrated)
     }
 
+    /// Shares with a sound choice that ends with the share and is not saved. The app shows it
+    /// once the share runs: the system's dialog can still be cancelled.
+    pub fn start_share_once(&mut self, target: ShareTarget, sound: bool, cx: &mut Context<Self>) {
+        self.call_share_sound_once = None;
+        self.send_call_command(CallCommand::SetShareSound(sound));
+        match target {
+            ShareTarget::Listed(source) => self.start_call_share(source, cx),
+            ShareTarget::Portal(kind) => self.start_portal_share(kind, cx),
+        }
+        self.call_share_sound_once = Some(sound);
+        cx.notify();
+    }
+
+    fn send_share_sound_after_once(&mut self) {
+        if self.call_share_sound_once.take().is_some() {
+            self.send_call_command(CallCommand::SetShareSound(self.call_share_sound));
+        }
+    }
+
     pub fn start_call_share(&mut self, source: ShareSource, _cx: &mut Context<Self>) {
+        self.send_share_sound_after_once();
         self.send_call_command(CallCommand::StartShare(source));
     }
 
     pub fn start_portal_share(&mut self, kind: ShareKind, _cx: &mut Context<Self>) {
-        crate::diagnostics::record(format!("calls: start_portal_share {kind:?}"));
+        self.diagnostics
+            .record(format!("calls: start_portal_share {kind:?}"));
+        self.send_share_sound_after_once();
         self.send_call_command(CallCommand::StartPortalShare(kind));
     }
 
     pub fn stop_call_share(&mut self, _cx: &mut Context<Self>) {
-        crate::diagnostics::record("calls: stop_call_share");
+        self.diagnostics.record("calls: stop_call_share");
         self.send_call_command(CallCommand::StopShare);
     }
 
@@ -1453,6 +1501,11 @@ impl AppState {
         }
     }
 
+    /// Lists them anew for the `teams` command, without thumbnails.
+    pub fn list_share_sources(&self) {
+        self.send_call_command(CallCommand::ListShareSources);
+    }
+
     fn share_idle(&self) -> bool {
         self.call
             .as_ref()
@@ -1460,11 +1513,13 @@ impl AppState {
     }
 
     pub fn leave_call(&mut self, _cx: &mut Context<Self>) {
-        crate::diagnostics::record("calls: leave_call");
+        self.diagnostics.record("calls: leave_call");
         self.meeting_switch = None;
         if let Some(call) = self.call.as_mut() {
             call.pending_leave = true;
             call.pending_room = None;
+            // Otherwise the end of this call joins the room or the main meeting.
+            call.pending_move = None;
         }
         self.send_call_command(CallCommand::Hangup);
     }
@@ -1475,11 +1530,7 @@ impl AppState {
     }
 
     /// Hangs up the call and a held one, so the server drops us before the app quits.
-    /// A pending breakout move is dropped, so the end of the call joins no room.
     pub fn hang_up_all(&mut self, cx: &mut Context<Self>) {
-        if let Some(call) = self.call.as_mut() {
-            call.pending_move = None;
-        }
         self.leave_call(cx);
         if let Some(held) = &self.held_call {
             super::consult::send_to(held, CallCommand::Hangup);
@@ -1496,6 +1547,7 @@ impl AppState {
             if let Some(call) = self.call.as_mut() {
                 call.pending_leave = true;
                 call.pending_room = None;
+                call.pending_move = None;
             }
             self.send_call_command(CallCommand::EndMeeting);
         }
@@ -1523,14 +1575,36 @@ impl AppState {
         self.send_call_command(CallCommand::SelectOutput(choice));
     }
 
-    /// How loud the others are in this call. A new call starts at full volume.
+    pub fn call_speaker(&self) -> SpeakerLevel {
+        self.call
+            .as_ref()
+            .map_or_else(SpeakerLevel::default, |call| call.speaker)
+    }
+
+    /// How loud the others are in this call.
     pub fn set_call_speaker(&mut self, level: SpeakerLevel, cx: &mut Context<Self>) {
-        if self.call_speaker == level {
+        // The call being left could still set the output after the other one took it over.
+        if self.call_switch_in_flight() {
+            cx.notify();
             return;
         }
-        self.call_speaker = level;
-        self.send_call_command(CallCommand::SetSpeakerVolume(level.heard()));
+        let Some(call) = self.call.as_mut().filter(|call| call.speaker != level) else {
+            return;
+        };
+        call.speaker = level;
+        // A call that starts silent would look broken.
+        if level.volume > 0 {
+            self.call_volume = level.volume;
+        }
+        self.play_at(level);
         cx.notify();
+    }
+
+    pub(super) fn play_at(&mut self, level: SpeakerLevel) {
+        let heard = level.heard();
+        if std::mem::replace(&mut self.call_heard, heard) != heard {
+            self.send_call_command(CallCommand::SetSpeakerVolume(heard));
+        }
     }
 
     pub fn show_call(&mut self, viewing: bool, cx: &mut Context<Self>) {
@@ -1583,6 +1657,7 @@ impl AppState {
         if call.chat_open {
             call.transcript_open = false;
             self.transcript_panel = None;
+            self.breakout_panel = None;
             call.people_open = false;
             call.meeting_info_open = false;
         }
@@ -1725,6 +1800,7 @@ impl AppState {
             call.people_open = false;
             call.transcript_open = false;
             self.transcript_panel = None;
+            self.breakout_panel = None;
         }
         cx.emit(AppEvent::Call);
         cx.notify();
@@ -1843,6 +1919,7 @@ impl AppState {
     }
 
     pub fn set_call_share_sound(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.call_share_sound_once = None;
         self.call_share_sound = on;
         let _ = self
             .store
@@ -2222,7 +2299,7 @@ impl AppState {
             EngineEvent::RingEnded { ring_id, kind, .. } => {
                 self.signal_ring(ring_id, RingSignal::Remote(kind), cx);
             }
-            EngineEvent::CallbackSocket(status) => crate::diagnostics::record(format!(
+            EngineEvent::CallbackSocket(status) => self.diagnostics.record(format!(
                 "calls: trouter {:?} {}",
                 status.kind, status.detail
             )),
@@ -2376,6 +2453,15 @@ impl AppState {
             self.hold_for_incoming(ring_id, mode, cx);
             return;
         }
+        if !entry.demo && !self.calls_available(cx) {
+            // The call keeps ringing, here and on the other devices.
+            return;
+        }
+        self.accept_ring_now(ring_id, entry, mode, false, false, cx);
+    }
+
+    /// Only once the answered call is there: until then the answer can still fail.
+    fn hang_up_other_calls(&mut self, cx: &mut Context<Self>) {
         if self.call_elsewhere {
             cx.emit(crate::app_state::AppEvent::Org(
                 crate::org_actions::OrgRequest::HangUpElsewhere,
@@ -2384,7 +2470,6 @@ impl AppState {
         if let Some(held) = &self.held_call {
             let _ = held.commands.send(CallCommand::Hangup);
         }
-        self.accept_ring_now(ring_id, entry, mode, false, false, cx);
     }
 
     pub(super) fn accept_ring_now(
@@ -2396,7 +2481,6 @@ impl AppState {
         hold_is_ours: bool,
         cx: &mut Context<Self>,
     ) {
-        let previous_call_id = self.call.as_ref().map(|call| call.id);
         self.signal_ring(ring_id, RingSignal::Accept, cx);
         let (conversation_id, model) = self.incoming_call_model(&entry);
         if entry.demo {
@@ -2407,7 +2491,9 @@ impl AppState {
                 .unwrap_or_else(|| start_demo_call(DemoCall::Incoming(demo_caller())));
             #[cfg(not(test))]
             let handle = start_demo_call(DemoCall::Incoming(demo_caller()));
-            if park_previous && self.call.is_some() {
+            if !park_previous {
+                self.hang_up_other_calls(cx);
+            } else if self.call.is_some() {
                 self.park_meeting();
             }
             self.begin_call(handle, model, conversation_id, cx);
@@ -2430,16 +2516,38 @@ impl AppState {
             );
             return;
         };
-        let expected_launcher = launcher.clone();
+        let answered = crate::runtime::spawn(async move {
+            launcher.accept_ring(ring_id, mode, park_previous).await
+        });
+        self.follow_answer(
+            async move { answered.await.ok().flatten() },
+            model,
+            conversation_id,
+            park_previous,
+            hold_is_ours,
+            cx,
+        );
+    }
+
+    /// Shows the answered call once it is there, unless something else began in the meantime.
+    fn follow_answer(
+        &mut self,
+        answered: impl Future<Output = Option<CallHandle>> + 'static,
+        model: CallModel,
+        conversation_id: Option<String>,
+        park_previous: bool,
+        hold_is_ours: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let previous_call_id = self.call.as_ref().map(|call| call.id);
+        let calls_before = self.call_count;
+        let expected_launcher = self.call_launcher.clone();
         let personal_generation = self
             .personal_session
             .is_some()
             .then_some(self.personal_realtime_generation);
-        let receiver = crate::runtime::spawn(async move {
-            launcher.accept_ring(ring_id, mode, park_previous).await
-        });
         cx.spawn(async move |this, cx| {
-            let handle = receiver.await.ok().flatten();
+            let handle = answered.await;
             this.update(cx, |state, cx| {
                 let guard_matches = !park_previous
                     || (state.call.is_none() && state.meeting_switch.is_none())
@@ -2459,13 +2567,15 @@ impl AppState {
                                 .call
                                 .as_ref()
                                 .is_some_and(|call| call.model.hold == calling::HoldState::Local)));
+                let same_launcher = match (&state.call_launcher, &expected_launcher) {
+                    (Some(current), Some(expected)) => std::sync::Arc::ptr_eq(current, expected),
+                    (current, expected) => current.is_none() && expected.is_none(),
+                };
                 let still_current = guard_matches
                     && call_unchanged
+                    && state.call_count == calls_before
                     && (!park_previous || state.held_call.is_none())
-                    && state
-                        .call_launcher
-                        .as_ref()
-                        .is_some_and(|current| std::sync::Arc::ptr_eq(current, &expected_launcher))
+                    && same_launcher
                     && personal_generation
                         .is_none_or(|generation| state.personal_realtime_generation == generation);
                 if !still_current {
@@ -2484,6 +2594,9 @@ impl AppState {
                 }
                 match handle {
                     Some(handle) => {
+                        if !park_previous {
+                            state.hang_up_other_calls(cx);
+                        }
                         if park_previous {
                             if state.call.is_some() {
                                 state.park_meeting();
@@ -2500,6 +2613,7 @@ impl AppState {
                             }
                             state.save_call_side_panel_width();
                             state.transcript_panel = None;
+                            state.breakout_panel = None;
                             state.stop_system_mic();
                         }
                         state.begin_call(handle, model, conversation_id, cx);
@@ -2624,6 +2738,7 @@ impl AppState {
                                 name,
                             })
                             .collect(),
+                        ..Default::default()
                     },
                     thread_id: conversation_id.to_owned(),
                     message_id: (conversation_id == CHANNEL).then(|| "t3".to_owned()),
@@ -3243,7 +3358,7 @@ mod tests {
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state.set_call_speaker(SpeakerLevel::at(40), cx);
-                state.set_call_speaker(state.call_speaker.toggled(), cx);
+                state.set_call_speaker(state.call_speaker().toggled(), cx);
             })
         });
         for heard in [40, 0] {
@@ -5628,6 +5743,96 @@ mod tests {
                 assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::Available);
             })
         });
+    }
+
+    /// One call on hold and one in another organization, and a third one rings.
+    fn ringing_beside_two_calls(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<AppState>,
+        CallControl,
+        std::rc::Rc<std::cell::Cell<bool>>,
+    ) {
+        let (app, held) = app_with_commands(cx, CallModel::test(), None);
+        let ended_elsewhere = std::rc::Rc::new(std::cell::Cell::new(false));
+        let ended = ended_elsewhere.clone();
+        cx.update(|cx| {
+            cx.subscribe(&app, move |_, event, _| {
+                if matches!(
+                    event,
+                    AppEvent::Org(crate::org_actions::OrgRequest::HangUpElsewhere)
+                ) {
+                    ended.set(true);
+                }
+            })
+            .detach();
+            app.update(cx, |state, cx| {
+                state.held_call = state.call.take();
+                state.call_elsewhere = true;
+                let ring = calling::IncomingRing {
+                    ring_id: 55,
+                    ..demo_ring()
+                };
+                state.push_ring(ring, false, cx);
+            });
+        });
+        (app, held, ended_elsewhere)
+    }
+
+    fn hung_up(control: &mut CallControl) -> bool {
+        std::iter::from_fn(|| control.try_recv_command())
+            .any(|command| command == CallCommand::Hangup)
+    }
+
+    #[gpui_kit::test]
+    fn a_ring_that_cannot_be_answered_keeps_ringing_and_ends_no_call(cx: &mut TestAppContext) {
+        for read_only in [true, false] {
+            let (app, mut held, ended_elsewhere) = ringing_beside_two_calls(cx);
+            app.update(cx, |state, cx| {
+                state.mode.read_only = read_only;
+                state.accept_ring(55, calling::AcceptMode::Audio, cx);
+                assert!(state.rings.get(55).is_some());
+                assert!(state.held_call.is_some());
+                assert!(state.notice.is_some());
+            });
+            cx.run_until_parked();
+            assert!(!hung_up(&mut held));
+            assert!(!ended_elsewhere.get());
+        }
+    }
+
+    #[gpui_kit::test]
+    fn other_calls_end_only_when_the_answered_call_is_there(cx: &mut TestAppContext) {
+        for (answers, new_call_meanwhile, ends) in [
+            (true, false, true),
+            (false, false, false),
+            (true, true, false),
+        ] {
+            let (app, mut held, ended_elsewhere) = ringing_beside_two_calls(cx);
+            let (answer, answered) = tokio::sync::oneshot::channel();
+            let (handle, mut control) = call_channel();
+            app.update(cx, |state, cx| {
+                let model = CallModel::test();
+                let answered = async move { answered.await.ok().flatten() };
+                state.follow_answer(answered, model, None, false, false, cx);
+            });
+            cx.run_until_parked();
+            assert!(!hung_up(&mut held));
+            if new_call_meanwhile {
+                app.update(cx, |state, cx| {
+                    let (handle, _) = call_channel();
+                    let model = CallModel::test();
+                    state.begin_call(handle, model, None, cx);
+                    state.call = None;
+                });
+            }
+            let _ = answer.send(answers.then_some(handle));
+            cx.run_until_parked();
+            assert_eq!(hung_up(&mut held), ends);
+            assert_eq!(ended_elsewhere.get(), ends);
+            assert_eq!(app.read_with(cx, |state, _| state.call.is_some()), ends);
+            assert_eq!(hung_up(&mut control), new_call_meanwhile);
+        }
     }
 
     #[gpui_kit::test]

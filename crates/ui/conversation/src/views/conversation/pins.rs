@@ -330,32 +330,21 @@ impl ConversationView {
             .as_ref()
             .map(|me| me.user_id.clone());
         let participated = self.rows.borrow().iter().find_map(|row| match row {
-            Row::Post(post) if post.root.key == message_id => Some(
-                post.messages().any(|message| message.own)
-                    || post.summary.as_ref().is_some_and(|summary| {
-                        summary
-                            .repliers
-                            .iter()
-                            .any(|replier| replier.sender_id.is_some() && replier.sender_id == me)
-                    }),
-            ),
+            // A reply that is also a post of the channel has no follow state of its own.
+            Row::Post(post) if post.root.key == message_id && post.root.reply_root.is_none() => {
+                Some(
+                    post.messages().any(|message| message.own)
+                        || post.summary.as_ref().is_some_and(|summary| {
+                            summary.repliers.iter().any(|replier| {
+                                replier.sender_id.is_some() && replier.sender_id == me
+                            })
+                        }),
+                )
+            }
             _ => None,
         })?;
         let state = self.app.read(cx).post_follow_state(channel_id, message_id);
         Some(post_followed(state, participated))
-    }
-
-    pub(super) fn request_post_follow(&mut self, message_id: &str, cx: &mut Context<Self>) {
-        if let Some(Selection::Channel(channel_id)) = self
-            .current
-            .as_ref()
-            .map(|current| current.selection.clone())
-            && self.post_follow(message_id, cx).is_some()
-        {
-            self.app.update(cx, |state, cx| {
-                state.request_post_follow_state(&channel_id, message_id, cx)
-            });
-        }
     }
 
     pub(super) fn toggle_post_follow(&mut self, message_id: &str, cx: &mut Context<Self>) {

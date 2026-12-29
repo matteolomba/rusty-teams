@@ -8,8 +8,8 @@ use crate::client::{Client, Extent};
 use crate::event::EventVerb;
 use crate::failure::Failure;
 use crate::meeting::{
-    AttendanceVerb, AvailabilityVerb, CalendarVerb, CallVerb, MeetingVerb, RecordingVerb,
-    TranscriptVerb,
+    AttendanceVerb, AvailabilityVerb, CalendarVerb, CallVerb, MeetingVerb, ParticipantVerb,
+    RecordingVerb, ShareVerb, TranscriptVerb,
 };
 use crate::output::{Format, Printer, fields, moment, text_of};
 use crate::write::{self, Review};
@@ -43,6 +43,21 @@ pub enum Noun {
         #[command(subcommand)]
         verb: OrgVerb,
     },
+    /// Notifications, sounds and the tray on this device.
+    Setting {
+        #[command(subcommand)]
+        verb: SettingVerb,
+    },
+    /// The agents you set up.
+    Agent {
+        #[command(subcommand)]
+        verb: crate::run::AgentVerb,
+    },
+    /// What your agents do and did.
+    Run {
+        #[command(subcommand)]
+        verb: crate::run::RunVerb,
+    },
     /// Chats, meeting chats and channels.
     Conversation {
         #[command(subcommand)]
@@ -67,6 +82,11 @@ pub enum Noun {
     Tab {
         #[command(subcommand)]
         verb: TabVerb,
+    },
+    /// Finds GIFs for message send, as the picker of the message box does.
+    Gif {
+        #[command(subcommand)]
+        verb: GifVerb,
     },
     /// The people of a conversation.
     Member {
@@ -127,6 +147,16 @@ pub enum Noun {
     Call {
         #[command(subcommand)]
         verb: CallVerb,
+    },
+    /// Your screen or a window in the call that runs now.
+    Share {
+        #[command(subcommand)]
+        verb: ShareVerb,
+    },
+    /// People in the call that runs now.
+    Participant {
+        #[command(subcommand)]
+        verb: ParticipantVerb,
     },
     /// Recordings of a meeting.
     Recording {
@@ -194,8 +224,29 @@ pub enum AppVerb {
     /// Writes the files for a bug report on this computer and shows where. Look through them
     /// before you send them.
     Report,
+    /// Restarts the app into an update that is ready. Without one the app looks for it.
+    Update,
+    /// Quits the app. During a call it asks in its window first.
+    Quit,
     /// The script that completes commands in your shell.
     Completion { shell: clap_complete::Shell },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum Importance {
+    Normal,
+    Important,
+    Urgent,
+}
+
+impl Importance {
+    fn word(self) -> &'static str {
+        match self {
+            Importance::Normal => "normal",
+            Importance::Important => "important",
+            Importance::Urgent => "urgent",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -330,8 +381,36 @@ pub enum TeamVerb {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum SettingVerb {
+    List {
+        #[command(flatten)]
+        extents: Extents,
+    },
+    Get {
+        /// Its `key` in `setting list`.
+        key: String,
+    },
+    /// Works at once.
+    Set {
+        /// Its `key` in `setting list`.
+        key: String,
+        /// on, off, or a name like the one it has now.
+        value: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum OrgVerb {
     List {
+        #[command(flatten)]
+        extents: Extents,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GifVerb {
+    Search {
+        query: String,
         #[command(flatten)]
         extents: Extents,
     },
@@ -577,15 +656,21 @@ pub enum MessageVerb {
         /// The title of a new post in a channel.
         #[arg(long)]
         subject: Option<String>,
+        /// Urgent notifies everyone in the chat every 2 minutes for 20 minutes.
+        #[arg(long)]
+        importance: Option<Importance>,
+        /// A GIF by its address from teams gif search.
+        #[arg(long, value_name = "URL")]
+        gif: Option<String>,
         /// A picture in the message, up to 4.
         #[arg(long = "image", value_name = "PATH")]
         images: Vec<String>,
-        /// An attached file, up to 4. It always waits for your review.
+        /// An attached file, up to 4. Paths need review unless allowed in MCP and CLI settings.
         #[arg(long = "file", value_name = "PATH")]
         files: Vec<String>,
         /// Teams sends it at this time, at most 7 days ahead. Only with text.
         #[arg(long, value_name = "T", value_parser = time::parse,
-            conflicts_with_all = ["images", "files", "subject"])]
+            conflicts_with_all = ["images", "files", "subject", "importance", "gif"])]
         at: Option<DateTime<Utc>>,
         #[command(flatten)]
         review: Review,
@@ -703,6 +788,14 @@ pub async fn app(verb: AppVerb, printer: &mut Printer) -> Result<(), Failure> {
             std::io::Write::write_all(&mut std::io::stdout(), &script)?;
             Ok(())
         }
+        AppVerb::Update => {
+            let done = Client::new()?.ask("app", "update", &json!({})).await?;
+            printer.single(&done, |item| text_of(item, "state"))
+        }
+        AppVerb::Quit => {
+            let done = Client::new()?.ask("app", "quit", &json!({})).await?;
+            printer.single(&done, |item| text_of(item, "state"))
+        }
         AppVerb::Report => {
             let done = Client::new()?.ask("app", "report", &json!({})).await?;
             printer.single(&done, |item| text_of(item, "path"))
@@ -721,7 +814,13 @@ pub async fn app(verb: AppVerb, printer: &mut Printer) -> Result<(), Failure> {
                 Err(failure) => Err(failure),
             };
             match status {
-                Ok(status) => printer.single(&status, status_text),
+                Ok(status) => {
+                    printer.single(&status, status_text)?;
+                    if status["signed_in"] == false {
+                        return Err(Failure::new("signed_out", "not signed in to Teams"));
+                    }
+                    Ok(())
+                }
                 Err(failure) => {
                     // A script reads the state here too, not only from the exit code.
                     let state = json!({"running": false, "reason": failure.code});
@@ -740,6 +839,7 @@ fn status_text(status: &Value) -> String {
         "running": status["running"],
         "version": status["version"],
         "connected": status["connected"],
+        "signed_in": status["signed_in"],
     });
     let allowed = fields(&status["allowed"]).replace('\n', "\n  ");
     format!("{}\nallowed:\n  {allowed}", fields(&own))
@@ -917,6 +1017,32 @@ pub async fn team(verb: TeamVerb, printer: &mut Printer) -> Result<(), Failure> 
     .await
 }
 
+pub async fn setting(verb: SettingVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    let item = match verb {
+        SettingVerb::List { extents } => {
+            return list(
+                &client,
+                ["setting", "list"],
+                asked([]),
+                &extents,
+                printer,
+                |item| format!("{}: {}", text_of(item, "key"), text_of(item, "value")),
+            )
+            .await;
+        }
+        SettingVerb::Get { key } => {
+            let asked = json!({"key": key});
+            client.ask("setting", "get", &asked).await?
+        }
+        SettingVerb::Set { key, value } => {
+            let asked = json!({"key": key, "value": value});
+            client.ask("setting", "set", &asked).await?
+        }
+    };
+    printer.single(&item, fields)
+}
+
 pub async fn org(verb: OrgVerb, printer: &mut Printer) -> Result<(), Failure> {
     let OrgVerb::List { extents } = verb;
     list(
@@ -929,6 +1055,19 @@ pub async fn org(verb: OrgVerb, printer: &mut Printer) -> Result<(), Failure> {
             let mark = if item["shown"] == true { "*" } else { " " };
             format!("{mark} {}  {}", text_of(item, "name"), text_of(item, "id"))
         },
+    )
+    .await
+}
+
+pub async fn gif(verb: GifVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let GifVerb::Search { query, extents } = verb;
+    list(
+        &Client::new()?,
+        ["gif", "search"],
+        asked([("query", json!(query))]),
+        &extents,
+        printer,
+        |item| format!("{}  {}", text_of(item, "title"), text_of(item, "url")),
     )
     .await
 }
@@ -1218,6 +1357,8 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             text,
             reply_to,
             subject,
+            importance,
+            gif,
             images,
             files,
             at,
@@ -1228,6 +1369,8 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
                 ("text", json!(write::text(text)?)),
                 ("reply_to", json!(reply_to)),
                 ("subject", json!(subject)),
+                ("importance", json!(importance.map(Importance::word))),
+                ("gif", json!(gif)),
                 ("images", json!(write::absolute(images)?)),
                 ("files", json!(write::absolute(files)?)),
                 ("at", json!(at)),
@@ -1486,9 +1629,27 @@ mod tests {
         assert!(!parses("teams meeting respond ID perhaps"));
         assert!(parses("teams meeting get ID"));
         assert!(parses("teams calendar list"));
+        assert!(parses("teams calendar set ID --shown off"));
+        assert!(parses("teams agent list"));
+        assert!(parses("teams setting list"));
+        assert!(parses("teams setting get all_off"));
+        assert!(parses("teams setting set all_off on"));
+        assert!(!parses("teams setting set all_off"));
+        assert!(parses("teams run list --running --limit 3"));
+        assert!(parses("teams run get 7"));
+        assert!(parses("teams run stop 7"));
+        assert!(parses("teams run start answer 19:abc@thread.v2 m1"));
+        assert!(!parses("teams calendar set ID"));
         assert!(parses("teams meeting list --calendar ID --until +7d"));
         assert!(parses("teams app open 19:x 1"));
+        assert!(parses("teams message send 19:x hi --importance urgent"));
+        assert!(!parses("teams message send 19:x hi --importance high"));
+        assert!(!parses(
+            "teams message send 19:x hi --importance important --at +1h"
+        ));
         assert!(parses("teams app report"));
+        assert!(parses("teams app update"));
+        assert!(parses("teams app quit"));
         assert!(parses("teams org list"));
         assert!(parses("teams file add 19:x a.txt b.txt --no-wait"));
         assert!(!parses("teams file add 19:x"));
@@ -1497,6 +1658,10 @@ mod tests {
         assert!(parses("teams person set ID --followed on --speed-dial off"));
         assert!(!parses("teams person set ID"));
         assert!(parses("teams tab list 19:x --limit 5"));
+        assert!(parses("teams gif search party --limit 5"));
+        assert!(parses(
+            "teams message send 19:x --gif https://media.giphy.com/a.gif"
+        ));
         assert!(parses("teams meeting delete ID --no-wait"));
         assert!(parses(
             "teams meeting forward ID --to a@example.com b@example.com"
@@ -1507,6 +1672,8 @@ mod tests {
         ));
         assert!(!parses("teams meeting set ID"));
         assert!(parses("teams meeting set ID --category Blue Green"));
+        assert!(parses("teams meeting set ID --option lobby=me mic=off"));
+        assert!(!parses("teams meeting set ID --option lobby"));
         assert!(parses(
             "teams conversation set 19:x --title Release --no-wait"
         ));
@@ -1556,5 +1723,36 @@ mod tests {
         assert!(!parses("teams folder set work"));
         assert!(!parses("teams conversation set 19:x"));
         assert!(!parses("teams conversation set 19:x --muted yes"));
+    }
+
+    #[test]
+    fn parses_share_commands() {
+        let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
+        assert!(parses("teams share list"));
+        assert!(parses("teams share start window:42"));
+        assert!(parses("teams share start window:42 --sound"));
+        assert!(!parses("teams share start"));
+        assert!(parses("teams share stop"));
+    }
+
+    #[test]
+    fn parses_participant_commands() {
+        let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
+        assert!(parses("teams participant list"));
+        assert!(parses("teams participant add 8:orgid:a 8:orgid:b"));
+        assert!(!parses("teams participant add"));
+        assert!(parses("teams participant remove 8:orgid:a"));
+        assert!(!parses("teams participant remove"));
+        assert!(parses(
+            "teams participant set 8:orgid:a --muted on --hand off --spotlight on --role presenter"
+        ));
+        assert!(parses("teams participant set --everyone --muted on"));
+        assert!(!parses("teams participant set 8:orgid:a --muted off"));
+        assert!(!parses("teams participant set 8:orgid:a --hand on"));
+        assert!(!parses("teams participant set 8:orgid:a"));
+        assert!(parses("teams participant admit --everyone"));
+        assert!(parses("teams participant admit 8:orgid:g"));
+        assert!(parses("teams participant deny 8:orgid:g"));
+        assert!(!parses("teams participant deny"));
     }
 }

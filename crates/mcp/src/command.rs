@@ -2,6 +2,7 @@
 //! settings allow, as agents do, and answers from the same functions. Fields that an MCP tool also
 //! returns have the same name here.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Router;
@@ -18,9 +19,9 @@ use serde_json::{Value, json};
 use store::Store;
 
 use crate::hub::{
-    AbsenceChange, AgentHub, AppRequest, ChosenMeeting, EventKind, ForwardedFrom, MeetingAnswer,
-    MeetingEdit, MeetingForward, MeetingResponse, ProposalMention, ReviewedChange, StatusChange,
-    StatusChoice,
+    AbsenceChange, AgentHub, AppRequest, CallParticipantAction, CallParticipantRole, ChosenMeeting,
+    EventKind, ForwardedFrom, MeetingAnswer, MeetingEdit, MeetingForward, MeetingResponse,
+    ProposalMention, ReviewedChange, StatusChange, StatusChoice,
 };
 use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, MAX_ATTENDEES, MEETINGS_DISABLED,
@@ -29,7 +30,8 @@ use crate::meetings::{
 };
 use crate::policy::{Access, AgentPolicy, ConversationKind};
 use crate::source::{
-    ActivityInfo, DraftInfo, FolderEdit, Invitation, ListChange, SourceError, TeamsSource,
+    ActivityInfo, DraftInfo, FolderEdit, Invitation, ListChange, MEETING_OPTIONS, SourceError,
+    TeamsSource,
 };
 use crate::tools::{
     AddReactionParams, CALENDAR_DISABLED, DEFAULT_MEETING_DAYS, DeleteMessageParams,
@@ -50,6 +52,9 @@ const MAX_SEARCH_HITS: usize = 1000;
 const PICTURE_PREFIX: &str = "picture:";
 /// Names the command on the review card, where agents have their own names.
 const AGENT: &str = "command-line";
+
+const STOP_SHARE_CHECKS: usize = 25;
+const STOP_SHARE_STEP: std::time::Duration = std::time::Duration::from_millis(200);
 /// How the store names the folder a pinned chat is in.
 const FAVORITES_KIND: &str = "favorite";
 /// The kinds of the sections Teams makes itself. Every other section is the user's own.
@@ -58,6 +63,9 @@ const MANAGE_DISABLED: &str =
     "changing chats is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
 const CALLS_DISABLED: &str =
     "calls are turned off for the command (enable them in Rusty Teams Settings > MCP and CLI)";
+const SETTINGS_DISABLED: &str = "the app settings are turned off for the command (enable them in Rusty Teams Settings > MCP and CLI)";
+const RUNS_DISABLED: &str =
+    "agent runs are turned off for the command (enable them in Rusty Teams Settings > MCP and CLI)";
 const STATUS_DISABLED: &str =
     "setting the status is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
 /// As in Teams.
@@ -170,7 +178,7 @@ impl IntoResponse for Failure {
             "invalid_argument" => StatusCode::BAD_REQUEST,
             "not_found" | "unknown_command" => StatusCode::NOT_FOUND,
             "unavailable" => StatusCode::BAD_GATEWAY,
-            "access_off" => StatusCode::FORBIDDEN,
+            "access_off" | "no_window" => StatusCode::FORBIDDEN,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let body = json!({"error": {"code": self.code, "message": self.message}});
@@ -197,16 +205,82 @@ pub(crate) fn router(hub: Arc<AgentHub>, source: Arc<dyn TeamsSource>) -> Router
         .with_state(Commands { hub, source, tools })
 }
 
+/// Runs one command directly without HTTP, for offline cache reads (#1236 step 11).
+pub async fn dispatch(
+    hub: Arc<AgentHub>,
+    source: Arc<dyn TeamsSource>,
+    noun: &str,
+    verb: &str,
+    body: &str,
+) -> Result<Value, (&'static str, String)> {
+    let tools = TeamsTools::new(hub.clone(), source.clone());
+    let commands = Commands { hub, source, tools };
+    run_command(&commands, noun, verb, body)
+        .await
+        .map_err(|failure| (failure.code, failure.message))
+}
+
 async fn answer(
     State(commands): State<Commands>,
     Path((noun, verb)): Path<(String, String)>,
     body: String,
 ) -> Response {
-    let result = match (noun.as_str(), verb.as_str()) {
+    let result = run_command(&commands, &noun, &verb, &body).await;
+    match result {
+        Ok(value) => as_json(StatusCode::OK, &value),
+        Err(failure) => failure.into_response(),
+    }
+}
+
+async fn run_command(commands: &Commands, noun: &str, verb: &str, body: &str) -> Answer {
+    dispatched(commands, noun, verb, body)
+        .await
+        .map_err(|failure| match failure.message.as_str() {
+            crate::hub::NO_WINDOW => Failure::new("no_window", failure.message),
+            _ => failure,
+        })
+}
+
+async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> Answer {
+    match (noun, verb) {
         ("app", "status") => commands.status(),
+        ("app", "quit") => commands.control_app(AppRequest::Quit).await,
+        ("app", "update") => commands.control_app(AppRequest::Update).await,
         ("app", "report") => commands.ask_app(AppRequest::Report).await,
         ("org", "list") => match parse(&body) {
             Ok(asked) => commands.orgs(asked).await,
+            Err(error) => Err(error),
+        },
+        ("setting", "list") => match parse(&body) {
+            Ok(asked) => commands.settings(asked).await,
+            Err(error) => Err(error),
+        },
+        ("setting", "get") => match parse(&body) {
+            Ok(asked) => commands.setting(asked).await,
+            Err(error) => Err(error),
+        },
+        ("setting", "set") => match parse(&body) {
+            Ok(asked) => commands.change_setting(asked).await,
+            Err(error) => Err(error),
+        },
+        ("agent", "list") => match parse(&body) {
+            Ok(asked) => commands.agents(asked).await,
+            Err(error) => Err(error),
+        },
+        ("run", "list") => match parse(&body) {
+            Ok(asked) => commands.runs(asked).await,
+            Err(error) => Err(error),
+        },
+        ("run", "get") => match parse(&body) {
+            Ok(asked) => commands.run(asked).await,
+            Err(error) => Err(error),
+        },
+        ("run", "start") => match parse(&body) {
+            Ok(asked) => commands.ask_to_run(asked).await,
+            Err(error) => Err(error),
+        },
+        ("run", "stop") => match parse(&body) {
+            Ok(asked) => commands.stop_run(asked).await,
             Err(error) => Err(error),
         },
         ("app", "open") => match parse(&body) {
@@ -249,6 +323,10 @@ async fn answer(
         ("activity", "list") => parse(&body).and_then(|asked| commands.activities(asked)),
         ("activity", "set") => match parse(&body) {
             Ok(asked) => commands.read_activity(asked).await,
+            Err(error) => Err(error),
+        },
+        ("gif", "search") => match parse(&body) {
+            Ok(asked) => commands.gifs(asked).await,
             Err(error) => Err(error),
         },
         ("tab", "list") => parse(&body).and_then(|asked| commands.tabs(asked)),
@@ -313,6 +391,10 @@ async fn answer(
             Ok(asked) => commands.react(asked, false).await,
             Err(error) => Err(error),
         },
+        ("calendar", "set") => match parse(&body) {
+            Ok(asked) => commands.show_calendar(asked).await,
+            Err(error) => Err(error),
+        },
         ("calendar", "list") => parse(&body).and_then(|asked| commands.calendars(asked)),
         ("meeting", "list") => match parse(&body) {
             Ok(asked) => commands.meetings(asked).await,
@@ -362,6 +444,33 @@ async fn answer(
             Ok(asked) => commands.set_call(asked).await,
             Err(error) => Err(error),
         },
+        ("share", "list") => commands.share_list().await,
+        ("share", "start") => match parse(&body) {
+            Ok(asked) => commands.start_share(asked).await,
+            Err(error) => Err(error),
+        },
+        ("share", "stop") => commands.stop_share().await,
+        ("participant", "list") => commands.participants().await,
+        ("participant", "add") => match parse(&body) {
+            Ok(asked) => commands.add_participants(asked).await,
+            Err(error) => Err(error),
+        },
+        ("participant", "remove") => match parse(&body) {
+            Ok(asked) => commands.remove_participants(asked).await,
+            Err(error) => Err(error),
+        },
+        ("participant", "set") => match parse(&body) {
+            Ok(asked) => commands.set_participants(asked).await,
+            Err(error) => Err(error),
+        },
+        ("participant", "admit") => match parse(&body) {
+            Ok(asked) => commands.admit_participants(asked).await,
+            Err(error) => Err(error),
+        },
+        ("participant", "deny") => match parse(&body) {
+            Ok(asked) => commands.deny_participants(asked).await,
+            Err(error) => Err(error),
+        },
         ("recording", "list") => parse(&body).and_then(|asked| commands.recordings(asked)),
         ("attendance", "get") => match parse(&body) {
             Ok(asked) => commands.attendance(asked).await,
@@ -383,10 +492,6 @@ async fn answer(
             "unknown_command",
             format!("this Rusty Teams does not know `{noun} {verb}`"),
         )),
-    };
-    match result {
-        Ok(value) => as_json(StatusCode::OK, &value),
-        Err(failure) => failure.into_response(),
     }
 }
 
@@ -432,6 +537,13 @@ struct ConversationsAsked {
     unread: bool,
     team: Option<String>,
     folder: Option<String>,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct GifsAsked {
+    query: String,
     #[serde(flatten)]
     page: Page,
 }
@@ -578,6 +690,46 @@ struct StartCallAsked {
 }
 
 #[derive(Debug, Deserialize)]
+struct StartShareAsked {
+    source: String,
+    #[serde(default)]
+    sound: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct ParticipantPeopleAsked {
+    people: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AdmitParticipantAsked {
+    #[serde(default)]
+    people: Vec<String>,
+    #[serde(default)]
+    everyone: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct SetParticipantAsked {
+    #[serde(default)]
+    people: Vec<String>,
+    #[serde(default)]
+    everyone: bool,
+    muted: Option<bool>,
+    hand: Option<bool>,
+    spotlight: Option<bool>,
+    role: Option<CallParticipantRole>,
+}
+
+fn call_snapshot_meta(snapshot: &Value) -> Result<(u64, String), Failure> {
+    let call_id = snapshot["call_id"]
+        .as_u64()
+        .ok_or_else(|| Failure::internal("missing call_id in snapshot"))?;
+    let title = snapshot["title"].as_str().unwrap_or_default().to_owned();
+    Ok((call_id, title))
+}
+
+#[derive(Debug, Deserialize)]
 struct SetCallAsked {
     mic: Option<bool>,
     camera: Option<bool>,
@@ -618,6 +770,46 @@ struct EditMeetingAsked {
     description: Option<String>,
     /// Empty takes them all away.
     categories: Option<Vec<String>>,
+    #[serde(default)]
+    options: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SettingAsked {
+    key: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChangeSettingAsked {
+    key: String,
+    value: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RunsAsked {
+    /// Only those that run now.
+    #[serde(default)]
+    running: bool,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct RunAsked {
+    run: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct StartRunAsked {
+    action: String,
+    conversation: String,
+    message: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ShowCalendarAsked {
+    calendar: String,
+    shown: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -738,6 +930,8 @@ struct SendAsked {
     text: String,
     reply_to: Option<String>,
     subject: Option<String>,
+    importance: Option<String>,
+    gif: Option<String>,
     #[serde(default)]
     images: Vec<String>,
     #[serde(default)]
@@ -934,6 +1128,8 @@ impl Commands {
             "running": true,
             "version": env!("CARGO_PKG_VERSION"),
             "connected": self.source.connected(),
+            "signed_in": self.source.me_id().is_some() && !self.hub.sign_in_needed(),
+            "headless": self.hub.is_headless(),
             "allowed": {
                 "chats": access_word(&policy.chats),
                 "channels": access_word(&policy.channels),
@@ -946,6 +1142,8 @@ impl Commands {
                 "manage": policy.manage,
                 "status": policy.status,
                 "calls": policy.calls,
+                "runs": policy.runs,
+                "settings": policy.settings,
             },
         }))
     }
@@ -959,17 +1157,141 @@ impl Commands {
         asked.cut(orgs.as_array().cloned().unwrap_or_default())
     }
 
-    async fn open(&self, asked: OpenAsked) -> Answer {
+    fn may_use_settings(&self) -> Result<(), Failure> {
+        let policy = self.policy();
+        if policy.enabled && policy.settings {
+            Ok(())
+        } else {
+            Err(Failure::new("access_off", SETTINGS_DISABLED))
+        }
+    }
+
+    async fn control_app(&self, request: AppRequest) -> Answer {
+        self.may_use_settings()?;
+        self.ask_app(request).await
+    }
+
+    async fn all_settings(&self) -> Result<Vec<Value>, Failure> {
+        self.may_use_settings()?;
+        let settings = self.ask_app(AppRequest::Settings).await?;
+        Ok(settings.as_array().cloned().unwrap_or_default())
+    }
+
+    async fn settings(&self, asked: Page) -> Answer {
+        asked.cut(self.all_settings().await?)
+    }
+
+    async fn setting(&self, asked: SettingAsked) -> Answer {
+        let mut settings = self.all_settings().await?.into_iter();
+        settings
+            .find(|setting| setting["key"] == asked.key.as_str())
+            .ok_or_else(|| Failure::not_found(format!("no setting {}", asked.key)))
+    }
+
+    async fn change_setting(&self, asked: ChangeSettingAsked) -> Answer {
+        let ChangeSettingAsked { key, value } = asked;
+        self.setting(SettingAsked { key: key.clone() }).await?;
+        let change = AppRequest::SetSetting {
+            key: key.clone(),
+            value: value.clone(),
+        };
+        let changed = self.ask_app(change).await?;
+        if changed.is_null() {
+            return Err(Failure::argument(format!("{key} cannot be {value:?}")));
+        }
+        Ok(changed)
+    }
+
+    fn may_use_runs(&self) -> Result<(), Failure> {
+        let policy = self.policy();
+        if policy.enabled && policy.runs {
+            Ok(())
+        } else {
+            Err(Failure::new("access_off", RUNS_DISABLED))
+        }
+    }
+
+    async fn agents(&self, asked: Page) -> Answer {
+        self.may_use_runs()?;
+        let agents = self.ask_app(AppRequest::Agents).await?;
+        asked.cut(agents.as_array().cloned().unwrap_or_default())
+    }
+
+    /// The runs about conversations the user allowed: an answer can quote what is in them.
+    async fn allowed_runs(&self) -> Result<Vec<Value>, Failure> {
+        self.may_use_runs()?;
+        let runs = self.ask_app(AppRequest::Runs).await?;
+        // The permission may have been revoked meanwhile.
+        self.may_use_runs()?;
         let store = self.store()?;
-        self.readable(&store, &asked.conversation)?;
-        if let Some(message) = &asked.message {
+        let readable = |run: &Value| {
+            let conversation = run["conversation_id"].as_str().unwrap_or_default();
+            self.readable(&store, conversation).is_ok()
+        };
+        let runs = runs.as_array().cloned().unwrap_or_default();
+        Ok(runs.into_iter().filter(readable).collect())
+    }
+
+    async fn runs(&self, asked: RunsAsked) -> Answer {
+        let mut runs = self.allowed_runs().await?;
+        runs.retain(|run| !asked.running || run["state"] == "running");
+        for run in &mut runs {
+            if let Some(fields) = run.as_object_mut() {
+                fields.remove("answer");
+            }
+        }
+        asked.page.cut(runs)
+    }
+
+    async fn run(&self, asked: RunAsked) -> Answer {
+        let mut runs = self.allowed_runs().await?.into_iter();
+        runs.find(|run| run["id"] == asked.run.as_str())
+            .ok_or_else(|| Failure::not_found(format!("no run {}", asked.run)))
+    }
+
+    async fn stop_run(&self, asked: RunAsked) -> Answer {
+        let run = self.run(asked).await?;
+        let id = run["id"].as_str().and_then(|id| id.parse().ok());
+        let id = id.ok_or_else(|| Failure::argument("not the id of a run"))?;
+        let stopped = self.ask_app(AppRequest::StopRun(id)).await?;
+        if stopped.is_null() {
+            return Err(Failure::argument("this run is over already"));
+        }
+        Ok(json!({"id": run["id"], "state": "stopping"}))
+    }
+
+    /// An agent runs programs on this computer, so only the user starts one, in the app.
+    async fn ask_to_run(&self, asked: StartRunAsked) -> Answer {
+        self.may_use_runs()?;
+        self.known_message(&asked.conversation, Some(&asked.message))?;
+        let ask = AppRequest::AskToRun {
+            action_id: asked.action.clone(),
+            conversation_id: asked.conversation,
+            message_id: asked.message,
+        };
+        if self.ask_app(ask).await?.is_null() {
+            return Err(Failure::not_found(format!("no action {}", asked.action)));
+        }
+        Ok(json!({"state": "opened"}))
+    }
+
+    /// A conversation the user allowed, and a message of it that is still there.
+    fn known_message(&self, conversation: &str, message: Option<&String>) -> Result<(), Failure> {
+        let store = self.store()?;
+        self.readable(&store, conversation)?;
+        if let Some(message) = message {
             store
-                .messages_by_id(&asked.conversation, std::slice::from_ref(message))
+                .messages_by_id(conversation, std::slice::from_ref(message))
                 .map_err(Failure::internal)?
                 .remove(message)
                 .filter(|message| !message.deleted)
                 .ok_or_else(|| Failure::not_found(format!("no message {message}")))?;
         }
+        Ok(())
+    }
+
+    async fn open(&self, asked: OpenAsked) -> Answer {
+        self.known_message(&asked.conversation, asked.message.as_ref())?;
         let show = AppRequest::Show {
             conversation_id: asked.conversation,
             message_id: asked.message,
@@ -982,6 +1304,15 @@ impl Commands {
     fn all_conversations(
         &self,
         store: &Store,
+    ) -> Result<Vec<(Option<DateTime<Utc>>, Value)>, Failure> {
+        self.conversations_with(store, None)
+    }
+
+    /// With a team only its channels, also those that another team shares with it.
+    fn conversations_with(
+        &self,
+        store: &Store,
+        only_team: Option<&str>,
     ) -> Result<Vec<(Option<DateTime<Utc>>, Value)>, Failure> {
         let policy = self.policy();
         let mut pinned = store.pinned_channel_ids().map_err(Failure::internal)?;
@@ -1006,24 +1337,26 @@ impl Commands {
                 (chat.last_message_at, item)
             })
             .collect();
-        for team in store.sidebar().map_err(Failure::internal)?.teams {
-            for channel in team.channels {
-                if !policy.can_read(ConversationKind::Channel, &channel.id) {
-                    continue;
-                }
-                let item = json!({
-                    "id": channel.id,
-                    "kind": kind_word(ConversationKind::Channel),
-                    "title": channel.name,
-                    "team_id": team.team.id,
-                    "team": team.team.name,
-                    "last_message_at": channel.last_message_at.map(timestamp),
-                    "unread": channel.unread,
-                    "pinned": pinned.contains(&channel.id),
-                    "hidden": team.hidden || team.hidden_channel_ids.contains(&channel.id),
-                });
-                found.push((channel.last_message_at, item));
+        let mut sidebar = store.sidebar().map_err(Failure::internal)?;
+        if let Some(id) = only_team {
+            sidebar.teams.retain(|team| team.team.id == id);
+        }
+        for (team, channel) in sidebar.channels_once() {
+            if !policy.can_read(ConversationKind::Channel, &channel.id) {
+                continue;
             }
+            let item = json!({
+                "id": channel.id,
+                "kind": kind_word(ConversationKind::Channel),
+                "title": channel.name,
+                "team_id": team.team.id,
+                "team": team.team.name,
+                "last_message_at": channel.last_message_at.map(timestamp),
+                "unread": channel.unread,
+                "pinned": pinned.contains(&channel.id),
+                "hidden": team.hidden || team.hidden_channel_ids.contains(&channel.id),
+            });
+            found.push((channel.last_message_at, item));
         }
         found.sort_by(|(left, _), (right, _)| right.cmp(left));
         Ok(found)
@@ -1045,7 +1378,7 @@ impl Commands {
         };
         let title = asked.title.as_deref().map(str::to_lowercase);
         let items = self
-            .all_conversations(&store)?
+            .conversations_with(&store, asked.team.as_deref())?
             .into_iter()
             .map(|(_, item)| item)
             .filter(|item| {
@@ -1595,9 +1928,9 @@ impl Commands {
 
     /// By id. The directory of the organization is not part of what the settings allow, so these
     /// are the members of allowed chats only.
-    fn known_people(&self) -> Result<std::collections::BTreeMap<String, KnownPerson>, Failure> {
+    fn known_people(&self) -> Result<BTreeMap<String, KnownPerson>, Failure> {
         let store = self.store()?;
-        let mut people = std::collections::BTreeMap::new();
+        let mut people = BTreeMap::new();
         for chat in allowed_chats(&store, &self.policy()).map_err(Failure::internal)? {
             let direct = is_one_on_one_chat_id(&chat.id);
             for member in chat.members {
@@ -2466,8 +2799,21 @@ impl Commands {
         Ok(answer)
     }
 
+    async fn gifs(&self, asked: GifsAsked) -> Answer {
+        let found = self.source.gifs(asked.query).await;
+        let found = found.map_err(Failure::from_source)?;
+        self.hub.found_gifs(&found);
+        asked.page.cut(found.iter().map(|gif| json!(gif)).collect())
+    }
+
     async fn send(&self, asked: SendAsked) -> Answer {
         let since = self.hub.last_seq();
+        let gif = match asked.gif {
+            Some(url) => Some(self.hub.found_gif(&url).ok_or_else(|| {
+                Failure::argument("take the address of a GIF from teams gif search".to_owned())
+            })?),
+            None => None,
+        };
         let images = asked.images.into_iter().map(|path| ImageParams {
             path: Some(path),
             data_base64: None,
@@ -2481,8 +2827,11 @@ impl Commands {
         let params = WriteMessageParams {
             conversation_id: asked.conversation,
             text: asked.text,
+            messages: None,
             reply_to_message_id: asked.reply_to,
             subject: asked.subject,
+            importance: asked.importance,
+            gif,
             session_id: None,
             mentions: None,
             images: Some(images.collect()),
@@ -2627,6 +2976,28 @@ impl Commands {
         asked.cut(items.collect::<Result<_, _>>()?)
     }
 
+    /// Only on this computer, so it needs no answer of the user.
+    async fn show_calendar(&self, asked: ShowCalendarAsked) -> Answer {
+        self.may_organize()?;
+        self.may_read_calendar()?;
+        self.known_calendar(&asked.calendar)?;
+        let show = AppRequest::ShowCalendar {
+            calendar_id: asked.calendar.clone(),
+            shown: asked.shown,
+        };
+        self.ask_app(show).await?;
+        Ok(json!({"id": asked.calendar, "shown": asked.shown}))
+    }
+
+    fn known_calendar(&self, calendar: &str) -> Result<(), Failure> {
+        let known = self.source.calendars().map_err(Failure::from_source)?;
+        if known.iter().any(|known| known.id == calendar) {
+            Ok(())
+        } else {
+            Err(Failure::not_found(format!("no calendar {calendar}")))
+        }
+    }
+
     async fn other_meetings(
         &self,
         calendar: &str,
@@ -2634,10 +3005,7 @@ impl Commands {
         until: DateTime<Utc>,
     ) -> Result<Vec<Value>, Failure> {
         self.may_read_calendar()?;
-        let known = self.source.calendars().map_err(Failure::from_source)?;
-        if !known.iter().any(|known| known.id == calendar) {
-            return Err(Failure::not_found(format!("no calendar {calendar}")));
-        }
+        self.known_calendar(calendar)?;
         let meetings = self.source.other_calendar(calendar, since, until).await;
         // The permission may have been revoked while the calendar was read.
         self.may_read_calendar()?;
@@ -2671,7 +3039,9 @@ impl Commands {
             start: Some(asked.since),
             end: asked.until,
         };
-        let answer = self.tools.list_meetings(Parameters(params)).await;
+        let start = asked.page.start()?;
+        let shown = start..start.saturating_add(asked.page.limit());
+        let answer = self.tools.list_meetings_page(params, shown).await;
         let items = items_of(answer, "meetings")?.into_iter().map(own_names);
         asked.page.cut(items.collect())
     }
@@ -2717,6 +3087,27 @@ impl Commands {
         Ok(call)
     }
 
+    /// The call can refuse to stop now, so this waits until nothing is shared any more.
+    async fn stop_share(&self) -> Answer {
+        let mut call = self.call(AppRequest::StopShare).await?;
+        for _ in 0..STOP_SHARE_CHECKS {
+            if call["sharing"] != true {
+                return Ok(call);
+            }
+            tokio::time::sleep(STOP_SHARE_STEP).await;
+            let now = self.ask_app(AppRequest::Get).await?;
+            if now.is_null() {
+                // The call itself has ended.
+                call["sharing"] = json!(false);
+                return Ok(call);
+            }
+            call = now;
+        }
+        Err(Failure::internal(
+            "the call still shares: another change of the call is running, try again",
+        ))
+    }
+
     /// Nobody notices anything before the user joins on that screen.
     async fn join_call(&self, asked: JoinCallAsked) -> Answer {
         self.may_use_calls()?;
@@ -2756,6 +3147,291 @@ impl Commands {
             return Err(Failure::argument("nothing to change"));
         }
         self.call(AppRequest::TurnOff { microphone, camera }).await
+    }
+
+    /// The app lists the screens and windows anew; that takes a moment and comes with the call.
+    async fn share_sources(&self) -> Answer {
+        let asked = self
+            .call(AppRequest::ShareSources { refresh: true })
+            .await?;
+        if asked["portal"] == true {
+            return Ok(asked);
+        }
+        for _ in 0..30 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let now = self
+                .call(AppRequest::ShareSources { refresh: false })
+                .await?;
+            if now["listed"] != asked["listed"] || now["call_id"] != asked["call_id"] {
+                return Ok(now);
+            }
+        }
+        Err(Failure::internal(
+            "the app could not list the screens and windows",
+        ))
+    }
+
+    async fn share_list(&self) -> Answer {
+        let mut snapshot = self.share_sources().await?;
+        Ok(json!({"items": snapshot["sources"].take(), "next_cursor": null}))
+    }
+
+    async fn start_share(&self, asked: StartShareAsked) -> Answer {
+        let snapshot = self.share_sources().await?;
+        if snapshot["can_share"] != true {
+            return Err(Failure::argument(
+                "you can share once the call is connected and not on hold",
+            ));
+        }
+        let chosen = (snapshot["sources"].as_array().into_iter().flatten())
+            .find(|source| source["id"] == asked.source.as_str());
+        let Some(chosen) = chosen else {
+            return Err(Failure::not_found(format!(
+                "no screen or window {}, see `teams share list`",
+                asked.source
+            )));
+        };
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallShare {
+                call_id,
+                call_title,
+                screen: chosen["kind"] == "screen",
+                source_title: chosen["title"].as_str().unwrap_or_default().to_owned(),
+                source_id: asked.source,
+                sound: asked.sound,
+            },
+        )
+    }
+
+    async fn call_participants_snapshot(&self) -> Result<Value, Failure> {
+        self.may_use_calls()?;
+        let snapshot = self.ask_app(AppRequest::CallParticipants).await?;
+        if snapshot.is_null() {
+            return Err(Failure::not_found("there is no call"));
+        }
+        Ok(snapshot)
+    }
+
+    async fn participants(&self) -> Answer {
+        let snapshot = self.call_participants_snapshot().await?;
+        Ok(json!({
+            "items": snapshot["participants"],
+            "next_cursor": null,
+        }))
+    }
+
+    async fn add_participants(&self, asked: ParticipantPeopleAsked) -> Answer {
+        let snapshot = self.call_participants_snapshot().await?;
+        if !snapshot["can_invite"].as_bool().unwrap_or(false) {
+            return Err(Failure::argument("you cannot invite people to this call"));
+        }
+        if snapshot["direct"] == true && asked.people.len() > 1 {
+            return Err(Failure::argument(
+                "this is a call of two: add one person, then the others",
+            ));
+        }
+        let current = snapshot["participants"].as_array();
+        let known = self.known_people()?;
+        let people = self.named(asked.people, |id| {
+            let stripped = id.strip_prefix("8:orgid:").unwrap_or(id);
+            let already = current.into_iter().flatten().any(|entry| {
+                entry["id"].as_str() == Some(id)
+                    || entry["id"]
+                        .as_str()
+                        .and_then(|mri| mri.strip_prefix("8:orgid:"))
+                        == Some(stripped)
+                    || entry["user_id"].as_str() == Some(stripped)
+            });
+            if already {
+                return Err(Failure::argument(format!("{id} is in this call already")));
+            }
+            let person = known.get(stripped).or_else(|| known.get(id));
+            Ok(person.map(|person| person.name.clone()))
+        })?;
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallParticipants {
+                call_id,
+                call_title,
+                action: CallParticipantAction::Add { people },
+            },
+        )
+    }
+
+    async fn remove_participants(&self, asked: ParticipantPeopleAsked) -> Answer {
+        let snapshot = self.call_participants_snapshot().await?;
+        if !snapshot["can_manage"].as_bool().unwrap_or(false) {
+            return Err(Failure::argument(
+                "only organizers and presenters can remove people",
+            ));
+        }
+        let people = self.resolve_snapshot_people(&snapshot, asked.people, "in_call", true)?;
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallParticipants {
+                call_id,
+                call_title,
+                action: CallParticipantAction::Remove { people },
+            },
+        )
+    }
+
+    async fn set_participants(&self, asked: SetParticipantAsked) -> Answer {
+        if asked.muted == Some(false) {
+            return Err(Failure::argument("nobody can unmute someone else"));
+        }
+        if asked.hand == Some(true) {
+            return Err(Failure::argument(
+                "only the person can raise their own hand",
+            ));
+        }
+        if asked.muted.is_none()
+            && asked.hand.is_none()
+            && asked.spotlight.is_none()
+            && asked.role.is_none()
+        {
+            return Err(Failure::argument("nothing to change"));
+        }
+        if !asked.everyone && asked.people.is_empty() {
+            return Err(Failure::argument("name a person or pass --everyone"));
+        }
+        if asked.everyone && !asked.people.is_empty() {
+            return Err(Failure::argument("pass people or --everyone, not both"));
+        }
+        let snapshot = self.call_participants_snapshot().await?;
+        if (asked.muted.is_some() || asked.spotlight.is_some())
+            && !snapshot["can_manage"].as_bool().unwrap_or(false)
+        {
+            return Err(Failure::argument(
+                "only organizers and presenters can change participants",
+            ));
+        }
+        if asked.hand.is_some() && !snapshot["can_lower_hands"].as_bool().unwrap_or(false) {
+            return Err(Failure::argument(
+                "only organizers and presenters can lower hands",
+            ));
+        }
+        if asked.role.is_some() && !snapshot["can_change_roles"].as_bool().unwrap_or(false) {
+            return Err(Failure::argument("only organizers can change roles"));
+        }
+        let people = if asked.everyone {
+            let has_others = snapshot["participants"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|entry| {
+                    entry["state"].as_str() == Some("in_call")
+                        && !entry["self"].as_bool().unwrap_or(false)
+                });
+            if !has_others {
+                return Err(Failure::not_found("there is nobody else in this call"));
+            }
+            Vec::new()
+        } else {
+            self.resolve_snapshot_people(&snapshot, asked.people, "in_call", true)?
+        };
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallParticipants {
+                call_id,
+                call_title,
+                action: CallParticipantAction::Set {
+                    people,
+                    everyone: asked.everyone,
+                    muted: asked.muted,
+                    hand: asked.hand,
+                    spotlight: asked.spotlight,
+                    role: asked.role,
+                },
+            },
+        )
+    }
+
+    async fn admit_participants(&self, asked: AdmitParticipantAsked) -> Answer {
+        if !asked.everyone && asked.people.is_empty() {
+            return Err(Failure::argument("name a person or pass --everyone"));
+        }
+        if asked.everyone && !asked.people.is_empty() {
+            return Err(Failure::argument("pass people or --everyone, not both"));
+        }
+        let snapshot = self.call_participants_snapshot().await?;
+        if !snapshot["can_admit"].as_bool().unwrap_or(false) {
+            return Err(Failure::argument(
+                "only organizers and presenters can admit from the lobby",
+            ));
+        }
+        let people = if asked.everyone {
+            let any_lobby = snapshot["participants"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|entry| entry["state"].as_str() == Some("in_lobby"));
+            if !any_lobby {
+                return Err(Failure::not_found("nobody is waiting in the lobby"));
+            }
+            Vec::new()
+        } else {
+            self.resolve_snapshot_people(&snapshot, asked.people, "in_lobby", true)?
+        };
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallParticipants {
+                call_id,
+                call_title,
+                action: CallParticipantAction::Admit {
+                    people,
+                    everyone: asked.everyone,
+                },
+            },
+        )
+    }
+
+    async fn deny_participants(&self, asked: ParticipantPeopleAsked) -> Answer {
+        let snapshot = self.call_participants_snapshot().await?;
+        if !snapshot["can_admit"].as_bool().unwrap_or(false) {
+            return Err(Failure::argument(
+                "only organizers and presenters can deny lobby guests",
+            ));
+        }
+        let people = self.resolve_snapshot_people(&snapshot, asked.people, "in_lobby", true)?;
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallParticipants {
+                call_id,
+                call_title,
+                action: CallParticipantAction::Deny { people },
+            },
+        )
+    }
+
+    fn resolve_snapshot_people(
+        &self,
+        snapshot: &Value,
+        ids: Vec<String>,
+        expected_state: &str,
+        disallow_self: bool,
+    ) -> Result<Vec<ProposalMention>, Failure> {
+        let participants = snapshot["participants"].as_array();
+        self.named(ids, |id| {
+            let found = participants.into_iter().flatten().find(|entry| {
+                entry["state"].as_str() == Some(expected_state)
+                    && (entry["id"].as_str() == Some(id) || entry["user_id"].as_str() == Some(id))
+            });
+            let Some(entry) = found else {
+                return Ok(None);
+            };
+            if disallow_self && entry["self"].as_bool().unwrap_or(false) {
+                return Err(Failure::argument("this cannot target yourself"));
+            }
+            Ok(entry["name"].as_str().map(str::to_owned))
+        })
     }
 
     fn may_organize_meetings(&self) -> Result<(), Failure> {
@@ -2836,6 +3512,45 @@ impl Commands {
         Ok(json!({"id": meeting, "categories": names}))
     }
 
+    async fn set_options(&self, meeting: String, options: BTreeMap<String, String>) -> Answer {
+        for (name, value) in &options {
+            let known = MEETING_OPTIONS.iter().find(|(known, _)| known == name);
+            let Some((_, values)) = known else {
+                let names = MEETING_OPTIONS.map(|(name, _)| name).join(", ");
+                return Err(Failure::argument(format!(
+                    "no option {name:?}, there are {names}"
+                )));
+            };
+            if !values.contains(&value.as_str()) {
+                let values = values.join(", ");
+                return Err(Failure::argument(format!("{name} takes {values}")));
+            }
+        }
+        let found = self.own_meeting(&meeting).await?;
+        if !found.online {
+            return Err(Failure::argument(
+                "this meeting has no Teams link, so it has no options",
+            ));
+        }
+        let meeting = chosen(meeting, found);
+        self.propose(
+            String::new(),
+            ReviewedChange::SetMeetingOptions { meeting, options },
+        )
+    }
+
+    /// A meeting the user may change: an own one that is not cancelled.
+    async fn own_meeting(&self, meeting: &str) -> Result<Invitation, Failure> {
+        let found = self.invitation(meeting).await?;
+        if found.cancelled {
+            return Err(Failure::argument("this meeting is cancelled"));
+        }
+        if !found.own {
+            return Err(Failure::argument("somebody else organizes this meeting"));
+        }
+        Ok(found)
+    }
+
     async fn edit_meeting(&self, asked: EditMeetingAsked) -> Answer {
         self.may_organize_meetings()?;
         let title = (asked.title.as_deref().map(clean_subject))
@@ -2861,23 +3576,25 @@ impl Commands {
             || description.is_some()
             || !invite.is_empty();
         if let Some(categories) = asked.categories {
-            if changes {
+            if changes || !asked.options.is_empty() {
                 return Err(Failure::argument(
                     "--category is only for you and done at once, so change the rest in another command",
                 ));
             }
             return self.set_categories(&asked.meeting, categories).await;
         }
+        if !asked.options.is_empty() {
+            if changes {
+                return Err(Failure::argument(
+                    "--option is saved on its own, so change the rest in another command",
+                ));
+            }
+            return self.set_options(asked.meeting, asked.options).await;
+        }
         if !changes {
             return Err(Failure::argument("nothing to change"));
         }
-        let found = self.invitation(&asked.meeting).await?;
-        if found.cancelled {
-            return Err(Failure::argument("this meeting is cancelled"));
-        }
-        if !found.own {
-            return Err(Failure::argument("somebody else organizes this meeting"));
-        }
+        let found = self.own_meeting(&asked.meeting).await?;
         let time = if moves {
             if found.all_day {
                 return Err(Failure::argument(

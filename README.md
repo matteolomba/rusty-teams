@@ -10,9 +10,9 @@
 [![GPUI](https://img.shields.io/badge/UI-GPUI-c4642d)](https://www.gpui.rs/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-3b3b3b)](#platforms)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea043)](LICENSE)
-[![Discord](https://img.shields.io/badge/chat-Discord-5865f2?logo=discord&logoColor=white)](https://discord.gg/SPQQp3DCH)
+[![Discord](https://img.shields.io/badge/chat-Discord-5865f2?logo=discord&logoColor=white)](https://discord.gg/ZWcdwRXhJs)
 
-[Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Roadmap](ROADMAP.md) · [Discord](https://discord.gg/SPQQp3DCH)
+[Website](https://rusty-teams.app/) · [Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Planned](https://github.com/danieldaeschle/rusty-teams/issues?q=is%3Aissue+is%3Aopen+label%3A%22status%3A+accepted%22) · [Discord](https://discord.gg/ZWcdwRXhJs)
 
 <a href="https://youtu.be/TbThfI_MqEI"><img src="site/assets/img/promo-youtube.jpg" alt="Rusty Teams product tour on YouTube" width="800"></a>
 
@@ -35,7 +35,7 @@ brew install --cask danieldaeschle/rusty-teams/rusty-teams
 curl -fsSL https://rusty-teams.app/install.sh | sh -s -- --nightly
 ```
 
-On Windows, run the installer from [Releases](https://github.com/danieldaeschle/rusty-teams/releases). Then sign in with your work account: nothing to register, so it works in company tenants too.
+On Windows, get the app from [Releases](https://github.com/danieldaeschle/rusty-teams/releases). `rusty-teams-<version>-windows-amd64-setup.exe` (`arm64` on ARM, in releases after 0.12.0) installs it without admin rights, and you can remove it again under Installed apps. The file without `-setup` is the app itself and runs without being installed. Then sign in with your work account: nothing to register, so it works in company tenants too.
 
 > [!NOTE]
 > The macOS app is not notarized yet ([#876](https://github.com/danieldaeschle/rusty-teams/issues/876)), so macOS blocks the first start. Allow it under System Settings > Privacy & Security > Open Anyway.
@@ -96,6 +96,7 @@ Expect dropped audio or video, failed joins and crashes. For an important call, 
 - One-click setup for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor
 - Hand a message to a coding-agent CLI from the message toolbar
 - Read your chats in scripts with the [`teams` command](docs/command-line.md), under the same access rules
+- Keep theme, colours and zoom in a [settings file](docs/settings-file.md) with your dotfiles
 
 </details>
 
@@ -118,7 +119,7 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 | Download | `.exe` | `.tar.gz`, AppImage, deb, rpm, Arch package, Flatpak | `.app` |
 | Sign-in | Embedded WebView2 | Your browser, headless | Your browser, headless |
 | Tray | Yes | StatusNotifierItem | Menu bar |
-| Updates | Download in the background, restart when idle | Asks, when installed under `~/.local`. Flatpak does not check | Opens the release page |
+| Updates | Download in the background, restart when idle | Asks, when installed under `~/.local`; other packages (including Flatpak) open the release page | Opens the release page |
 
 <details>
 <summary><b>Sign-in on Linux and macOS</b></summary>
@@ -258,7 +259,6 @@ The SQLite cache migrates forward only. A newer build can raise its schema versi
 | `session` | `Transport` trait, CDP session, in-page fetch |
 | `webview` | Hidden WebView2 host (Windows only) |
 | `browser` | Chrome lifecycle and watchdog for the CDP transport |
-| `cli` | `teams-probe`, a read-only end-to-end check |
 
 </details>
 

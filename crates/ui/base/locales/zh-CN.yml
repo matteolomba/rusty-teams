@@ -35,6 +35,7 @@ common:
   copy_link: 复制链接
   open_in: "打开方式"
   open_in_app: "在桌面应用中打开"
+  open_in_this_app: "在此应用中打开"
   open_in_browser: "在浏览器中打开"
   preview: "试听"
   stop_preview: "停止试听"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "出了点问题：%{detail}"
   refused_org_no_sign_in: "%{name} 要求登录，但 Rusty Teams 暂时无法在此显示登录页面，已为你打开主组织。"
   refused_org: "未能登录 %{name}，已为你打开主组织。请再次切换到 %{name} 重试。"
+  personal_status_unavailable: "Teams 免费版个人帐户暂不支持此操作，状态未更改。"
   personal_reaction_unavailable: "Teams 免费版个人帐户暂不支持此操作，未发送表情回应。"
   personal_delete_unavailable: "Teams 免费版个人帐户暂不支持此操作，未删除消息。"
   personal_reply_unavailable: "Teams 免费版个人帐户目前只能发送普通聊天消息。"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "始终在以下位置打开 Word、PowerPoint 和 Excel 文件"
     office_detail: "适用于此设备。仍可从文件的菜单中在其他位置打开。"
+    this_app: "此应用"
     desktop_app: "桌面应用"
     browser: "浏览器"
   search:
@@ -100,6 +103,8 @@ settings:
     headset_buttons_detail: "USB 耳机的静音按钮会将通话静音。如果通话与耳机的状态不一致，请将其关闭"
     noise_suppression: "噪音抑制"
     noise_suppression_detail: "滤除麦克风拾取的背景噪音"
+    incoming_noise: "抑制接收语音中的噪音"
+    incoming_noise_detail: "滤除您听到的声音中的背景噪音。音乐和共享的计算机声音效果会变差"
     off_in_music_mode: "开启音乐模式时自动关闭"
     auto_framing: "自动取景"
     camera_in_use: "通话正在使用摄像头"
@@ -145,7 +150,7 @@ settings:
     create_bundle_detail: 此计算机上已脱敏的诊断信息和近期通话报告
     create_bundle_button: 创建
     open_issue: GitHub Issue
-    open_issue_detail: 打开 danieldaeschle/rusty-teams 中预填好的 Issue 草稿
+    open_issue_detail: "打开 %{repository} 中预填好的 Issue 草稿"
     open_issue_button: 打开
     copy_summary: 客户端摘要
     copy_summary_detail: 复制 Issue 中使用的同一段英文信息
@@ -262,6 +267,13 @@ settings:
     weekend_detail: 在非工作日的“工作周”视图中选择“今天”时，显示哪一周
     weekend_next: 显示下周
     weekend_this: 显示本周
+    secondary_time_zone: "其他时区"
+    secondary_time_zone_detail: "在日视图和周视图中，在本地时间旁显示第二列时间"
+    secondary_time_zone_none: "无"
+    show_secondary_time_zone: "在日历中显示"
+    show_secondary_time_zone_detail: "在日历的时间旁显示第二个时区"
+    show_week_numbers: 显示周数
+    show_week_numbers_detail: 在月视图和日期选择器中显示，保存在此设备上
     open_expanded: 以完整视图打开会议详细信息
     open_expanded_detail: 单击会议时跳过小卡片
     work_hours_not_saved: 未能将工作时间保存到你的邮箱。
@@ -278,6 +290,8 @@ settings:
     os_sso: "使用 Windows 帐户登录"
     os_sso_detail: "关闭后，Microsoft 会询问使用哪个帐户。从下次登录起生效"
     open_in_background: 在后台打开应用程序
+    teams_links: "在 Rusty Teams 中打开 Teams 链接"
+    teams_links_detail: "其他应用中的会议和聊天链接会在此打开。开启后会打开 Windows 设置，请在其中为 MSTEAMS 链接选择 Rusty Teams"
     reopen_last_view: "从上次离开的位置继续"
     reopen_last_view_detail: "启动时打开上次的聊天、频道或视图。关闭此选项后从“聊天”页启动。仅适用于当前组织"
     show_in_tray: 在托盘中显示图标
@@ -359,6 +373,8 @@ settings:
     flash_taskbar: 收到通知时闪烁任务栏图标
     flash_taskbar_detail: "有新消息时闪烁，直到你打开窗口"
     play_sounds: 播放通知声音
+    use_teams_sound: "通知使用 Teams 声音"
+    use_teams_sound_detail: "关闭：改由系统为桌面通知播放提示音"
     urgent_sounds: 播放紧急通知和优先联系人通知的声音
     call_sounds: "播放来电、加入请求和会议开始通知的声音"
     busy_sounds: "在我忙碌或开会时播放声音"
@@ -389,6 +405,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "自动折叠应用栏"
     app_bar_auto_collapse_detail: "选择应用后，应用栏会折叠。使用左上角的菜单按钮可将其打开。"
+    settings_file_read_only: "设置文件 %{path} 为只读；此处的更改在重启前有效。"
+    settings_file_invalid: "%{path} 中的以下值无效，已使用默认值：%{keys}"
+    settings_file_unreadable: "无法读取 %{path}。在文件更正之前，将继续使用上次的设置。"
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的颜色
     color_scheme_detail_custom: "Rusty Teams 使用的颜色。也可在 %{path} 中添加自己的 .toml 文件"
@@ -539,8 +558,12 @@ settings:
     out_of_date: "版本已过期，请更新"
     port: "端口"
     port_detail: "仅限本机连接"
+    port_detail_proxy: "此计算机和你的代理可以连接"
     port_in_use: "端口 %{port} 已被其他程序占用。请选择其他端口，然后为每个智能体重新单击“安装”。"
     port_invalid: "请输入 1 到 65535 之间的端口号。更改未保存。"
+    proxy_host: "反向代理主机"
+    proxy_host_detail: "可选：你自己的代理的确切主机名，仅用于 MCP。持有令牌的任何人都可以从外部使用此处允许的所有功能"
+    proxy_host_invalid: "请输入单个主机名，不要包含通配符、路径或空格。未保存任何内容。"
     removing: "正在移除…"
     organize: "整理我的聊天列表"
     organize_detail: "\"teams\" 命令可以固定、静音和隐藏对话，更改分区，保存消息，并读写您的草稿。它还可以更改您关注的人和快速拨号。其他人不会察觉"
@@ -550,7 +573,19 @@ settings:
     status_detail: "\"teams\" 命令可以设置您的状态、状态消息和工作地点。每项更改都由您在聊天列表上方的卡片上确认"
     calls: "通话"
     calls_detail: "\"teams\" 命令可以读取您的通话列表和正在进行的通话、挂断电话，以及关闭麦克风和摄像头。它无法将其打开。只有在您确认后才会呼叫聊天"
+    runs: "智能体运行"
+    runs_detail: "\"teams\" 命令可以列出您的智能体及其在允许的聊天中的运行、读取运行的回答并停止运行。它无法启动运行"
+    app_settings: "应用设置"
+    app_settings_detail: "\"teams\" 命令可以读取和更改此设备的设置，例如通知、主题、语言、区域和拼写检查。它还可以退出应用和安装更新。它无法更改此处允许的内容"
     review: "发送前审核"
+    local_attachments: "无需审核即可发送允许的文件夹中的文件和图片"
+    local_warning: "代理受到误导后可能会以你的名义发送私人文件。请使用专用文件夹。任何拥有写入权限的人都能更改要发送的内容。"
+    allowed_folders: "允许的文件夹"
+    folder_rules: "包含子文件夹。列表为空时始终需要审核。否则，仍需关闭审核或授予有效的临时发送权限。"
+    add_folder: "添加文件夹"
+    invalid_folder: "请选择可访问的文件夹。不能选择隐藏文件夹、机密存储位置或驱动器根目录。"
+    policy_not_saved: "更改已生效，但未能保存。重启后可能会恢复之前的权限。"
+    recent_sends: "近期在此设备上未经审核发送的内容"
     review_off: "已关闭，智能体会直接以你的身份发送消息和表情回应"
     review_on: "撰写框上方会显示卡片，消息下方会显示提示。由你决定是否发送"
     running: "此计算机上的智能体和“teams”命令可以访问 Rusty Teams"
@@ -621,6 +656,7 @@ app_menu:
 sign_out:
   title: "要注销吗？"
   body: "%{app} 将重启并从此设备移除该帐户及其登录信息、缓存的聊天、草稿和应用设置。你的聊天仍保留在 Teams 中。"
+  stays: "日志、崩溃报告和通话报告会保留在此电脑上，你的其他设备仍保持登录状态。"
   in_call: "你仍在通话中。注销会挂断通话。"
   other_account: "以 %{typed} 登录时，会先在此设备上注销 %{signed_in}。"
   demo: "演示模式下无法注销。"
@@ -633,6 +669,8 @@ quit:
   always_ask: 退出前始终询问
   hang_up_and_quit: 挂断并退出
 tray:
+  upcoming_events: "即将进行的活动"
+  all_events: "所有活动"
   up_next: "接下来"
   now: "现在"
   back_to_meeting: 返回会议
@@ -676,6 +714,7 @@ notify:
   agent_failed: "%{agent} 失败：%{action}（%{sender} 的消息）"
   agent_finished: "%{agent} 已完成：%{action}（%{sender} 的消息）"
   auto_start_failed: "无法更改自动启动设置：%{error}"
+  teams_links_failed: "无法设置 Teams 链接：%{error}"
   sent_picture: "发送了一张图片"
   ends_current_call: "接听将结束当前通话"
 install:
@@ -685,7 +724,7 @@ install:
   not_now: 以后再说
   dont_ask: "不再询问"
   failed: "无法安装：%{detail}"
-  removed: 已从应用程序菜单中移除
+  removed: "已从应用程序菜单和自动启动中移除。登录信息和消息会保留在此设备上。若要删除，请在退出应用前注销。"
   remove_failed: "无法移除：%{detail}"
   menu_title: 应用程序菜单
   installed_detail: "已安装到 %{folder}"
@@ -712,6 +751,7 @@ install:
   hide: 隐藏
   update_ready_title: 更新已就绪
   update_ready_body: "已下载 %{version}。请重启 Rusty Teams 以完成更新。"
+  update_ready_body_macos: "已下载 %{version}。请重启 Rusty Teams 以完成更新。更新后 macOS 将重新请求麦克风、摄像头和屏幕权限。"
   later: 稍后
   restart_now: 立即重启
   open_release: 打开发布页面
@@ -725,6 +765,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows 阻止桌面应用使用摄像头。请在 Windows 设置的“隐私和安全性”>“摄像头”中允许。"
   notice:
+    card_outdated: "此卡片已过期。未执行任何操作。"
     not_connected: 尚未连接到 Teams
     already_in_call: "你已在通话中"
     call_elsewhere: "你已在另一个组织中通话"
@@ -738,6 +779,7 @@ calls:
     delete_read_only: 只读模式下无法删除会议。
     no_meeting_chat: 此会议聊天不可用
     invite_failed: 无法添加此人
+    merge_failed: "无法合并通话。请重试。"
     no_peer: 无法向此通话添加其他人
     missed: 未接来电
     not_found: 找不到该会议
@@ -845,6 +887,46 @@ calls:
     list_view: "列表视图"
     minimize_preview: "缩小预览"
     expand_preview: "展开预览"
+  breakout:
+    action_failed: "操作未成功。"
+    add: "添加会议室"
+    announce: "宣布"
+    assign_few: "自动向每个会议室分配 %{count} 人"
+    assign_manually: "手动将人员分配到分组讨论室"
+    assign_many: "自动向每个会议室分配 %{count} 人"
+    assign_one: "自动向每个会议室分配 %{count} 人"
+    assign_range: "自动向每个会议室分配 %{min} - %{max} 人"
+    choose_own: "允许用户选择自己的讨论室"
+    choose_room: "选择聊天室"
+    close: "关闭"
+    close_all: "关闭会议室"
+    create: "创建会议室"
+    creating: "正在创建会议室..."
+    default_name: "会议室 %{number}"
+    delete: "删除"
+    delete_question: "是否删除 %{name}?"
+    empty: "此会议室为空"
+    how_many: "你需要多少分组讨论室?"
+    intro: "查看你的会议室并在此按你的需要设置。"
+    is_closed: "已关闭"
+    is_open: "已打开"
+    let_return: "让人员返回主会议"
+    load_failed: "当前无法加载分组讨论室信息"
+    loading: "正在加载的分组讨论室信息"
+    move_people: "自动将人员移动到讨论室"
+    open: "打开"
+    open_all: "打开会议室"
+    remove_all: "删除会议室"
+    remove_detail: "这将删除全部现有会议室。"
+    remove_question: "删除会议室?"
+    rename: "重命名"
+    settings: "会议室设置"
+    shuffle: "随机排列"
+    time_limit: "设置时间限制"
+    time_limit_detail: "我们将在时间过期时将所有人移回主会议室。"
+    title: "分组讨论室"
+    tool: "会议室"
+    unassigned: "未分配"
   chrome:
     video_call: 视频通话
     audio_call: 音频通话
@@ -886,6 +968,7 @@ calls:
     microphone: 麦克风
     speaker: 扬声器
     mute_speaker: "将扬声器静音"
+    unmute_speaker: "取消扬声器静音"
     return_main: 返回主会议
     breakout_room: 分组讨论室
     on_hold: 通话保持中
@@ -960,6 +1043,7 @@ calls:
     you_unavailable: "你没有空"
     rooms_series_hint: "可用性仅针对第一次会议。会议室可能会拒绝没有结束日期的系列会议。"
     rooms_not_booked: "会议已创建,但未保存到任何 Outlook 日历,因此会议室可能未预订。%{url}"
+    options_not_set: "会议的部分选项未能设置。请打开会议进行检查。"
     optional_people: "可选与会者"
     add_optional: "添加可选与会者"
     reminder: "提醒"
@@ -1204,6 +1288,7 @@ calls:
     bypass_lobby: "谁可以绕过大厅"
     chat: "会议聊天"
     choice:
+      default: "默认"
       everyone: "所有人"
       in_meeting_only: "仅限会议期间"
       off: "关"
@@ -1258,6 +1343,8 @@ calls:
     spotlight_all: "为所有人聚焦"
     stop_spotlight: "停止聚焦"
     transfer_menu: "转接…"
+    merge_calls: "合并通话"
+    merging_calls: "正在合并通话..."
     turn_on_incoming_video: "开始接收视频"
     unpin: "取消固定"
     whiteboard: "白板"
@@ -1397,6 +1484,7 @@ calendar:
     my_calendars: 我的日历
     outlook_groups: 组
     people_calendars: "人员日历"
+    other_calendars: "其他日历"
     show_this_only: "仅显示此日历"
     hide_calendar: "隐藏此日历"
     people_not_saved: "更改未保存到你的帐户。"
@@ -1509,7 +1597,7 @@ agents:
     allow_and_start: 允许并启动
     start: 启动
     message_placeholder: 键入要发送的消息
-    chat_invisible: "继续将启用 MCP，允许智能体访问此对话，并为所有已授权的对话开启写入权限。"
+    chat_invisible: "智能体目前还不能在此读取和写入。启动后将开启 MCP 服务器，向智能体开放此对话，并允许其在所有已授权的对话中写入。"
     extra_placeholder: "例如：只改后端，完成后创建 PR"
     action_default: 操作默认目录
     from_session: 来自会话
@@ -1544,7 +1632,8 @@ agents:
     agent: "智能体"
     api_key: "API 密钥"
     api_key_saved: "已保存密钥。键入新密钥即可替换。使用 Ollama 时可留空。"
-    api_key_stored: "保存在应用的本地数据库中。使用 Ollama 时可留空。"
+    api_key_stored: "保存在此计算机的密钥环中。如果没有密钥环，则保存在应用的本地数据库中。使用 Ollama 时可留空。"
+    api_key_unreadable: "此计算机的密钥环未返回 API 密钥。请解锁密钥环，或在设置中重新输入密钥。"
     ask_extra: "询问是否有补充说明"
     ask_extra_detail: "每次运行前显示对话框"
     base_url: "基础 URL"
@@ -1553,7 +1642,7 @@ agents:
     choose_model: "选择模型"
     command: "命令"
     command_empty: "命令为空"
-    command_hint: "如果命令中没有 {prompt}，提示词会通过标准输入传入。"
+    command_hint: "如果命令中没有 {prompt}，提示词会通过标准输入传入。如果包含，智能体运行期间此电脑的其他用户可以读取提示词。"
     answer_without_tool_limit: "使用\"Answer this\"时，此代理可以不经询问使用你的所有工具和 MCP 服务器。他人的消息可能会试图诱导它这样做。"
     distro_name: "发行版名称"
     extra_args: "附加参数"
@@ -1575,6 +1664,7 @@ agents:
     output: "输出"
     output_claude: "Claude stream-json（实时步骤）"
     output_copilot: "Copilot JSON（实时步骤）"
+    output_opencode: "OpenCode JSON"
     output_hint: "纯文本只显示时间和最后一行。"
     output_text: "纯文本（时间和最后一行）"
     prompt: "提示词"
@@ -1619,6 +1709,7 @@ auth:
     reconnecting: 正在重新连接…
     offline: 连接到 Teams 时出现问题。请重新连接以继续对话。
     sign_in: 需要登录。请在已打开的浏览器窗口中登录 Teams。
+    sign_in_again: "你的组织要求你重新登录。在此之前，通话、日历和较早的消息可能无法加载。"
     back_to_org: "返回 %{name}"
     personal_account_unsupported: "您使用的是个人 Microsoft 帐户。应用正在查找其 Teams Free 会话。您也可以使用工作或学校帐户登录。"
     live_unavailable: 实时更新不可用
@@ -1702,6 +1793,8 @@ sidebar:
   mark_all_read: 全部标记为已读
   collapse_all: 折叠所有分区
   hidden_teams: 隐藏的团队
+  shared_channel: "共享频道"
+  shared_with_other_orgs: "此频道与其他组织中的成员共享"
   see_all_channels: 查看所有频道
   see_fewer_channels: 查看更少频道
   loading_older: 正在加载更早的聊天
@@ -1728,6 +1821,7 @@ sidebar:
   delete_section_title: "要删除分区“%{name}”吗？"
   delete_section_detail: 其中的聊天会移回“聊天”。
   new_channel: 新建频道
+  create_team: "创建团队"
   join_team: "加入团队"
   new_message: 新建消息
   new_items: 新建
@@ -2010,6 +2104,7 @@ conversation:
     threads: "会话"
     new: "新会话"
     send_to: "发送到：仅会话"
+    send_to_both: "发送到：会话和聊天"
     close: "关闭会话"
   header:
     back_to_channel: 返回频道
@@ -2105,6 +2200,7 @@ conversation:
   beginning: "这是对话的开头"
   no_posts: "此频道中暂无帖子"
 proposal:
+  no_urgent: "此聊天无法发送紧急消息"
   send_and_allow: 发送并允许免审
   pill_unreact: "移除 %{emoji}"
   pill_delete: "删除这条消息"
@@ -2124,6 +2220,10 @@ proposal:
   proposes_post: "%{agent} 建议发布帖子"
   proposes_forward: "%{agent} 建议转发一条消息"
   proposes_reply: "%{agent} 建议这样回复"
+  proposes_messages: "%{agent} 提议发送 %{count} 条消息"
+  batch_held_typing: "因 %{name} 正在输入，已暂缓发送 %{count} 条"
+  batch_held_reply: "因收到新消息，已暂缓发送 %{count} 条"
+  batch_held_access: "因写入权限已结束，已暂缓发送 %{count} 条"
   outdated: "你已于 %{time} 回复，%{agent} 的回复建议已过时"
   could_not_send: "无法发送：%{reason}"
   read_only: "只读模式"
@@ -2139,6 +2239,13 @@ proposal:
   revision_unheard: "%{agent} 未连接：%{feedback}"
   write_myself: "我自己写"
 composer:
+  voice:
+    record: "录制语音消息"
+    send: "发送语音消息"
+    sending: "正在发送语音消息"
+    discard: "放弃录音"
+    not_recorded: "录音失败：%{detail}"
+    not_sent: "语音消息未发送：%{detail}"
   emoji_gifs_stickers: "表情符号、GIF 和贴纸"
   placeholder: 键入消息
   message_to: "向 %{name} 发送消息"
@@ -2283,15 +2390,16 @@ composer:
     adjust_confident: "自信"
     adjust_enthusiastic: "热情"
     adjust_longer: "扩写"
+    adjust_length: "长度"
     adjust_professional: "专业"
+    adjust_tone: "语气"
+    ai_generated: "AI 生成"
     button: "使用 Copilot 撰写"
-    custom: "自定义"
-    custom_placeholder: "描述调整方式，例如让语气更友好"
+    custom_placeholder: "告诉我需要改什么"
     disclaimer: "AI 生成的内容可能不正确"
     empty: "请先键入消息，再让 %{name} 帮你改写。"
     failed: "%{name} 无法改写这段内容："
-    proofread: "校对"
-    replace: "替换"
+    proofread: "改进拼写和语法"
     rewrite: "改写"
     switch_hint: "请在“设置”>“智能体”>“写作工具”中选择其他模型。"
     text_only: "%{name} 只能改写文本。请先将图片和表格移出消息。"
@@ -2349,6 +2457,7 @@ composer:
     delete_column: "删除列"
     delete_table: "删除表格"
   code_plain_text: "纯文本"
+  code_auto_detect_language: "自动检测语言"
 fun_picker:
   popular: 热门
   recent: 最近使用
@@ -2525,6 +2634,7 @@ state:
     count_one: "%{count} 条回复"
     count_other: "%{count} 条回复"
     last_reply: "最后回复 %{time}"
+    replied_in_thread: "已在线程中回复："
     from_one: "%{count} 条回复，来自 %{people}"
     from_other: "%{count} 条回复，来自 %{people}"
     two: "%{first} 和 %{second}"
@@ -2597,6 +2707,8 @@ state:
     now_available: "现在有空"
     now_offline: "现已脱机"
     following: "你已开始关注 %{name} 的状态"
+    follow_limit: "最多可以关注 %{count} 人。"
+    unfollow_failed: "仍在关注 %{name}，关闭失败。请重试。"
     unfollowing: "你已不再关注 %{name} 的状态"
     out_of_office: "外出"
     in_call: "通话中"
@@ -2633,6 +2745,7 @@ state:
     delete: "删除频道"
     add: "添加频道"
     manage_team: "管理团队"
+    manage_tags: "管理标记"
     leave_team: "退出团队"
     copy_failed: "复制链接失败：%{reason}"
     open_web_failed: "无法打开 Teams 网页版：%{reason}"
@@ -2699,6 +2812,7 @@ state:
     caldav_no_calendars: "在此 CalDAV 帐户中未找到事件日历"
     caldav_url_empty: "CalDAV URL 为空"
     url_credentials: "请在表单中填写用户名和应用专用密码，不要将它们写入 URL"
+    url_not_encrypted: "此地址未加密，您的密码可能会在网络上被读取。请使用以 https:// 开头的地址"
     ics_url_empty: "ICS URL 为空"
     ics_scheme: "不支持的 ICS URL 协议：%{scheme}"
     caldav_password_missing: "缺少 %{user} 的 CalDAV 密码：%{error}"
@@ -2707,6 +2821,11 @@ state:
     google_account_missing: "缺少 Google 帐户"
     google_credentials_missing: "缺少凭据，请重新登录"
     google_refresh_failed: "Google 令牌刷新失败：%{error}"
+  tags:
+    name_taken: "团队中已有同名标记。"
+    not_allowed: "你无法更改此团队的标记。"
+    limit_reached: "此团队的标记数或某个标记的人数已达上限。"
+    outdated: "其他人更改了此标记。标记已重新加载。"
   team:
     not_connected: "尚未连接"
     members_failed: "无法加载成员。请稍后重试。"
@@ -2809,6 +2928,7 @@ attachments:
   sent_as_file: "%{size}，将作为文件发送"
   share_failed: "共享失败。"
   too_large: "%{name} 超过 %{size} MB。"
+  personal_upload_unsupported: "个人 Teams Free 帐户暂不支持此功能。"
   upload_failed: "上传失败。"
   uploading: "正在上传 %{percent}%"
 card:
@@ -2821,7 +2941,34 @@ card:
   more_actions: "更多操作"
   not_supported: "此应用不支持此功能"
   add_app_unavailable: "不支持添加应用"
+team_dialog:
+  creating: "正在创建团队..."
+  title: "创建团队"
+  name: "团队名称"
+  name_placeholder: "为你的团队命名"
+  kind: "这将是什么类型的团队？"
+  private: "专用：需要获得许可才能加入"
+  public: "公共：组织中的任何人都可以加入"
+  name_length: "团队名称最多可包含 256 个字符。"
+  name_link: "团队名称中不允许使用链接"
+  failed: "创建团队时遇到问题。请重试。"
+  not_allowed: "你没有创建团队的权限"
+  name_refused: "无法使用所选名称创建团队。请换一个名称重试。"
+  limit_reached: "未创建团队，因为你已达到允许的团队数量上限。"
+  created_soon: "已创建团队 %{team}。它很快会显示在列表中。"
 channel_dialog:
+  layout: "频道布局"
+  posts_detail: "发布带主题的帖子，在下方查看回复。"
+  threads_detail: "在底部聊天，在侧边栏查看回复。"
+  layout_private: "这是专用频道。Rusty Teams 仅支持更改标准频道的布局。"
+  layout_read_only: "只读模式下无法更改布局。"
+  layout_offline: "请重新连接 Teams 以更改布局。"
+  layout_partial: "详情已保存。未能确认布局。请刷新频道后重试。"
+  layout_saving: "正在保存频道布局…"
+  layout_loading: "正在通过 Teams 检查频道布局…"
+  layout_unavailable: "无法验证团队、标准频道类型或编辑权限。请在 Teams 中检查频道后重试。"
+  layout_shared: "这会更改频道中所有人的布局。"
+  layout_failed: "Teams 无法确认更改。请刷新频道。"
   channel_name: "频道名称"
   choose_type: "选择频道类型"
   create_title: "为团队“%{team}”创建频道"
@@ -2866,8 +3013,10 @@ chat_menu:
   remove_history_title: "要移除聊天记录吗？"
   unmute: "取消静音"
 chat_pop_out:
+  close_again: "此窗口中的文件、语音消息、编辑或回复尚未发送。再次关闭窗口即可放弃。"
   new_window: "在新窗口中打开"
   new_window_thread: "在新窗口中打开对话"
+  not_sent: "请先发送或移除此窗口中的文件、语音消息、编辑或回复。"
   pop_in: "移回主窗口"
   pop_out: "弹出聊天"
 emoji_popup:
@@ -2918,7 +3067,12 @@ meeting_proposal:
 members:
   add_people: "添加人员"
   people_count: "人员（%{count}）"
+  participants: "参与者"
+  participants_count: "参与者（%{count}）"
+  agents_count: "智能体（%{count}）"
+  agent: "智能体"
   remove_detail: "对方仍可查看聊天记录。"
+  remove_agent_detail: "该智能体的应用将从此聊天中移除。"
   remove_from_chat: "从聊天中移除"
   remove_title: "要将 %{name} 从对话中移除吗？"
   view_and_add: "查看和添加参与者"
@@ -3037,14 +3191,83 @@ share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
+  access_overview: "管理访问权限"
+  access_people: "人员"
+  access_groups: "组"
+  access_links: "链接"
+  access_search: "搜索显示名称"
+  access_open_sharepoint: "在 SharePoint 中打开"
+  access_no_match: "没有匹配的结果"
+  access_upload_blocked: "请关闭访问权限概览后再上传文件。"
+  access_remove_direct: "删除直接访问权限"
+  access_confirm_remove: "删除为 %{name} 返回的权限？通过组等其他访问权限可能仍然存在。"
+  access_confirm_self: "更改您自己的访问权限 (%{name})？您可能失去对此文件的访问权限。"
+  access_removed_grant: "权限已删除。通过组等其他访问权限可能仍然存在。"
+  access_updated_grant: "权限已更新。其他访问权限可能仍然存在。"
+  access_mutation_unconfirmed: "无法确认更改。请先刷新再继续。"
+  access_mutation_forbidden: "Microsoft 拒绝了权限更改。"
+  access_mutation_changed: "权限或文件已更改。请查看刷新后的列表。"
+  access_mutation_unproven: "无法验证直接权限或您的操作权限。"
+  access_mutation_stopped: "会话或操作已停止。"
+  access_disclaimer: "显示返回给您帐户的权限。结果可能不完整、缺少继承权限，且链接可能已过期。仅可更改已验证的直接权限。"
+  access_loading: "正在加载访问权限信息…"
+  access_empty: "未向您的帐户返回共享权限。"
+  access_denied: "您无权访问此信息。"
+  access_unavailable: "访问权限信息不可用。请在 SharePoint 中打开文件。"
+  access_changed: "文件或会话已更改。请刷新文件夹。"
+  access_limit: "已超出大小或时间限制。请在 SharePoint 中打开文件。"
+  access_view: "可查看"
+  access_edit: "可编辑"
+  access_group: "组"
+  access_application: "应用程序"
+  access_link: "共享链接"
+  access_anyone: "拥有链接的任何人"
+  access_org: "组织"
+  access_specific: "特定人员"
+  access_existing: "现有访问权限"
+  access_embed: "嵌入"
+  access_no_download: "此链接禁止下载"
+  access_inherited: "继承"
+  upload_folder: "文件夹"
+  folder_incomplete: "%{name} 不完整，缺少的项目数：%{count}"
+  folder_left_out: "链接、空文件和超过 250 MB 的文件会被跳过"
+  folder_too_many_files: "文件夹中的文件超过 %{count} 个"
+  same_for_all: "对所有其他文件执行相同操作"
+  new_document: "新建"
+  new_word: "Word 文档"
+  new_excel: "Excel 工作簿"
+  new_powerpoint: "PowerPoint 演示文稿"
+  new_link: "链接"
+  new_link_title: "创建链接"
+  new_link_url: "网址 (https://...)"
+  new_link_name: "链接名称"
+  new_link_invalid_url: "请输入有效的 http:// 或 https:// 网址。"
+  new_link_invalid_name: "请输入有效的链接名称。"
+  folder_color: "文件夹颜色"
+  color_yellow: "黄色"
+  color_red: "红色"
+  color_orange: "橙色"
+  color_green: "绿色"
+  color_teal: "青绿色"
+  color_blue: "蓝色"
+  color_purple: "紫色"
+  color_pink: "粉色"
+  color_gray: "灰色"
+  color_light_red: "浅红色"
+  color_light_orange: "浅橙色"
+  color_light_green: "浅绿色"
+  color_light_teal: "浅青绿色"
+  color_light_blue: "浅蓝色"
+  color_light_purple: "浅紫色"
+  color_light_pink: "浅粉色"
   folder_archive_download: "下载文件夹 (ZIP)"
   folder_archive_destination: "选择 ZIP 保存文件夹（%{count} 个文件，%{size}）"
-  folder_archive_busy: "正在准备或下载另一个文件夹归档。"
-  folder_archive_unsupported: "此组织不支持文件夹下载。请在 SharePoint 中打开文件夹并下载。"
-  folder_archive_limit: "无法安全归档此文件夹。限制：500 个项目、3 GiB；不支持的名称将被拒绝。"
-  folder_archive_cancelled: "文件夹下载已取消或上下文已更改。"
-  folder_archive_failed: "无法完成文件夹 ZIP，未保存归档。"
-  folder_archive_timeout: "ZIP 下载超时。"
+  folder_archive_busy: "正在下载另一个文件夹。"
+  folder_archive_unsupported: "无法在此处下载此文件夹。请在 SharePoint 中打开并下载。"
+  folder_archive_limit: "此文件夹对于 ZIP 文件来说太大（最多 500 个项目和 3 GB），或包含不支持的名称。"
+  folder_archive_cancelled: "文件夹下载已取消。"
+  folder_archive_failed: "无法下载文件夹。未保存任何 ZIP 文件。"
+  folder_archive_timeout: "文件夹下载时间过长。未保存任何 ZIP 文件。"
   bulk_delete_body: "所选文件将移至回收站。遇到第一个错误时停止批量操作。"
   bulk_delete_result: "已删除 %{total} 个所选文件中的 %{count} 个。"
   bulk_delete_cancelled: "已在提交下一项删除请求之前停止。"
@@ -3062,6 +3285,11 @@ shared_tab:
   refresh: "刷新文件夹"
   sort_ascending: "升序"
   sort_descending: "降序"
+  upload_conflict_title: "%{name} 已存在"
+  upload_conflict_body: "此文件夹中已有同名文件。要替换现有文件还是上传副本？"
+  upload_conflict_folder_body: "此文件夹中已有名为“%{name}”的文件夹。要使用其他名称上传副本吗？"
+  replace: "替换"
+  upload_a_copy: "上传副本"
   change_running: "正在应用其他更改，请稍后重试"
   rename: "重命名"
   delete_title: "删除“%{name}”？"
@@ -3088,9 +3316,41 @@ shared_tab:
   modified_by: "修改者"
   name: "名称"
   new_folder: "新建文件夹"
-  open_sharepoint: "在 SharePoint 中打开 ↗"
+  open_sharepoint: "在 SharePoint 中打开"
   saved: "已保存"
   size: "大小"
+  move_to: "移动到"
+  copy_to: "复制到"
+  move_title: "将 %{name} 移动到"
+  copy_title: "将 %{name} 复制到"
+  move_here: "移动到此处"
+  copy_here: "复制到此处"
+  move_same_library: "只能在同一个库中移动。请改为复制文件。"
+  transfer_empty: "此处没有子文件夹"
+  other_channels: "频道"
+  moved_count: "已移动：%{count}"
+  copied_count: "已复制：%{count}"
+  transfer_partial: "完成：%{succeeded}，失败：%{failed}。%{reason}"
+  transfer_items: "%{count} 个项目"
+  version_history: "版本历史"
+  version_history_title: "版本历史: %{name}"
+  version_history_loading: "正在加载版本..."
+  version_history_empty: "未找到以前的版本。"
+  version_label: "版本 %{id}"
+  version_current: "当前"
+  version_download: "下载"
+  version_restore: "还原"
+  version_restore_title: "还原“%{name}”的版本 %{id}？"
+  version_restore_body: "这将使用所选版本的内容创建一个新的当前版本。"
+  version_restored: "已还原版本 %{id}。"
+  share: "共享"
+  share_title: "共享: %{name}"
+  share_role_view: "可查看"
+  share_role_edit: "可编辑"
+  share_scope_org: "组织内的人员"
+  share_scope_anyone: "知道链接的任何人"
+  share_create_link: "创建并复制链接"
+  share_link_created: "已创建并复制共享链接。"
 switcher:
   created_by: "创建者: %{author}"
   find_in_this_channel: "在此频道中查找"
@@ -3142,6 +3402,23 @@ team_page:
   search_placeholder: "搜索成员"
   guest: "来宾"
   remove: "移除 %{name}"
+  tags: "标记"
+  create_tag: "创建标记"
+  rename_tag: "重命名标记"
+  delete_tag: "删除标记"
+  add_to_tag: "添加人员"
+  add_to_tag_title: "将人员添加到 %{tag}"
+  tag_name: "标记名称"
+  search_tags: "搜索标记"
+  loading_tags: "正在加载标记..."
+  no_tags: "此团队还没有标记。"
+  no_tag_match: "未找到与“%{query}”匹配的标记"
+  tags_off: "你的组织已关闭标记。"
+  tags_failed: "无法加载标记。请稍后重试。"
+  tag_person: "%{count} 人"
+  tag_people: "%{count} 人"
+  delete_tag_title: "删除标记 %{tag}？"
+  delete_tag_text: "之后任何人都无法再 @提及它。人员仍保留在团队中。"
 title_bar:
   back: "后退"
   demo: "演示"
@@ -3228,8 +3505,9 @@ agent_api:
   headline_in: "%{chat}：%{title}"
   reaction_to: "用 %{glyph} 回应：%{excerpt}"
   not_in_contacts: "%{name}（不在你的联系人中）"
-  missing_token: the MCP server has no access token, so it stays off
 errors:
+  app:
+    runs_without_window: "Rusty Teams 正在此计算机上无窗口运行。请先退出（teams app quit），然后重新启动。"
   gifs_disabled: "组织已禁用 GIF"
   core:
     cannot_write: "无法写入文件：%{error}"
@@ -3245,6 +3523,7 @@ errors:
     picture_too_big_to_shrink: "无法将图片缩小到所需大小"
     posted_without_banner: "已发布，但不含公告横幅"
     stale_older_link: "获取更早聊天记录的链接已失效"
+    no_agent_entitlement: "此智能体在聊天中没有可移除的应用"
   chatsvc:
     unexpected_answer: "服务返回了意外响应：%{error}"
     stale_link: "加载上一页的链接已失效：%{error}"
@@ -3281,7 +3560,7 @@ errors:
     image_files: "图片文件缓存：%{error}"
     google_credentials: "无法访问操作系统密钥环中的 Google 日历凭据"
     poisoned: "数据库锁因异常而失效"
-    vault: "secret vault unavailable: %{error}"
+    upload_lock: "无法锁定文件上传队列"
   transcript:
     no_recording: "此会议聊天中没有已完成的录制"
     no_transcript: "此录制内容没有文字记录"
@@ -3314,6 +3593,7 @@ errors:
     delivery_failed: "送达失败：%{error}"
     exited_with_code: "已退出，退出代码为 %{code}"
   browser:
+    no_window: "此次启动不会打开登录窗口。请先以有窗口的方式启动一次 Rusty Teams"
     no_browser: "在 %{endpoint} 上找不到浏览器"
     chrome_not_found: "未找到 Chrome：%{error}"
     environment: "无法读取 Windows 环境：%{error}"
@@ -3361,3 +3641,10 @@ out_of_office:
   saving: "正在保存..."
   save_failed: "无法保存外出设置"
   conflict: "外出设置已在 Outlook 中更改。已重新加载最新设置。"
+voice_note:
+  play: "播放语音消息"
+  pause: "暂停"
+  loading: "正在加载语音消息"
+  retry: "重试"
+  failed: "无法播放语音消息"
+  position: "语音消息中的位置"

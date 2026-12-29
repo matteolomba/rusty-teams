@@ -96,7 +96,7 @@ settings:
     create_bundle_detail: Diagnósticos depurados e informes de llamadas recientes en este equipo
     create_bundle_button: Crear
     open_issue: Incidencia de GitHub
-    open_issue_detail: Abre danieldaeschle/rusty-teams con un borrador rellenado
+    open_issue_detail: "Abre %{repository} con un borrador rellenado"
     open_issue_button: Abrir
     copy_summary: Resumen del cliente
     copy_summary_detail: Copia el mismo bloque en inglés que se usa en la incidencia
@@ -361,6 +361,7 @@ app_menu:
 sign_out:
   title: "¿Cerrar sesión?"
   body: "%{app} se reinicia y elimina esta cuenta de este dispositivo: el inicio de sesión, los chats en caché, los borradores y la configuración de la aplicación. Tus chats permanecen en Teams."
+  stays: "Los registros, los informes de errores y los informes de llamadas permanecen en este equipo, y tus otros dispositivos siguen con la sesión iniciada."
   in_call: "Sigues en una llamada. Al cerrar sesión se colgará."
   other_account: "Al iniciar sesión como %{typed}, primero se cierra la sesión de %{signed_in} en este dispositivo."
   demo: "No se puede cerrar sesión en el modo de demostración."
@@ -408,7 +409,7 @@ install:
   not_now: Ahora no
   dont_ask: No volver a preguntar
   failed: "No se ha podido instalar: %{detail}"
-  removed: Quitado del menú de aplicaciones
+  removed: "Quitado del menú de aplicaciones y del inicio automático. La sesión y los mensajes permanecen en este dispositivo. Para eliminarlos, cierra sesión antes de salir."
   remove_failed: "No se ha podido quitar: %{detail}"
   menu_title: Menú de aplicaciones
   installed_detail: "Instalado en %{folder}"
@@ -562,6 +563,7 @@ calls:
     microphone: Micrófono
     speaker: Altavoz
     mute_speaker: "Silenciar altavoz"
+    unmute_speaker: "Activar el sonido del altavoz"
     return_main: Volver a la reunión principal
     breakout_room: Sala para grupos pequeños
     on_hold: En espera
@@ -621,6 +623,7 @@ calls:
     room_unavailable: "No disponible"
     rooms_series_hint: "La disponibilidad es para la primera reunión. Una sala puede rechazar una serie sin fecha de finalización."
     rooms_not_booked: "Reunión creada, pero no se guardó en ningún calendario de Outlook, así que es posible que las salas no estén reservadas. %{url}"
+    options_not_set: "No se pudieron establecer todas las opciones de la reunión. Abre la reunión para comprobarlas."
     err_repeat_until: "La serie no puede terminar antes de su primera reunión."
     recurring: "Periódica"
     repeat_every: "Repetir cada"
@@ -811,7 +814,7 @@ agents:
     allow_and_start: Permitir e iniciar
     start: Iniciar
     message_placeholder: Escribe el mensaje que se enviará
-    chat_invisible: Los agentes aún no pueden ver este chat.
+    chat_invisible: "Los agentes aún no pueden leer ni escribir aquí. Al iniciar se activa el servidor MCP, se abre este chat a los agentes y se les permite escribir en todos los chats autorizados."
     extra_placeholder: "p. ej., solo el backend, abrir un PR al terminar"
     action_default: valor predeterminado de la acción
     from_session: de la sesión
@@ -858,6 +861,7 @@ auth:
     reconnecting: Reconectando...
     offline: Algo ha ido mal al conectar con Teams. Vuelve a conectar para seguir la conversación.
     sign_in: Hace falta iniciar sesión. Inicia sesión en Teams en la ventana del navegador que se ha abierto.
+    sign_in_again: "Tu organización te pide que inicies sesión de nuevo. Hasta entonces, es posible que no se carguen las llamadas, el calendario ni los mensajes anteriores."
     back_to_org: "Volver a %{name}"
     personal_account_unsupported: "Has iniciado sesión con una cuenta personal de Microsoft. La aplicación está buscando su sesión de Teams Free. También puedes iniciar sesión con una cuenta profesional o educativa."
     live_unavailable: Actualizaciones en directo no disponibles
@@ -893,6 +897,8 @@ sidebar:
   mark_all_read: Marcar todo como leído
   collapse_all: Contraer todas las secciones
   hidden_teams: Equipos ocultos
+  shared_channel: "Canal compartido"
+  shared_with_other_orgs: "Este canal se comparte con miembros de otras organizaciones"
   see_all_channels: Ver todos los canales
   see_fewer_channels: Ver menos canales
   loading_older: Cargando chats anteriores
@@ -1001,14 +1007,83 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  access_overview: "Administrar acceso"
+  access_people: "Personas"
+  access_groups: "Grupos"
+  access_links: "Vínculos"
+  access_search: "Buscar nombres mostrados"
+  access_open_sharepoint: "Abrir en SharePoint"
+  access_no_match: "No hay resultados coincidentes"
+  access_upload_blocked: "Cierra la vista general de acceso antes de cargar archivos."
+  access_remove_direct: "Quitar acceso directo"
+  access_confirm_remove: "¿Quitar el permiso devuelto para %{name}? Puede conservar otros accesos, incluidos los de grupo."
+  access_confirm_self: "¿Cambiar tu propio acceso (%{name})? Podrías perder el acceso a este archivo."
+  access_removed_grant: "Permiso quitado. Pueden conservarse otros accesos, incluidos los de grupo."
+  access_updated_grant: "Permiso actualizado. Pueden conservarse otros accesos."
+  access_mutation_unconfirmed: "No se pudo confirmar el cambio. Actualiza antes de continuar."
+  access_mutation_forbidden: "Microsoft rechazó el cambio de permiso."
+  access_mutation_changed: "El permiso o el archivo ha cambiado. Revisa la lista actualizada."
+  access_mutation_unproven: "No se pudo verificar el permiso directo o tu autorización."
+  access_mutation_stopped: "Se detuvo la sesión o la operación."
+  access_disclaimer: "Se muestran los permisos devueltos a tu cuenta. Los resultados pueden estar incompletos, faltar permisos heredados o haber vínculos caducados. Solo se pueden cambiar los permisos directos verificados."
+  access_loading: "Cargando información de acceso…"
+  access_empty: "No se devolvieron permisos de uso compartido a su cuenta."
+  access_denied: "No tiene acceso a esta información."
+  access_unavailable: "La información de acceso no está disponible. Abra el archivo en SharePoint."
+  access_changed: "El archivo o la sesión cambiaron. Actualice la carpeta."
+  access_limit: "Se superó el límite de tamaño o tiempo del resumen. Abra el archivo en SharePoint."
+  access_view: "Puede ver"
+  access_edit: "Puede editar"
+  access_group: "Grupo"
+  access_application: "Aplicación"
+  access_link: "Vínculo de uso compartido"
+  access_anyone: "Cualquiera con el vínculo"
+  access_org: "Organización"
+  access_specific: "Personas específicas"
+  access_existing: "Acceso existente"
+  access_embed: "Insertar"
+  access_no_download: "Descarga bloqueada por este vínculo"
+  access_inherited: "Heredado"
+  upload_folder: "Carpeta"
+  folder_incomplete: "%{name} no está completa, faltan elementos: %{count}"
+  folder_left_out: "Se omiten los vínculos, los archivos vacíos y los de más de 250 MB"
+  folder_too_many_files: "La carpeta tiene más de %{count} archivos"
+  same_for_all: "Hacer lo mismo con todos los demás archivos"
+  new_document: "Nuevo"
+  new_word: "Documento de Word"
+  new_excel: "Libro de Excel"
+  new_powerpoint: "Presentación de PowerPoint"
+  new_link: "Vínculo"
+  new_link_title: "Crear vínculo"
+  new_link_url: "Dirección web (https://...)"
+  new_link_name: "Nombre del vínculo"
+  new_link_invalid_url: "Escriba una dirección web válida que comience por http:// o https://."
+  new_link_invalid_name: "Escriba un nombre de vínculo válido."
+  folder_color: "Color de carpeta"
+  color_yellow: "Amarillo"
+  color_red: "Rojo"
+  color_orange: "Naranja"
+  color_green: "Verde"
+  color_teal: "Turquesa"
+  color_blue: "Azul"
+  color_purple: "Morado"
+  color_pink: "Rosa"
+  color_gray: "Gris"
+  color_light_red: "Rojo claro"
+  color_light_orange: "Naranja claro"
+  color_light_green: "Verde claro"
+  color_light_teal: "Turquesa claro"
+  color_light_blue: "Azul claro"
+  color_light_purple: "Morado claro"
+  color_light_pink: "Rosa claro"
   folder_archive_download: "Descargar carpeta (ZIP)"
   folder_archive_destination: "Elegir carpeta para el ZIP (%{count} archivos, %{size})"
-  folder_archive_busy: "Ya se está preparando o descargando un archivo de carpeta."
-  folder_archive_unsupported: "La descarga de carpetas no está disponible en esta organización. Abra la carpeta en SharePoint para descargarla."
-  folder_archive_limit: "No se puede archivar esta carpeta de forma segura. Límite: 500 elementos, 3 GiB; se rechazan nombres no compatibles."
-  folder_archive_cancelled: "Descarga de carpeta cancelada o contexto modificado."
-  folder_archive_failed: "No se pudo completar el ZIP. No se publicó ningún archivo."
-  folder_archive_timeout: "Se agotó el tiempo de descarga del ZIP."
+  folder_archive_busy: "Ya se está descargando otra carpeta."
+  folder_archive_unsupported: "Esta carpeta no se puede descargar aquí. Ábrala en SharePoint para descargarla."
+  folder_archive_limit: "Esta carpeta es demasiado grande para un archivo ZIP (como máximo 500 elementos y 3 GB) o contiene nombres no compatibles."
+  folder_archive_cancelled: "Se canceló la descarga de la carpeta."
+  folder_archive_failed: "No se pudo descargar la carpeta. No se guardó ningún archivo ZIP."
+  folder_archive_timeout: "La descarga de la carpeta tardó demasiado. No se guardó ningún archivo ZIP."
   bulk_delete_body: "Los archivos seleccionados se moverán a la papelera. La operación se detiene ante el primer error."
   bulk_delete_result: "Se eliminaron %{count} de %{total} archivos seleccionados."
   bulk_delete_cancelled: "Se detuvo antes de enviar otra solicitud de eliminación."
@@ -1038,6 +1113,25 @@ shared_tab:
   permission_denied: "No tienes permiso para modificar este elemento."
   name_conflict: "El nombre ya está en uso o el cambio entra en conflicto con otra operación."
   copy_links: "Copiar vínculos (%{count})"
+  version_history: "Historial de versiones"
+  version_history_title: "Historial de versiones: %{name}"
+  version_history_loading: "Cargando versiones..."
+  version_history_empty: "No se encontraron versiones anteriores."
+  version_label: "Versión %{id}"
+  version_current: "Actual"
+  version_download: "Descargar"
+  version_restore: "Restaurar"
+  version_restore_title: "¿Restaurar la versión %{id} de \"%{name}\"?"
+  version_restore_body: "Esto crea una nueva versión actual con el contenido de la versión seleccionada."
+  version_restored: "Versión %{id} restaurada."
+  share: "Compartir"
+  share_title: "Compartir: %{name}"
+  share_role_view: "Puede ver"
+  share_role_edit: "Puede editar"
+  share_scope_org: "Personas de tu organización"
+  share_scope_anyone: "Cualquier persona con el vínculo"
+  share_create_link: "Crear y copiar vínculo"
+  share_link_created: "Vínculo de uso compartido creado y copiado."
 attachments:
   files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.
 proposal:
@@ -1045,5 +1139,56 @@ proposal:
   composer_busy: Termina o borra el borrador actual antes de editar este.
   needs_review: "ahora necesita tu revisión"
 chat_pop_out:
+  close_again: "El archivo, el mensaje de voz, la edición o la respuesta de esta ventana aún no se ha enviado. Ciérrala de nuevo para descartarlo."
   new_window: "Abrir en una ventana nueva"
   new_window_thread: "Abrir la conversación en una ventana nueva"
+  not_sent: "Primero envía o quita el archivo, el mensaje de voz, la edición o la respuesta de esta ventana."
+members:
+  participants: "Participantes"
+  participants_count: "Participantes (%{count})"
+  agents_count: "Agentes (%{count})"
+  agent: "Agente"
+  remove_agent_detail: "La aplicación del agente se elimina de este chat."
+errors:
+  core:
+    no_agent_entitlement: "este agente no tiene ninguna aplicación en el chat que eliminar"
+
+channel_dialog:
+  layout: "Diseño del canal"
+  posts_detail: "Publica con un asunto y lee las respuestas debajo."
+  threads_detail: "Escribe abajo y abre las respuestas en un panel lateral."
+  layout_private: "Este canal es privado. Rusty Teams solo permite cambiar el diseño de canales estándar."
+  layout_read_only: "El diseño está bloqueado en modo de solo lectura."
+  layout_offline: "Vuelve a conectarte a Teams para cambiar el diseño."
+  layout_partial: "Detalles guardados. No se confirmó el diseño. Actualiza el canal antes de volver a intentarlo."
+  layout_saving: "Guardando el diseño del canal…"
+  layout_loading: "Comprobando el diseño del canal en Teams…"
+  layout_unavailable: "No se pudo verificar el equipo, el tipo de canal estándar o los permisos de edición. Revisa el canal en Teams y vuelve a intentarlo."
+  layout_shared: "El diseño cambiará para todos los miembros del canal."
+  layout_failed: "Teams no pudo confirmar el cambio. Actualiza el canal."
+team_page:
+  tags: "Etiquetas"
+  create_tag: "Crear etiqueta"
+  rename_tag: "Cambiar nombre de la etiqueta"
+  delete_tag: "Eliminar etiqueta"
+  add_to_tag: "Agregar personas"
+  add_to_tag_title: "Agregar personas a %{tag}"
+  tag_name: "Nombre de la etiqueta"
+  search_tags: "Buscar etiquetas"
+  loading_tags: "Cargando etiquetas..."
+  no_tags: "Este equipo aún no tiene etiquetas."
+  no_tag_match: "Ninguna etiqueta coincide con \"%{query}\""
+  tags_off: "Tu organización ha desactivado las etiquetas."
+  tags_failed: "No se pudieron cargar las etiquetas. Inténtalo más tarde."
+  tag_person: "%{count} persona"
+  tag_people: "%{count} personas"
+  delete_tag_title: "¿Eliminar la etiqueta %{tag}?"
+  delete_tag_text: "Nadie podrá volver a mencionarla con @. Las personas siguen en el equipo."
+state:
+  tags:
+    name_taken: "El equipo ya tiene una etiqueta con este nombre."
+    not_allowed: "No puedes cambiar las etiquetas de este equipo."
+    limit_reached: "Se ha alcanzado el límite de etiquetas del equipo o de personas en una etiqueta."
+    outdated: "Otra persona ha cambiado esta etiqueta. Las etiquetas se han vuelto a cargar."
+  channel:
+    manage_tags: "Administrar etiquetas"

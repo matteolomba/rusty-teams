@@ -15,6 +15,7 @@ embed-resource = "3"
 
 [dev-dependencies]
 app-agents-state = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
 app-call = { workspace = true, features = ["test-support"] }
 app-composer = { workspace = true, features = ["test-support"] }
 app-conversation = { workspace = true, features = ["test-support"] }
@@ -56,6 +57,7 @@ gpui-kit.workspace = true
 regex.workspace = true
 reqwest_client.workspace = true
 log = "0.4"
+serde.workspace = true
 serde_json.workspace = true
 session.workspace = true
 store.workspace = true

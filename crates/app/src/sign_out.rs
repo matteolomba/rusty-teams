@@ -20,7 +20,6 @@ use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::*;
 use state::account_context::{AccountContext, TeamsContext};
 use state::work_sign_out::{WORK_SIGN_OUT_FILE, WorkSignOut};
-use store::SecretVault as _;
 use store::account::Account;
 
 use crate::app_state::{AppState, ColdStartAccountChange};
@@ -129,7 +128,11 @@ fn confirm_with(
     }
     let state = crate::loaded_orgs::call_or_shown(cx).unwrap_or_else(|| state.clone());
     let app = [("app", app_base::APP_NAME)];
-    let mut description = tr_with("sign_out.body", &app);
+    let mut description = format!(
+        "{}\n\n{}",
+        tr_with("sign_out.body", &app),
+        tr("sign_out.stays")
+    );
     if let Some(change) = &change {
         let accounts = [
             ("signed_in", change.signed_in.as_str()),
@@ -208,7 +211,7 @@ fn restart(state: &Entity<AppState>, next_email: Option<&str>, cx: &mut App) {
         .ok_or_else(|| std::io::Error::other("no data folder"));
     let request = folder.and_then(|folder| leave_request(&folder, next_email));
     let result = request.and_then(|(marker, earlier)| {
-        let spawned = std::env::current_exe().and_then(|exe| {
+        let spawned = app_base::updater::running_program().and_then(|exe| {
             std::process::Command::new(exe)
                 .args(arguments)
                 .env(
@@ -537,7 +540,7 @@ fn remove_work_files(
     let listed = profiles_gone()
         .and_then(|()| work_paths(data_dir))
         .and_then(|paths| {
-            remove_calendar_credentials(&paths);
+            remove_saved_credentials(&paths);
             // Listed again: opening a cache may have left its journal files.
             work_paths(data_dir)
         });
@@ -666,7 +669,7 @@ fn remove_account(account: &Account, data_dir: &Path) -> RemovalOutcome {
         data_dir,
         AccountContext::path(account),
         REMOVE_WAIT,
-        remove_calendar_credentials,
+        remove_saved_credentials,
     )
 }
 
@@ -692,7 +695,7 @@ fn remove_account(account: &Account, data_dir: &Path) -> RemovalOutcome {
     let mut others: Vec<PathBuf> = AccountContext::path(account).into_iter().collect();
     others.extend(browser_profiles(account, BOTH_CONTEXTS));
     others.retain(|path| !held_profiles.iter().any(|(held, _)| held == path));
-    let files = remove_account_files(data_dir, others, REMOVE_WAIT, remove_calendar_credentials);
+    let files = remove_account_files(data_dir, others, REMOVE_WAIT, remove_saved_credentials);
     let mut errors = Vec::new();
     let mut remaining = Vec::new();
     for (path, error) in held_profiles {
@@ -855,7 +858,7 @@ fn remove_remaining(paths: &[PathBuf]) -> RemovalOutcome {
         .cloned()
         .collect();
     // Credentials only when a cache path is still listed.
-    remove_calendar_credentials(&targets);
+    remove_saved_credentials(&targets);
     let mut errors = Vec::new();
     let mut remaining = Vec::new();
     for (path, error) in held {
@@ -926,44 +929,43 @@ fn cache_suffix(name: &str) -> Option<&str> {
     .then_some(suffix)
 }
 
-/// The caches among `targets`: databases, without their journal files.
-fn caches(targets: &[PathBuf]) -> impl Iterator<Item = &PathBuf> {
-    targets.iter().filter(|path| {
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .and_then(cache_suffix)
-            == Some("")
-    })
-}
-
-/// Each cache with the keyring keys of its agents' API keys. No cache stays open: Windows could
-/// not remove the file.
-fn agent_api_keys(targets: &[PathBuf]) -> Vec<(PathBuf, Vec<String>)> {
-    caches(targets)
-        .filter_map(|path| Some((path.clone(), store::Store::open(path).ok()?)))
-        .map(|(path, store)| (path, crate::agents::store::secret_keys(&store)))
-        .filter(|(_, keys)| !keys.is_empty())
-        .collect()
-}
-
-/// Calendar credentials and API keys of agents sit in the OS keyring, outside the files, for
-/// every org.
-fn remove_calendar_credentials(targets: &[PathBuf]) {
-    let agent_keys = agent_api_keys(targets);
-    let accounts: Vec<store::CalendarAccounts> = caches(targets)
+/// Calendar credentials and the keys of AI providers sit in the OS keyring, outside the files.
+fn remove_saved_credentials(targets: &[PathBuf]) {
+    let stores: Vec<store::Store> = targets
+        .iter()
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .and_then(cache_suffix)
+                == Some("")
+        })
         .filter_map(|path| store::Store::open(path).ok())
-        .filter_map(|store| store.meta(store::CALENDAR_ACCOUNTS_KEY).ok().flatten())
+        .collect();
+    let saved = |key| {
+        stores
+            .iter()
+            .filter_map(move |store| store.meta(key).ok().flatten())
+    };
+    let accounts: Vec<_> = saved(store::CALENDAR_ACCOUNTS_KEY)
         .filter_map(|json| store::CalendarAccounts::from_json(&json).ok())
         .collect();
+    let agent_keys: Vec<_> = saved(agents::SETTINGS_KEY)
+        .filter_map(|json| agents::AgentSettings::from_json(&json).ok())
+        .flat_map(|settings| settings.agents)
+        .map(|agent| agent.key_id)
+        .filter(|key_id| !key_id.is_empty())
+        .collect();
+    drop(stores);
     if accounts.is_empty() && agent_keys.is_empty() {
         return;
     }
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        for (cache, keys) in agent_keys {
-            let vault = crate::account_session::keyring_vault(&cache);
-            for key in keys {
-                vault.delete(&key);
+        for key_id in agent_keys {
+            if let Err(error) = app_agents_state::agents::provider_keys::delete(&key_id) {
+                app_base::diagnostics::record(format!(
+                    "sign-out: key of an AI provider not removed: {error}"
+                ));
             }
         }
         for accounts in accounts {
@@ -1161,30 +1163,10 @@ mod tests {
     #[cfg(unix)]
     use super::remove_all;
     use super::{
-        account_paths, agent_api_keys, attempts, custom_session, is_account_entry, later_sign_in,
+        account_paths, attempts, custom_session, is_account_entry, later_sign_in,
         leftover_profiles, parse_marker, remove, split_leftover, successor_session_present,
     };
     use std::path::{Path, PathBuf};
-
-    /// Regression: the API keys of agents stayed in the OS keyring after a sign-out.
-    #[test]
-    fn a_sign_out_finds_the_api_keys_of_agents_in_every_cache() {
-        let folder = tempfile::tempdir().unwrap();
-        let cache = folder.path().join("cache.sqlite3");
-        let mut settings = agents::AgentSettings::default();
-        settings.agents.push(agents::AgentProfile {
-            id: "mine".to_owned(),
-            ..agents::AgentProfile::ollama()
-        });
-        let store = store::Store::open(&cache).unwrap();
-        crate::agents::store::save_settings(&store, &settings);
-        drop(store);
-        drop(store::Store::open(&folder.path().join("cache-t1.sqlite3")).unwrap());
-        let found = agent_api_keys(&account_paths(folder.path()));
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].0, cache);
-        assert!(found[0].1.contains(&"agents/mine/api-key".to_owned()));
-    }
 
     #[test]
     fn counts_the_starts_that_tried() {

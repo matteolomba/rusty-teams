@@ -1,9 +1,17 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 
 pub const BOT_MRI_PREFIX: &str = "28:";
 pub const UNKNOWN_USER_NAME: &str = "Unknown User";
+
+/// The services put `orgid:<id>` where a name belongs when they could not look the person up.
+pub const UNRESOLVED_NAME_PREFIX: &str = "orgid:";
+
+/// The name the services sent, unless it is only the id of the person.
+pub fn resolved_name(name: Option<String>) -> Option<String> {
+    name.filter(|name| !name.trim_start().starts_with(UNRESOLVED_NAME_PREFIX))
+}
 
 pub fn is_bot_id(user_id: &str) -> bool {
     user_id.starts_with(BOT_MRI_PREFIX)
@@ -33,6 +41,10 @@ pub struct ChatRecord {
     pub unread: bool,
     pub muted: bool,
     pub members: Vec<MemberRecord>,
+    /// Agents and bots in the chat, kept beside the people so counts, titles,
+    /// presence and read receipts only ever see people. A 1:1 bot chat keeps its
+    /// bot in `members`, as before.
+    pub bots: Vec<MemberRecord>,
     pub last_message_preview: Option<String>,
     pub last_message_sender_id: Option<String>,
     pub last_message_sender_name: Option<String>,
@@ -47,6 +59,9 @@ pub struct ChatRecord {
     pub picture_url: Option<String>,
     /// Not stored: whether `picture_url` came from a source that says so, so `None` clears the stored picture.
     pub picture_known: bool,
+    /// Whether a message can have a thread in this chat. `None`: the source does not say, and what
+    /// is stored stays.
+    pub threaded: Option<bool>,
     /// Not stored: `last_read_at` and `unread` are the server's read state, so they replace the
     /// stored ones; no `last_read_at` then means never read. Without it the later of the stored
     /// and the given read time counts.
@@ -153,6 +168,9 @@ pub struct MessageRecord {
     pub subject: Option<String>,
     pub call_event_json: Option<String>,
     pub importance: MessageImportance,
+    /// Set on a message that arrives with word that it was also sent to the chat. Not set on a
+    /// record read back: [`crate::Store::shared_reply_ids`] has them.
+    pub shared_in_main: bool,
 }
 
 impl MessageRecord {
@@ -340,6 +358,7 @@ pub struct ChannelLayoutRecord {
     pub notifications: ChannelNotifications,
     pub substrate_group_id: Option<String>,
     pub threaded: bool,
+    pub external_members: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -367,6 +386,19 @@ pub struct TeamLayoutRecord {
 pub struct Sidebar {
     pub chats: Vec<ChatRecord>,
     pub teams: Vec<SidebarTeam>,
+}
+
+impl Sidebar {
+    /// Every channel once: a shared channel is listed under several teams, and counts under the
+    /// first one that is not hidden.
+    pub fn channels_once(&self) -> impl Iterator<Item = (&SidebarTeam, &ChannelRecord)> {
+        let mut seen = HashSet::new();
+        let shown = self.teams.iter().filter(|team| !team.hidden);
+        let hidden = self.teams.iter().filter(|team| team.hidden);
+        (shown.chain(hidden))
+            .flat_map(|team| team.channels.iter().map(move |channel| (team, channel)))
+            .filter(move |(_, channel)| seen.insert(channel.id.as_str()))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -512,6 +544,10 @@ pub struct AgentProposalRecord {
     pub send_at: Option<DateTime<Utc>>,
     /// The message to forward, by conversation and message id. The text is the comment to it.
     pub forward: Option<(String, String)>,
+    /// Multi-message draft (1..=3 messages) sent one by one with typing pauses.
+    pub messages: Vec<String>,
+    pub importance: MessageImportance,
+    pub gif: Option<GifRecord>,
     pub mentions: Vec<AgentProposalMention>,
     pub images: Vec<AttachmentImage>,
     pub agent: Option<String>,
@@ -520,6 +556,15 @@ pub struct AgentProposalRecord {
     pub created_at: DateTime<Utc>,
     pub state: String,
     pub resolved_at: Option<DateTime<Utc>>,
+}
+
+/// A GIF of the picker. A message only has its address.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GifRecord {
+    pub url: String,
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -11,7 +11,9 @@ use session::{App, Session};
 use super::cookie_fetch::PERSONAL_COOKIE_FETCH;
 use super::presence::mri_for_user_id;
 use super::protocol::{PersonalOperation, PersonalProtocol};
-use crate::ams::{AmsImage, upload_allowance, uploaded_object_id};
+use crate::ams::{
+    AmsImage, IMAGE_UPLOAD, UploadKind, VOICE_UPLOAD, upload_allowance, uploaded_object_id,
+};
 use crate::error::{Error, Result};
 use crate::links::{
     LinkImage, fetch_image_view, hosted_content_image_url, is_ams_object_url, is_link_image_url,
@@ -138,22 +140,60 @@ pub async fn download_avatar(session: &Session, user_id: &str) -> Result<LinkIma
     }
 }
 
+/// Fetches a personal user's display name from the middle-tier user profile endpoint.
+/// For bare user ids (without an MRI prefix), tries `8:live:{id}` first and falls back to
+/// legacy Skype `8:{id}`. Returns `Ok(None)` only when no profile or display name exists;
+/// transient errors propagate so callers can retry later.
+pub async fn fetch_display_name(session: &Session, user_id: &str) -> Result<Option<String>> {
+    let primary = mri_for_user_id(user_id);
+    let legacy = (!user_id.contains(':'))
+        .then(|| format!("8:{user_id}"))
+        .filter(|legacy| *legacy != primary);
+    let mut profile_error = None;
+    for mri in std::iter::once(primary).chain(legacy) {
+        match profile_body(session, &mri).await {
+            Ok(Some(body)) => {
+                if let Some(name) = display_name_of(&body)
+                    .filter(|name| !name.eq_ignore_ascii_case("Unknown User") && name != "?")
+                {
+                    return Ok(Some(name));
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                profile_error.get_or_insert(error);
+            }
+        }
+    }
+    match profile_error {
+        Some(error) => Err(error),
+        None => Ok(None),
+    }
+}
+
 /// The picture address in the person's profile. `None` without a profile or picture.
 async fn profile_image_uri(session: &Session, mri: &str) -> Result<Option<String>> {
+    Ok(profile_body(session, mri)
+        .await?
+        .as_ref()
+        .and_then(image_uri_of))
+}
+
+async fn profile_body(session: &Session, mri: &str) -> Result<Option<Value>> {
     let args = json!({
         "url": format!("{}/", user_url(mri)),
         "method": "GET",
         "headers": {},
     });
     let answer = session
-        .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args, false)
+        .run_page_script(App::Personal, &PERSONAL_COOKIE_FETCH, &args, false)
         .await?;
     let answer = skype_fetch_answer(answer);
     if matches!(answer.status, 400 | 404) {
         return Ok(None);
     }
     ensure_success(&answer)?;
-    Ok(image_uri_of(&answer.body))
+    Ok(Some(answer.body))
 }
 
 fn image_uri_of(body: &Value) -> Option<String> {
@@ -161,6 +201,22 @@ fn image_uri_of(body: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|uri| !uri.is_empty())
         .map(str::to_owned)
+}
+
+fn display_name_of(body: &Value) -> Option<String> {
+    [
+        "/value/displayName",
+        "/value/profile/displayName",
+        "/displayName",
+    ]
+    .iter()
+    .find_map(|pointer| {
+        body.pointer(pointer)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    })
 }
 
 async fn download_avatar_mri(
@@ -178,7 +234,7 @@ async fn download_avatar_mri(
     });
     fetch_image_view(&target, || async {
         let answer = session
-            .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args, false)
+            .run_page_script(App::Personal, &PERSONAL_COOKIE_FETCH, &args, false)
             .await?;
         Ok(skype_fetch_answer(answer))
     })
@@ -202,7 +258,7 @@ pub async fn download_image(session: &Session, url: &str) -> Result<LinkImage> {
     });
     fetch_image_view(&target, || async {
         let answer = session
-            .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args, false)
+            .run_page_script(App::Personal, &PERSONAL_COOKIE_FETCH, &args, false)
             .await?;
         Ok(skype_fetch_answer(answer))
     })
@@ -231,7 +287,7 @@ pub async fn download_file(session: &Session, url: &str) -> Result<Vec<u8>> {
         .with_independent_page_queue()
         .run_page_script_allowing(
             App::Personal,
-            PERSONAL_COOKIE_FETCH,
+            &PERSONAL_COOKIE_FETCH,
             &args,
             FILE_DOWNLOAD_ALLOWANCE,
             false,
@@ -252,10 +308,31 @@ fn decode_file_bytes(body: &Value) -> Result<Vec<u8>> {
         .map_err(|error| Error::UnexpectedAnswer(error.to_string()))
 }
 
-/// Uploads an inline image that the members of `conversation_id` can read. The page script takes
-/// the AMS host from the account's authz answer and keeps the SkypeToken in the page.
+/// Uploads an inline image that the members of `conversation_id` can read.
 pub async fn upload_image(
     session: &Session,
+    conversation_id: &str,
+    bytes: &[u8],
+    filename: &str,
+) -> Result<AmsImage> {
+    upload(session, IMAGE_UPLOAD, conversation_id, bytes, filename).await
+}
+
+/// The recording of a voice message, for the members of `conversation_id`.
+pub async fn upload_voice(
+    session: &Session,
+    conversation_id: &str,
+    bytes: &[u8],
+    filename: &str,
+) -> Result<AmsImage> {
+    upload(session, VOICE_UPLOAD, conversation_id, bytes, filename).await
+}
+
+/// The page script takes the AMS host from the account's authz answer and keeps the SkypeToken in
+/// the page.
+async fn upload(
+    session: &Session,
+    kind: UploadKind,
     conversation_id: &str,
     bytes: &[u8],
     filename: &str,
@@ -265,15 +342,19 @@ pub async fn upload_image(
         "upload": {
             "conversationId": conversation_id,
             "filename": filename,
+            "object": kind.object,
+            "content": kind.content,
             "base64": STANDARD.encode(bytes),
         },
+        // A little less than the caller below waits, so the page's own answer arrives.
+        "timeoutMs": (Duration::from_secs(55) + upload_allowance(bytes)).as_millis() as u64,
     });
     // A large upload can take minutes; on the shared queue it would hold up sync.
     let answer = session
         .with_independent_page_queue()
         .run_page_script_allowing(
             App::Personal,
-            PERSONAL_COOKIE_FETCH,
+            &PERSONAL_COOKIE_FETCH,
             &args,
             upload_allowance(bytes),
             true,
@@ -281,14 +362,20 @@ pub async fn upload_image(
         .await?;
     let answer = skype_fetch_answer(answer);
     ensure_success(&answer)?;
-    uploaded_image(&answer.body)
+    uploaded(kind, &answer.body)
 }
 
-/// Personal messages point at the `imgo` view on the account's own AMS host.
-fn uploaded_image(body: &Value) -> Result<AmsImage> {
+/// Personal messages point at a view on the account's own AMS host.
+fn uploaded(kind: UploadKind, body: &Value) -> Result<AmsImage> {
     let object_id = uploaded_object_id(body)?;
     let base = body.get("base").and_then(Value::as_str).unwrap_or_default();
-    let url = trusted_ams_image_url(&format!("{base}/v1/objects/{object_id}/views/imgo"))
+    let view = if kind == VOICE_UPLOAD {
+        "audio"
+    } else {
+        "imgo"
+    };
+    let url = format!("{base}/v1/objects/{object_id}/views/{view}");
+    let url = trusted_ams_image_url(&url)
         .ok_or_else(|| Error::UnexpectedAnswer("ams upload has no trusted host".into()))?;
     Ok(AmsImage {
         object_id,
@@ -299,6 +386,28 @@ fn uploaded_image(body: &Value) -> Result<AmsImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_name_of_checks_pointers_and_trims() {
+        assert_eq!(
+            display_name_of(&json!({ "value": { "displayName": "  Peer One  " } })).as_deref(),
+            Some("Peer One")
+        );
+        assert_eq!(
+            display_name_of(&json!({ "value": { "profile": { "displayName": "Peer Two" } } }))
+                .as_deref(),
+            Some("Peer Two")
+        );
+        assert_eq!(
+            display_name_of(&json!({ "displayName": "Peer Three" })).as_deref(),
+            Some("Peer Three")
+        );
+        assert_eq!(
+            display_name_of(&json!({ "value": { "displayName": "   " } })),
+            None
+        );
+        assert_eq!(display_name_of(&json!({})), None);
+    }
 
     #[test]
     fn the_profile_names_the_picture_to_load() {
@@ -315,10 +424,13 @@ mod tests {
 
     #[test]
     fn an_uploaded_image_points_at_the_accounts_own_ams_host() {
-        let image = uploaded_image(&json!({
-            "id": "0-weu-d1-abc",
-            "base": "https://us-api.asm.skype.com",
-        }))
+        let image = uploaded(
+            IMAGE_UPLOAD,
+            &json!({
+                "id": "0-weu-d1-abc",
+                "base": "https://us-api.asm.skype.com",
+            }),
+        )
         .unwrap();
         assert_eq!(image.object_id, "0-weu-d1-abc");
         assert_eq!(
@@ -339,7 +451,7 @@ mod tests {
             json!({"id": "0-a", "base": "http://us-api.asm.skype.com"}),
             json!({"id": "../x", "base": "https://us-api.asm.skype.com"}),
         ] {
-            assert!(uploaded_image(&body).is_err(), "{body}");
+            assert!(uploaded(IMAGE_UPLOAD, &body).is_err(), "{body}");
         }
     }
 

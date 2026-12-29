@@ -290,6 +290,106 @@ enum Outcome {
 }
 
 #[tokio::test]
+async fn banner_roster_uses_only_the_running_owner_and_leaves_after_prejoin() {
+    let tab = Arc::new(MeetingTab::default());
+    let (engine, _events, _stop) = demo_engine(tab.clone()).await;
+    let Plan::Outgoing(CallSpec::Meeting(mut target)) = demo_meeting() else {
+        unreachable!()
+    };
+    target.message_id = Some("4321".into());
+    let owner = "https://teams.microsoft.com/epconv/running";
+    let (updates, mut banner) = tokio::sync::watch::channel(Arc::default());
+    let follow = engine.watch_attendance(
+        &target,
+        crate::call::prejoin::RosterSource::Banner(owner.into(), tokio::sync::watch::channel(()).0),
+        updates,
+        |_| {},
+    );
+    let check = async {
+        banner.changed().await.unwrap();
+        let prejoin = banner.clone();
+        drop(banner);
+        assert_eq!(prejoin.borrow().count, 1);
+        assert!(
+            !tab.requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|r| r.contains(LEAVE))
+        );
+        drop(prejoin);
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(follow, check);
+    })
+    .await
+    .unwrap();
+    let requests = tab.requests.lock().unwrap();
+    let posts: Vec<_> = requests.iter().filter(|r| r.contains("/epconv")).collect();
+    assert_eq!(posts.len(), 1);
+    assert!(posts[0].contains(owner) && posts[0].contains("4321"));
+    assert!(!posts[0].contains("callInvitation"));
+    assert_eq!(requests.iter().filter(|r| r.contains(LEAVE)).count(), 1);
+}
+
+#[tokio::test]
+async fn banner_roster_never_falls_back_to_creating_a_conversation() {
+    let tab = Arc::new(MeetingTab::default());
+    let (engine, _events, _stop) = demo_engine(tab.clone()).await;
+    let Plan::Outgoing(CallSpec::Meeting(target)) = demo_meeting() else {
+        unreachable!()
+    };
+    let owner = "https://teams.microsoft.com/conv/stale-owner";
+    let (updates, _banner) = tokio::sync::watch::channel(Arc::default());
+    let (permit, prejoin) = tokio::sync::watch::channel(());
+    drop(prejoin);
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        engine.watch_attendance(
+            &target,
+            crate::call::prejoin::RosterSource::Banner(owner.into(), permit),
+            updates,
+            |_| {},
+        ),
+    )
+    .await
+    .unwrap();
+    let requests = tab.requests.lock().unwrap();
+    assert!(requests.iter().any(|r| r.contains(owner)));
+    assert!(!requests.iter().any(|r| r.contains("/epconv")));
+}
+
+#[tokio::test]
+async fn banner_roster_can_recover_a_failed_owner_during_explicit_prejoin() {
+    let tab = Arc::new(MeetingTab::default());
+    let (engine, _events, _stop) = demo_engine(tab.clone()).await;
+    let Plan::Outgoing(CallSpec::Meeting(target)) = demo_meeting() else {
+        unreachable!()
+    };
+    let owner = "https://teams.microsoft.com/conv/stale-owner";
+    let (permit, _prejoin) = tokio::sync::watch::channel(());
+    let (updates, mut attendance) = tokio::sync::watch::channel(Arc::default());
+    let follow = engine.watch_attendance(
+        &target,
+        crate::call::prejoin::RosterSource::Banner(owner.into(), permit),
+        updates,
+        |_| {},
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(follow, async {
+            attendance.changed().await.unwrap();
+            assert_eq!(attendance.borrow().count, 1);
+            drop(attendance);
+        });
+    })
+    .await
+    .unwrap();
+    let requests = tab.requests.lock().unwrap();
+    assert!(requests.iter().any(|r| r.contains(owner)));
+    assert_eq!(requests.iter().filter(|r| r.contains("/epconv")).count(), 1);
+}
+
+#[tokio::test]
 async fn prejoin_reconnect_refreshes_attendance_on_the_same_subscription() {
     let tab = Arc::new(MeetingTab {
         preview: true,
@@ -325,7 +425,12 @@ async fn prejoin_reconnect_refreshes_attendance_on_the_same_subscription() {
         meeting_data: None,
     };
     let (updates, mut attendance) = tokio::sync::watch::channel(Arc::default());
-    let follow = engine.watch_prejoin(&target, None, updates, |_| {});
+    let follow = engine.watch_attendance(
+        &target,
+        crate::call::prejoin::RosterSource::Prejoin(None),
+        updates,
+        |_| {},
+    );
     let check = async {
         attendance.changed().await.unwrap();
         assert_eq!(attendance.borrow().count, 1);
@@ -4135,6 +4240,17 @@ async fn a_late_resume_answer_does_not_open_a_call_parked_for_a_switch() {
 
 #[tokio::test]
 async fn direct_hold_for_switch_cancel_before_remote_set_clears_hold() {
+    hold_and_resume_before_remote_set(CallCommand::HoldForSwitch).await;
+}
+
+#[tokio::test]
+async fn direct_hold_before_remote_set_waits_until_it_is_resumed() {
+    hold_and_resume_before_remote_set(CallCommand::Hold(true)).await;
+}
+
+async fn hold_and_resume_before_remote_set(hold: CallCommand) {
+    let for_switch = matches!(hold, CallCommand::HoldForSwitch);
+    let mut hold = Some(hold);
     let tab = Arc::new(MeetingTab::default());
     let session = Session::with_transport(
         tab,
@@ -4194,20 +4310,27 @@ async fn direct_hold_for_switch_cancel_before_remote_set_clears_hold() {
             0 => {
                 make_direct(s);
                 s.remote_set = false;
-                commands.send(CallCommand::HoldForSwitch).unwrap();
+                commands.send(hold.take().unwrap()).unwrap();
+                // Handled after the hold, so its answer shows that the hold is through.
+                commands.send(CallCommand::Mute(MuteCommand::Mute)).unwrap();
                 phase = 1;
             }
-            1 if updates.contains(&CallUpdate::HeldForSwitch) => {
+            1 if updates
+                .iter()
+                .any(|update| matches!(update, CallUpdate::Muted(true))) =>
+            {
                 assert!(!s.remote_set);
-                assert!(s.switch_held);
+                assert_eq!(s.switch_held, for_switch);
+                assert_eq!(updates.contains(&CallUpdate::HeldForSwitch), for_switch);
+                assert!(!updates.contains(&CallUpdate::Hold(HoldState::Active)));
                 assert_eq!(s.hold_requested, Some(true));
                 commands.send(CallCommand::Hold(false)).unwrap();
                 phase = 2;
             }
-            2 if !s.switch_held => {
+            2 if updates.contains(&CallUpdate::Hold(HoldState::Active)) => {
                 assert!(!s.remote_set);
                 assert_eq!(s.hold_requested, None);
-                assert!(updates.contains(&CallUpdate::Hold(HoldState::Active)));
+                assert!(!s.switch_held);
                 finished = true;
                 let _ = commands.send(CallCommand::Hangup);
             }

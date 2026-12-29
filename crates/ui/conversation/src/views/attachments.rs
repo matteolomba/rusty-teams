@@ -12,15 +12,17 @@ use teams_core::{FileCard, FileKind, ImageRef, external_image_url};
 
 use super::image_menu::{ImageShare, with_image_menu};
 use super::widgets::{icon, menu_icon, symbol};
-use crate::app_state::open_file;
+use crate::app_state::WebViewProfile;
 use crate::data::Directory;
+use crate::documents::open_file;
 use crate::downloads::{self, DownloadState};
 use crate::format;
 use crate::inline_video;
 use crate::remote_image;
 use crate::render::link_menu::fill_link_menu;
 use crate::render::{
-    Block, render_blocks_in_full, render_blocks_with_images, render_table, table_images,
+    Block, TableLayout, render_blocks_in_full, render_blocks_with_images, render_table_with_layout,
+    table_images,
 };
 use crate::rows::LocalImage;
 use crate::theme;
@@ -61,6 +63,8 @@ pub struct FileActions {
     pub states: Vec<Option<DownloadState>>,
     pub activate: FileActivate,
     pub preview: FilePreview,
+    /// The account's profile for the video player, Windows only.
+    pub video: Option<WebViewProfile>,
 }
 
 pub fn fit_image(size: Option<(u32, u32)>) -> (f32, f32) {
@@ -169,7 +173,11 @@ fn image_view(
                 div()
                     .text_size(theme::text_caption())
                     .text_color(theme::text_muted())
-                    .child(tr("attachments.loading_image")),
+                    .child(tr(if directory.image_failed(&image.url) {
+                        "image_viewer.unavailable"
+                    } else {
+                        "attachments.loading_image"
+                    })),
             )
             .into_any_element();
     };
@@ -267,7 +275,12 @@ fn save_button(
     }
 }
 
-fn file_preview(card: &FileCard, id: &str, directory: &Directory) -> Option<Stateful<Div>> {
+fn file_preview(
+    card: &FileCard,
+    id: &str,
+    directory: &Directory,
+    video: Option<WebViewProfile>,
+) -> Option<Stateful<Div>> {
     let image = card.preview().and_then(|preview| {
         directory
             .image(&preview.url)
@@ -305,7 +318,9 @@ fn file_preview(card: &FileCard, id: &str, directory: &Directory) -> Option<Stat
         frame
             .child(inline_video::slot(player_key))
             .on_click(move |_, window, cx| {
-                if inline_video::play(play_key.clone(), &content_url, window, cx) {
+                if let Some(profile) = &video
+                    && inline_video::play(profile, play_key.clone(), &content_url, window, cx)
+                {
                     cx.stop_propagation();
                 }
             })
@@ -361,6 +376,7 @@ fn file_view(
 ) -> AnyElement {
     let badge = file_badge(card.kind, FILE_BADGE_SIZE);
     let url = card.open_url.clone();
+    let name = card.name.clone();
     let preview_file = actions.map(|actions| actions.preview.clone());
     let state = actions
         .and_then(|actions| actions.states.get(index))
@@ -373,7 +389,8 @@ fn file_view(
     let download = actions
         .filter(|_| card.kind != FileKind::Loop)
         .map(|actions| actions.activate.clone());
-    let preview = file_preview(card, &id, directory);
+    let video = actions.and_then(|actions| actions.video.clone());
+    let preview = file_preview(card, &id, directory, video);
     let loop_body = directory
         .loops
         .get(&card.open_url)
@@ -448,7 +465,7 @@ fn file_view(
                 .as_ref()
                 .is_some_and(|preview| preview(index, window, cx))
             {
-                open_file(&url, cx)
+                open_file(&url, &name, cx)
             }
         })
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -572,6 +589,35 @@ pub fn message_body_with_trailing_room(
     open_image: Option<&ImageActions>,
     cx: &App,
 ) -> Vec<AnyElement> {
+    message_body_with_table_layouts(
+        blocks,
+        images,
+        local_images,
+        sent_previews,
+        id,
+        own,
+        trailing_room,
+        &[],
+        directory,
+        open_image,
+        cx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn message_body_with_table_layouts(
+    blocks: &[Block],
+    images: &[ImageRef],
+    local_images: &[LocalImage],
+    sent_previews: &[LocalImage],
+    id: &str,
+    own: bool,
+    trailing_room: Option<usize>,
+    table_layouts: &[Option<TableLayout>],
+    directory: &Directory,
+    open_image: Option<&ImageActions>,
+    cx: &App,
+) -> Vec<AnyElement> {
     let placed_view = |url: &str, key: &str| -> Option<AnyElement> {
         match placement(url, images, local_images.len())? {
             Placement::Remote(position) => Some(image_view(
@@ -587,7 +633,16 @@ pub fn message_body_with_trailing_room(
             )),
         }
     };
-    if !blocks.iter().any(draws_images) {
+    let needs_split = |index: usize, block: &Block| {
+        draws_images(block)
+            || (matches!(block, Block::Table { .. })
+                && table_layouts.get(index).and_then(Option::as_ref).is_some())
+    };
+    if !blocks
+        .iter()
+        .enumerate()
+        .any(|(index, block)| needs_split(index, block))
+    {
         return vec![render_blocks_with_images(
             blocks,
             id,
@@ -613,7 +668,7 @@ pub fn message_body_with_trailing_room(
         }
     };
     for (index, block) in blocks.iter().enumerate() {
-        if !draws_images(block) {
+        if !needs_split(index, block) {
             continue;
         }
         render_run(run_start, index, None, &mut elements);
@@ -622,12 +677,13 @@ pub fn message_body_with_trailing_room(
             Block::Image { url } => elements.extend(placed_view(url, id)),
             Block::Table { header, rows } => {
                 let table_id = format!("{id}-table-{index}");
-                elements.push(render_table(
+                elements.push(render_table_with_layout(
                     *header,
                     rows,
                     &table_id,
                     own,
                     false,
+                    table_layouts.get(index).and_then(Option::as_ref),
                     cx,
                     &|url| {
                         let width =

@@ -14,11 +14,8 @@ use chatsvc::{
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
-pub async fn add_ics_subscription(
-    accounts: &mut CalendarAccounts,
-    url: &str,
-    summary: &str,
-) -> Result<String, String> {
+/// Checks the address. The caller stores the subscription.
+pub async fn new_ics_subscription(url: &str, summary: &str) -> Result<IcsSubscription, String> {
     let url = normalize_ics_url(url)?;
     // Smoke-fetch once so a bad URL fails at connect time.
     let _ = fetch_one(
@@ -29,9 +26,8 @@ pub async fn add_ics_subscription(
         Utc::now() + chrono::Duration::days(1),
     )
     .await?;
-    let id = Uuid::new_v4().to_string();
-    accounts.ics_subscriptions.push(IcsSubscription {
-        id: id.clone(),
+    Ok(IcsSubscription {
+        id: Uuid::new_v4().to_string(),
         url,
         summary: if summary.trim().is_empty() {
             "ICS".into()
@@ -39,8 +35,7 @@ pub async fn add_ics_subscription(
             summary.to_owned()
         },
         selected: true,
-    });
-    Ok(id)
+    })
 }
 
 /// Events plus per-subscription failure messages.
@@ -96,6 +91,11 @@ pub fn normalize_ics_url(url: &str) -> Result<String, String> {
     Ok(parsed.to_string())
 }
 
+/// Without the address: a private calendar link opens the calendar for everybody who has it.
+fn failure(error: reqwest::Error) -> String {
+    error.without_url().to_string()
+}
+
 async fn fetch_one(
     url: &str,
     account_id: &str,
@@ -107,11 +107,11 @@ async fn fetch_one(
         .timeout(REQUEST_TIMEOUT)
         .build()
         .map_err(|e| e.to_string())?;
-    let response = client.get(url).send().await.map_err(|e| e.to_string())?;
+    let response = client.get(url).send().await.map_err(failure)?;
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status()));
     }
-    let body = response.text().await.map_err(|e| e.to_string())?;
+    let body = response.text().await.map_err(failure)?;
     let parsed = parse_calendar(&body);
     let series_uids: HashSet<String> = parsed
         .iter()

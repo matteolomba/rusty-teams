@@ -234,7 +234,7 @@ pub struct Switcher {
 
 impl EventEmitter<SwitcherEvent> for Switcher {}
 
-fn chat_candidate(chat: &ChatRecord, me: Option<&Person>) -> (String, Candidate) {
+pub(super) fn chat_candidate(chat: &ChatRecord, me: Option<&Person>) -> (String, Candidate) {
     let title = chat_title(chat);
     (
         title.clone(),
@@ -282,21 +282,19 @@ pub fn candidates_from(state: &AppState) -> Vec<(String, Candidate)> {
         .chats
         .iter()
         .map(|chat| chat_candidate(chat, me));
-    let channels = state.sidebar.teams.iter().flat_map(|team| {
-        team.channels.iter().map(|channel| {
-            (
-                format!("{} / {}", team.team.name, channel.name),
-                Candidate {
-                    title: channel.name.clone(),
-                    subtitle: team.team.name.clone(),
-                    avatar: CandidateAvatar::Team {
-                        name: team.team.name.clone(),
-                        key: team.team.id.clone(),
-                    },
-                    selection: Selection::Channel(channel.id.clone()),
+    let channels = state.sidebar.channels_once().map(|(team, channel)| {
+        (
+            format!("{} / {}", team.team.name, channel.name),
+            Candidate {
+                title: channel.name.clone(),
+                subtitle: team.team.name.clone(),
+                avatar: CandidateAvatar::Team {
+                    name: team.team.name.clone(),
+                    key: team.team.id.clone(),
                 },
-            )
-        })
+                selection: Selection::Channel(channel.id.clone()),
+            },
+        )
     });
     chats.chain(channels).collect()
 }
@@ -561,6 +559,7 @@ impl Switcher {
             return;
         }
         let generation = self.generation;
+        let log = state.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SERVER_DEBOUNCE).await;
             let still_current = this
@@ -576,7 +575,7 @@ impl Switcher {
             let people = match receiver.await {
                 Ok(Ok(people)) => people,
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("search suggestions: {error}"));
+                    log.record(format!("search suggestions: {error}"));
                     return;
                 }
                 Err(_) => return,

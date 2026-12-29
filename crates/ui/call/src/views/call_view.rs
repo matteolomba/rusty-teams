@@ -17,6 +17,7 @@ use gpui_kit::*;
 
 use super::avatar::person_avatar;
 use super::call_banner::{banner_buttons, banner_text, call_banner};
+use super::call_breakout::breakout_button;
 use super::call_control_fold::{
     Foldable, FoldedControls, TITLE_RESERVE, fixed_controls_width, folded_for_width, in_more_menu,
     leave_width,
@@ -1345,6 +1346,13 @@ fn devices_menu(
         .min_w(px(MENU_WIDTH))
         .max_h(px(max_height))
         .scrollable(true)
+        .item(PopupMenuItem::label(tr("calls.chrome.speaker")));
+    for item in outputs {
+        popup = popup.item(item);
+    }
+    popup = popup
+        .item(speaker_volume_item(app, volume))
+        .separator()
         .item(PopupMenuItem::label(tr("calls.chrome.microphone")));
     if model.listen_only {
         popup = popup.item(PopupMenuItem::new(tr("calls.chrome.no_microphone")).disabled(true));
@@ -1358,14 +1366,7 @@ fn devices_menu(
     for item in mic_processing_items(app) {
         popup = popup.item(item);
     }
-    popup = popup
-        .item(music_mode_item(app))
-        .separator()
-        .item(PopupMenuItem::label(tr("calls.chrome.speaker")));
-    for item in outputs {
-        popup = popup.item(item);
-    }
-    popup.item(speaker_volume_item(app, volume))
+    popup.item(music_mode_item(app))
 }
 
 fn mic_menu_button(app: &Entity<AppState>, fullscreen: bool) -> impl IntoElement {
@@ -1596,6 +1597,9 @@ fn folded_controls(
         return FoldedControls::default();
     }
     let mut present = Vec::new();
+    if state.can_manage_breakout_rooms() {
+        present.push(Foldable::Rooms);
+    }
     if model.has_reaction_controls() {
         present.push(Foldable::Reactions);
     }
@@ -1628,6 +1632,7 @@ fn folded_controls(
         items,
         fullscreen,
         people_open: call.people_open,
+        rooms_open: state.breakout_panel.is_some(),
         chat_open: call.chat_open,
         chat_unread: state.call_chat_unread(),
     }
@@ -1712,6 +1717,7 @@ pub fn render_call_view(
 
     let shows_reactions = model.has_reaction_controls() && !folded.folds(Foldable::Reactions);
     let shows_chat = state.call_chat_target().is_some() && !folded.folds(Foldable::Chat);
+    let shows_rooms = state.can_manage_breakout_rooms() && !folded.folds(Foldable::Rooms);
     let shows_people = model.kind != CallKind::Test && !folded.folds(Foldable::People);
     let panels_and_reactions = h_flex()
         .gap(px(TOOL_GAP))
@@ -1724,6 +1730,9 @@ pub fn render_call_view(
         })
         .when(shows_people, |row| {
             row.child(people_button(app, model, call.people_open))
+        })
+        .when(shows_rooms, |row| {
+            row.child(breakout_button(app, state.breakout_panel.is_some()))
         });
     let stage_and_more = h_flex()
         .gap(px(TOOL_GAP))
@@ -1840,6 +1849,13 @@ pub fn render_call_view(
         .chain(
             call.transcript_open
                 .then(|| state.transcript_panel.clone())
+                .flatten()
+                .map(IntoElement::into_any_element),
+        )
+        .chain(
+            state
+                .can_manage_breakout_rooms()
+                .then(|| state.breakout_panel.clone())
                 .flatten()
                 .map(IntoElement::into_any_element),
         )

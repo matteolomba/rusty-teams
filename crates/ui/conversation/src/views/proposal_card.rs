@@ -8,10 +8,12 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{Draft, OBJECT_MARK};
+use teams_core::OBJECT_MARK;
 
 use crate::agent_api::{ProposalEntry, ProposalPicture, ProposalStatus, agent_label};
+use crate::emoji;
 use crate::i18n::{tr, tr_with};
+use crate::remote_image::{RemoteImage, RemoteKind, capped, image_source};
 use crate::render::render_blocks_in_full;
 use crate::theme;
 use crate::views::attachment_tray::{
@@ -48,6 +50,8 @@ const QUOTE_BAR_WIDTH: f32 = 2.;
 const THUMBNAIL_HEIGHT: f32 = 48.;
 const THUMBNAIL_MAX_WIDTH: f32 = 120.;
 const THUMBNAIL_RADIUS: f32 = 6.;
+const GIF_HEIGHT: f32 = 96.;
+const GIF_MAX_WIDTH: f32 = 240.;
 pub const PROPOSAL_CARD: &str = "shell/islands/main/proposal-card";
 /// The visible part of what will be sent, and all of it.
 pub const PROPOSAL_VIEW: &str = "shell/islands/main/proposal-card/view";
@@ -347,13 +351,37 @@ pub fn needs_upload(entry: &ProposalEntry, destination: Destination) -> bool {
     inline_flags(&entry.images, destination).contains(&false)
 }
 
+pub(crate) fn remote_gif(gif: &store::GifRecord) -> RemoteImage {
+    let (width, height) = capped(gif.width, gif.height);
+    RemoteImage {
+        kind: RemoteKind::Gif,
+        url: gif.url.clone(),
+        title: gif.title.clone(),
+        width,
+        height,
+    }
+}
+
+fn gif_preview(gif: &store::GifRecord) -> Div {
+    let width = GIF_HEIGHT * gif.width as f32 / gif.height.max(1) as f32;
+    div().child(
+        img(image_source(&gif.url))
+            .w(px(width.min(GIF_MAX_WIDTH)))
+            .h(px(GIF_HEIGHT))
+            .object_fit(ObjectFit::Contain)
+            .rounded(px(THUMBNAIL_RADIUS)),
+    )
+}
+
 /// Carries only the images the composer would send inline; `needs_upload` tells when others are left.
 pub fn outgoing_for(
     entry: &ProposalEntry,
     reply: Option<ReplyPreview>,
     destination: Destination,
+    custom_emoji: &[String],
 ) -> Outgoing {
     let flags = inline_flags(&entry.images, destination);
+    let gif = entry.proposal.gif.as_ref().map(remote_gif);
     let images: Vec<OutgoingImage> = entry
         .images
         .iter()
@@ -361,15 +389,18 @@ pub fn outgoing_for(
         .filter(|(_, inline)| **inline)
         .filter_map(|(picture, _)| inline_image(picture.name.clone(), picture.bytes.to_vec()))
         .map(OutgoingImage::Inline)
+        .chain(gif.map(OutgoingImage::Remote))
         .collect();
     let mut markdown = entry.proposal.text.trim().to_owned();
     for _ in &images {
-        markdown.push_str("\n\n");
+        if !markdown.is_empty() {
+            markdown.push_str("\n\n");
+        }
         markdown.push(OBJECT_MARK);
     }
     Outgoing {
         banner: None,
-        draft: Draft::from_markdown(&markdown),
+        draft: emoji::draft_from_markdown(&markdown, custom_emoji),
         subject: entry.proposal.subject.clone(),
         mentions: mentions(entry),
         replies: reply.into_iter().collect(),
@@ -377,7 +408,8 @@ pub fn outgoing_for(
         images,
         files: Vec::new(),
         link_preview: None,
-        importance: Default::default(),
+        importance: entry.proposal.importance,
+        share_in_main: false,
     }
 }
 
@@ -511,6 +543,13 @@ fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Opti
                 _ if entry.proposal.forward.is_some() => {
                     tr_with("proposal.proposes_forward", &[("agent", &agent)])
                 }
+                _ if !entry.proposal.messages.is_empty() => tr_with(
+                    "proposal.proposes_messages",
+                    &[
+                        ("agent", &agent),
+                        ("count", &entry.proposal.messages.len().to_string()),
+                    ],
+                ),
                 Some(_) => tr_with("proposal.proposes_post", &[("agent", &agent)]),
                 None => tr_with("proposal.proposes_reply", &[("agent", &agent)]),
             },
@@ -702,11 +741,36 @@ pub fn render(
         .text_size(theme::text_body())
         .line_height(px(BODY_LINE_HEIGHT))
         .when(stale, |draft| draft.opacity(0.6))
+        .children(super::message_row::importance_header(
+            entry.proposal.importance,
+            true,
+        ))
         .children(subject)
         .children(documents)
-        .when(!entry.proposal.text.is_empty(), |draft| {
-            draft.child(render_blocks_in_full(&entry.body, "proposal-body", cx))
+        .when(!entry.message_bodies.is_empty(), |draft| {
+            draft.children(
+                entry
+                    .message_bodies
+                    .iter()
+                    .enumerate()
+                    .map(|(index, blocks)| {
+                        let id = format!("proposal-body-{index}");
+                        v_flex()
+                            .w_full()
+                            .when(index > 0, |part| {
+                                part.pt(px(CARD_GAP))
+                                    .border_t_1()
+                                    .border_color(theme::border())
+                            })
+                            .child(render_blocks_in_full(blocks, &id, cx))
+                    }),
+            )
         })
+        .when(
+            entry.message_bodies.is_empty() && !entry.proposal.text.is_empty(),
+            |draft| draft.child(render_blocks_in_full(&entry.body, "proposal-body", cx)),
+        )
+        .children(entry.proposal.gif.as_ref().map(gif_preview))
         .when(!labels.is_empty(), |draft| {
             draft.tooltip(move |window, cx| {
                 Tooltip::new(tr_with(
@@ -916,13 +980,15 @@ mod tests {
 
     #[test]
     fn send_hands_images_and_mentions_to_the_outgoing_message() {
-        let entry = sample_entry(
+        let mut entry = sample_entry(
             "Thanks @Ada Example and @Bo",
             &[("u1", "Ada Example"), ("u2", "Bo")],
             &[sample_png(2, 0), sample_png(3, 0)],
         );
+        entry.proposal.importance = store::MessageImportance::High;
         assert!(!needs_upload(&entry, Destination::Chat));
-        let outgoing = outgoing_for(&entry, None, Destination::Chat);
+        let outgoing = outgoing_for(&entry, None, Destination::Chat, &[]);
+        assert_eq!(outgoing.extras().importance, Some("high"));
         assert_eq!(
             outgoing.mentions,
             [
@@ -949,10 +1015,24 @@ mod tests {
 
     #[test]
     fn a_proposal_without_extras_stays_plain_text() {
-        let outgoing = outgoing_for(&sample_entry("hello", &[], &[]), None, Destination::Chat);
+        let outgoing = outgoing_for(
+            &sample_entry("hello", &[], &[]),
+            None,
+            Destination::Chat,
+            &[],
+        );
         assert!(outgoing.mentions.is_empty());
         assert!(outgoing.images.is_empty());
         assert_eq!(outgoing.html(), "<p>hello</p>");
+    }
+
+    #[test]
+    fn emoji_codes_of_a_proposal_are_sent_as_emoji() {
+        let entry = sample_entry("done :team-party: :smile:", &[], &[]);
+        let custom = ["team-party;demo-party".to_owned()];
+        let html = outgoing_for(&entry, None, Destination::Chat, &custom).html();
+        assert!(html.contains("itemid=\"team-party;demo-party\""), "{html}");
+        assert!(!html.contains(":smile:"), "{html}");
     }
 
     #[test]
@@ -960,14 +1040,14 @@ mod tests {
         let big = || sample_png(2, TWO_MEGABYTES);
         let entry = sample_entry("two big ones", &[], &[big(), big()]);
         assert!(needs_upload(&entry, Destination::Channel));
-        let outgoing = outgoing_for(&entry, None, Destination::Channel);
+        let outgoing = outgoing_for(&entry, None, Destination::Channel, &[]);
         assert!(outgoing.images.is_empty());
         assert_eq!(picture_files(&entry).len(), 2);
 
         let mixed = sample_entry("mixed", &[], &[sample_png(2, 0), big(), sample_png(3, 0)]);
         assert!(needs_upload(&mixed, Destination::Channel));
         assert_eq!(
-            outgoing_for(&mixed, None, Destination::Channel)
+            outgoing_for(&mixed, None, Destination::Channel, &[])
                 .images
                 .len(),
             2
@@ -993,7 +1073,9 @@ mod tests {
         let entry = sample_entry("two big ones", &[], &[big(), big()]);
         assert!(!needs_upload(&entry, Destination::Chat));
         assert_eq!(
-            outgoing_for(&entry, None, Destination::Chat).images.len(),
+            outgoing_for(&entry, None, Destination::Chat, &[])
+                .images
+                .len(),
             2
         );
     }
@@ -1012,7 +1094,7 @@ mod tests {
         );
         assert!(needs_upload(&entry, Destination::Channel));
         assert_eq!(
-            outgoing_for(&entry, None, Destination::Channel)
+            outgoing_for(&entry, None, Destination::Channel, &[])
                 .images
                 .len(),
             2
@@ -1022,7 +1104,7 @@ mod tests {
     #[test]
     fn inline_images_go_back_into_the_tray_in_order() {
         let entry = sample_entry("look", &[], &[sample_png(2, 0), sample_png(3, 0)]);
-        let outgoing = outgoing_for(&entry, None, Destination::Chat);
+        let outgoing = outgoing_for(&entry, None, Destination::Chat, &[]);
         let mut tray = AttachmentTray::default();
         let ids = tray.restore(&outgoing.images, &outgoing.files);
         assert_eq!(ids.len(), 2);

@@ -62,6 +62,19 @@ fn startup_rows(center: &Entity<NotificationCenter>, cx: &App) -> [Stateful<Div>
     ]
 }
 
+fn teams_links_row(center: &Entity<NotificationCenter>, cx: &App) -> Stateful<Div> {
+    let on = center.read(cx).startup().teams_links;
+    let center = center.clone();
+    toggle_row(
+        "settings-teams-links",
+        tr("settings.general.teams_links"),
+        tr("settings.general.teams_links_detail"),
+        theme::text_muted(),
+        on,
+    )
+    .on_click(move |_, _, cx| center.update(cx, |center, cx| center.set_teams_links(!on, cx)))
+}
+
 pub fn render(
     center: &Entity<NotificationCenter>,
     app: &Entity<AppState>,
@@ -101,9 +114,12 @@ pub fn render(
         .when(app.read(cx).mode.capabilities().work_presence, |rows| {
             rows.child(away_after_row(app, cx))
         })
-        .when(cfg!(windows), |rows| rows.child(os_sso_row(app, cx)))
+        .when(cfg!(windows), |rows| {
+            rows.child(teams_links_row(center, cx))
+                .child(os_sso_row(app, cx))
+        })
         .children(external_browser_rows(app, sign_in_browser, cx))
-        .children(install_rows(cx))
+        .children(install_rows(center, cx))
         .children(update_rows(app, cx))
         .child(caption(tr("settings.caption.compose_box")))
         .child(account_select(
@@ -377,10 +393,10 @@ fn away_after_label(away_after: Option<Duration>) -> String {
 
 /// Linux only: the application menu install and the install question. A packaged app only gets
 /// the Remove of a copy installed before.
-fn install_rows(cx: &App) -> Vec<AnyElement> {
+fn install_rows(center: &Entity<NotificationCenter>, cx: &App) -> Vec<AnyElement> {
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = cx;
+        let _ = (center, cx);
         Vec::new()
     }
     #[cfg(target_os = "linux")]
@@ -421,9 +437,10 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
             );
         }
         if installation != Installation::NotInstalled {
+            let center = center.clone();
             buttons = buttons.child(
                 text_button("settings-install-remove", tr("install.remove"))
-                    .on_click(|_, _, cx| linux_install::remove(cx)),
+                    .on_click(move |_, _, cx| linux_install::remove(&center, cx)),
             );
         }
         let mut rows =

@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::future::Future;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -98,7 +100,32 @@ pub struct Meeting {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attendees: Vec<MeetingAttendee>,
+    /// The Teams options of a meeting the user organizes, by the names in [`MEETING_OPTIONS`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub options: BTreeMap<String, String>,
 }
+
+const ON_OFF: &[&str] = &["on", "off"];
+/// What `meeting set --option` can change, with the values each one takes.
+pub const MEETING_OPTIONS: [(&str, &[&str]); 7] = [
+    (
+        "lobby",
+        &[
+            "everyone",
+            "trusted",
+            "org",
+            "org-no-guests",
+            "invited",
+            "me",
+        ],
+    ),
+    ("present", &["everyone", "org", "me"]),
+    ("chat", &["on", "meeting", "off"]),
+    ("mic", ON_OFF),
+    ("camera", ON_OFF),
+    ("reactions", ON_OFF),
+    ("record", ON_OFF),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MeetingAttendee {
@@ -333,6 +360,8 @@ pub struct Invitation {
     /// The user organizes it, so there is nobody to answer.
     pub own: bool,
     pub cancelled: bool,
+    /// It has a Teams link, so it has options.
+    pub online: bool,
     /// Not an appointment of the user alone: deleting it as the organizer cancels it for others.
     pub meeting: bool,
 }
@@ -484,6 +513,11 @@ pub trait TeamsSource: Send + Sync + 'static {
     /// Fetches the newest messages of every conversation, and fails if one could not be fetched.
     fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()>;
 
+    /// Whether older messages than the stored ones can be loaded at all.
+    fn loads_older(&self) -> bool {
+        true
+    }
+
     /// Loads the next older page of a conversation into the store, as scrolling up does.
     fn load_older(&self, conversation_id: String) -> SourceFuture<'_, ()>;
 
@@ -497,6 +531,17 @@ pub trait TeamsSource: Send + Sync + 'static {
         _include_details: bool,
     ) -> SourceFuture<'_, Vec<Meeting>> {
         Box::pin(async { Err(SourceError::Unsupported("calendar")) })
+    }
+
+    /// [`TeamsSource::calendar`] with details, but complete ones only for the meetings at these
+    /// positions: they cost a request each.
+    fn calendar_page(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        _detailed: Range<usize>,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
+        self.calendar(start, end, true)
     }
 
     fn transcript<'a>(&'a self, _meeting_chat_id: &'a str) -> SourceFuture<'a, Transcript> {
@@ -519,6 +564,11 @@ pub trait TeamsSource: Send + Sync + 'static {
         _end: DateTime<Utc>,
     ) -> SourceFuture<'_, Vec<PersonAvailability>> {
         Box::pin(async { Err(SourceError::Unsupported("availability")) })
+    }
+
+    /// The GIFs the picker of the message box finds.
+    fn gifs(&self, _query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
+        Box::pin(async { Err(SourceError::Unsupported("gifs")) })
     }
 
     fn create_meeting(&self, _draft: MeetingDraft) -> SourceFuture<'_, CreatedMeeting> {

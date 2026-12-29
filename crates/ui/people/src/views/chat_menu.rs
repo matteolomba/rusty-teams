@@ -167,7 +167,8 @@ pub fn chat_menu(
         }),
     );
     popup = chat_notifications_submenu(popup, window, cx, context, target);
-    if agents::agents_mcp_enabled(cx) {
+    // Agents work with the home org only.
+    if agents::agents_mcp_enabled(cx) && context.state.read(cx).orgs.active_guest().is_none() {
         popup = agent_writing_submenu(popup, window, cx, &target.id);
     }
     let partner = (!target.is_group)

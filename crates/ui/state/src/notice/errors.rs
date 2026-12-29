@@ -56,6 +56,7 @@ pub fn describe_core(error: &teams_core::Error) -> String {
         },
         Error::PostedWithoutBanner => tr("errors.core.posted_without_banner"),
         Error::StaleOlderLink => tr("errors.core.stale_older_link"),
+        Error::NoAgentEntitlement => tr("errors.core.no_agent_entitlement"),
     }
 }
 
@@ -79,6 +80,7 @@ pub fn describe_chatsvc(error: &chatsvc::Error) -> String {
         Error::GifsDisabled => tr("errors.gifs_disabled"),
         Error::AccessDenied => tr("errors.chatsvc.access_denied"),
         Error::Decode(detail) => with_error("errors.chatsvc.decode", detail),
+        Error::NoAgentEntitlement => tr("errors.core.no_agent_entitlement"),
     }
 }
 
@@ -100,6 +102,7 @@ pub fn describe_graph(error: &graph::Error) -> String {
         }
         Error::SharingDenied(detail) => with_error("errors.graph.sharing_denied", detail),
         Error::LibraryItemChanged => tr("shared_tab.item_changed"),
+        Error::LibraryNameTaken => tr("shared_tab.name_conflict"),
         Error::LibraryMutationUnconfirmed => tr("shared_tab.change_unconfirmed"),
         Error::Download(detail) => with_error("errors.graph.download", detail),
     }
@@ -132,7 +135,6 @@ pub fn describe_store(error: &store::Error) -> String {
             "errors.store.data_directory",
             &[("path", path), ("error", &source.to_string())],
         ),
-        Error::Vault(detail) => with_error("errors.store.vault", detail),
         Error::NoDataDirectory => tr("errors.store.no_data_directory"),
         Error::SchemaTooNew { found, supported } => tr_with(
             "errors.store.schema_too_new",
@@ -144,6 +146,7 @@ pub fn describe_store(error: &store::Error) -> String {
         Error::ImageFiles(error) => with_error("errors.store.image_files", error),
         Error::GoogleCredentials => tr("errors.store.google_credentials"),
         Error::Poisoned => tr("errors.store.poisoned"),
+        Error::UploadLock => tr("errors.store.upload_lock"),
     }
 }
 

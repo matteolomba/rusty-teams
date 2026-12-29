@@ -3,6 +3,7 @@ use std::sync::atomic::AtomicBool;
 
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
+use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTags};
 use chatsvc::sound_settings::{SoundSettings, SoundSettingsClient};
 use chatsvc::substrate_search::{
     QueryRequest, QueryResults, SearchIdentity, SearchSession, SubstrateSearch, Suggestions,
@@ -14,25 +15,25 @@ use chatsvc::{
 };
 use chatsvc::{
     BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ChatPinbar, ConversationRef,
-    ConversationState, Conversations, DraftList, ForcedAvailability, ForwardResult, Gif, Gifs,
-    HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
+    ConversationState, Conversations, DraftList, EditChanges, ForcedAvailability, ForwardResult,
+    Gif, Gifs, HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
     LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
-    MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PostFollowState,
-    PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
-    SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers,
-    TranslateRequest, Translation, TranslationTrigger, Translator, WindowDirection,
-    WorkLocationKind,
+    MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PresenceLookup,
+    PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange, SavedMessage,
+    ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers, TranslateRequest,
+    Translation, TranslationTrigger, Translator, WindowDirection, WorkLocationKind,
 };
 use chrono::{DateTime, Utc};
 use graph::{
-    Channel, Chat, CloudFile, DriveEntry, DriveFolder, FolderDownloadOperation, Graph,
-    LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget, OutgoingMention, Photo,
-    Presence, QuickSite, Recipient, SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
+    Channel, Chat, CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FolderDownloadOperation,
+    Graph, IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
+    OutgoingMention, Photo, Presence, QuickSite, Recipient, ShareLinkScope, ShareLinkType,
+    SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
 use crate::library::FolderDownloadApiError;
-use crate::native::NativeChats;
+use crate::native::{NativeCache, NativeChats};
 use crate::profile::PersonProfile;
 
 pub const CHATSVC_CHAT_WRITES: bool = true;
@@ -76,8 +77,23 @@ pub trait Remote {
     async fn channel_roster(&self, _channel_id: &str) -> Result<Vec<Member>> {
         Err(Error::Unsupported("channel roster"))
     }
+    /// The names the directory knows, by user id.
+    async fn user_names(&self, _user_ids: &[String]) -> HashMap<String, String> {
+        HashMap::new()
+    }
     async fn joined_teams(&self) -> Result<Vec<Team>>;
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>>;
+    /// As [`Self::joined_teams`], with the teams the user only has shared channels of.
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(Vec::new())
+    }
+    /// Channels of other teams that are shared with each of the teams.
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        Ok(team_ids.iter().map(|_| Ok(Vec::new())).collect())
+    }
     /// The newest page of a chat, or with `older_link` the page behind a `next_link` of it.
     async fn chat_messages(
         &self,
@@ -139,11 +155,18 @@ pub trait Remote {
     ) -> Result<Message>;
     async fn post_chatsvc_message(
         &self,
+        client_message_id: Option<&str>,
         conversation: &ConversationRef,
         html: &str,
         display_name: &str,
         properties: &serde_json::Value,
     ) -> Result<String>;
+    /// The id of the chat message that was posted with `client_message_id`.
+    async fn find_posted(
+        &self,
+        conversation_id: &str,
+        client_message_id: &str,
+    ) -> Result<Option<String>>;
     /// Readable by the members of `conversation_id`; returns the object id and its full size url.
     async fn upload_ams_image(
         &self,
@@ -151,6 +174,15 @@ pub trait Remote {
         bytes: &[u8],
         filename: &str,
     ) -> Result<chatsvc::ams::AmsImage>;
+    /// The recording of a voice message, for the members of `conversation_id`.
+    async fn upload_ams_voice(
+        &self,
+        _conversation_id: &str,
+        _bytes: &[u8],
+        _filename: &str,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        Err(Error::Unsupported("a voice message"))
+    }
     async fn set_message_cards(
         &self,
         conversation: &ConversationRef,
@@ -227,6 +259,22 @@ pub trait Remote {
         Err(Error::Unsupported("team tag cards"))
     }
 
+    async fn tag_policy(&self) -> Result<TagPolicy> {
+        Err(Error::Unsupported("managing tags"))
+    }
+
+    async fn tags_to_manage(&self, _thread: &str) -> Result<TeamTags> {
+        Err(Error::Unsupported("managing tags"))
+    }
+
+    async fn tag_members(&self, _thread: &str, _tag_id: &str) -> Result<Vec<TagMember>> {
+        Err(Error::Unsupported("managing tags"))
+    }
+
+    async fn change_tag(&self, _thread: &str, _change: &TagChange) -> Result<TagOutcome> {
+        Err(Error::Unsupported("managing tags"))
+    }
+
     async fn channel_description(&self, _team_id: &str, _channel_id: &str) -> Result<String> {
         Err(Error::Unsupported("channel description"))
     }
@@ -281,6 +329,32 @@ pub trait Remote {
         Err(Error::Unsupported("changing a library item"))
     }
 
+    async fn set_library_folder_color(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _color: u8,
+    ) -> Result<()> {
+        Err(Error::Unsupported("changing the color of a folder"))
+    }
+
+    async fn move_library_item(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _destination: &DriveFolder,
+    ) -> Result<()> {
+        Err(Error::Unsupported("moving a library item"))
+    }
+
+    async fn copy_library_item(
+        &self,
+        _entry: &DriveEntry,
+        _destination: &DriveFolder,
+    ) -> Result<()> {
+        Err(Error::Unsupported("copying a library item"))
+    }
+
     async fn delete_library_file_guarded(
         &self,
         _parent: &DriveFolder,
@@ -288,6 +362,37 @@ pub trait Remote {
         _cancelled: &AtomicBool,
     ) -> Result<bool> {
         Err(Error::Unsupported("deleting library files"))
+    }
+
+    fn can_attempt_access_overview(&self) -> bool {
+        false
+    }
+    fn access_overview_guard(&self) -> Option<session::SessionEpochGuard> {
+        None
+    }
+
+    async fn library_access_overview(
+        &self,
+        _parent: &DriveFolder,
+        _listed: &DriveEntry,
+        _expected_key: (u64, u64),
+        _cancelled: &AtomicBool,
+    ) -> std::result::Result<session::LibraryAccessOverview, session::AccessOverviewError> {
+        Err(session::AccessOverviewError::Unsupported)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn mutate_library_permission(
+        &self,
+        _parent: &DriveFolder,
+        _listed: &DriveEntry,
+        _expected_key: (u64, u64),
+        _proof: session::PermissionMutationProof,
+        _change: session::PermissionChange,
+        _confirm_self: bool,
+        _cancelled: &AtomicBool,
+    ) -> session::PermissionMutationResult {
+        session::PermissionMutationResult::Refused(session::PermissionMutationRefusal::Unsupported)
     }
 
     fn can_attempt_folder_download(&self) -> bool {
@@ -311,8 +416,52 @@ pub trait Remote {
         Err(FolderDownloadApiError::Unsupported)
     }
 
-    async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
+    async fn create_folder(
+        &self,
+        _parent: &DriveFolder,
+        _name: &str,
+        _rename_on_conflict: bool,
+    ) -> Result<DriveEntry> {
         Err(Error::Unsupported("creating a folder"))
+    }
+
+    async fn library_item_versions(&self, _entry: &DriveEntry) -> Result<Vec<DriveItemVersion>> {
+        Err(Error::Unsupported("listing item versions"))
+    }
+
+    async fn library_item_version(
+        &self,
+        _drive_id: &str,
+        _item_id: &str,
+        _version_id: &str,
+    ) -> Result<DriveItemVersion> {
+        Err(Error::Unsupported("reading an item version"))
+    }
+
+    async fn restore_library_item_version(
+        &self,
+        _folder: &DriveFolder,
+        _entry: &DriveEntry,
+        _version_id: &str,
+    ) -> Result<()> {
+        Err(Error::Unsupported("restoring an item version"))
+    }
+
+    async fn create_library_sharing_link(
+        &self,
+        _entry: &DriveEntry,
+        _link_type: ShareLinkType,
+        _scope: ShareLinkScope,
+    ) -> Result<String> {
+        Err(Error::Unsupported("creating a sharing link"))
+    }
+
+    async fn find_folder_item(
+        &self,
+        _folder: &DriveFolder,
+        _file_name: &str,
+    ) -> Result<Option<DriveEntry>> {
+        Err(Error::Unsupported("checking a library item"))
     }
 
     async fn upload_file(
@@ -323,6 +472,27 @@ pub trait Remote {
         _progress: &(dyn Fn(u8) + Send + Sync),
     ) -> Result<UploadedFile> {
         Err(Error::Unsupported("a file upload"))
+    }
+
+    async fn upload_library_file(
+        &self,
+        _folder: &DriveFolder,
+        _file_name: &str,
+        _bytes: &[u8],
+        _rename_on_conflict: bool,
+        _progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Err(Error::Unsupported("a library file upload"))
+    }
+
+    async fn replace_library_file(
+        &self,
+        _folder: &DriveFolder,
+        _entry: &DriveEntry,
+        _bytes: &[u8],
+        _progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Err(Error::Unsupported("replacing a library file"))
     }
 
     async fn share_file(
@@ -494,14 +664,6 @@ pub trait Remote {
         Err(Error::Unsupported("following posts"))
     }
 
-    async fn post_follow_states(
-        &self,
-        _channel_id: &str,
-        _root_ids: &[String],
-    ) -> Result<HashMap<String, PostFollowState>> {
-        Err(Error::Unsupported("post follow states"))
-    }
-
     async fn list_call_logs(&self) -> Result<Vec<CallLogEntry>> {
         Err(Error::Unsupported("call history"))
     }
@@ -587,6 +749,10 @@ pub trait Remote {
         Err(Error::Unsupported("chat apps"))
     }
 
+    async fn remove_chat_agent(&self, _chat_id: &str, _bot_id: &str) -> Result<()> {
+        Err(Error::Unsupported("removing an agent"))
+    }
+
     async fn team_apps(&self, _team_thread_id: &str) -> Result<Vec<ChatApp>> {
         Err(Error::Unsupported("team apps"))
     }
@@ -614,6 +780,23 @@ pub trait Remote {
         _page_size: usize,
     ) -> Result<Vec<MessageEmotions>> {
         Err(Error::Unsupported("chat service reactions"))
+    }
+
+    /// The feed of a Threads channel as the Teams web client reads it: the ids of the replies that
+    /// were also sent to the channel (Graph does not tell) and the follow and read state of each
+    /// thread on the page.
+    async fn channel_feed(
+        &self,
+        _team_thread_id: &str,
+        _channel_id: &str,
+    ) -> Result<chatsvc::ChannelFeed> {
+        Err(Error::Unsupported("the channel feed"))
+    }
+
+    /// The follow and read state of the threads or posts of a channel that changed at or after
+    /// `since_ms` (`0`: all of them), as the Teams web client reads it.
+    async fn rc_list(&self, _channel_id: &str, _since_ms: i64) -> Result<chatsvc::RcList> {
+        Err(Error::Unsupported("the reply chain metadata list"))
     }
 
     async fn set_message_links(&self, _target: &MessageTarget, _links_json: &str) -> Result<()> {
@@ -699,6 +882,15 @@ pub trait Remote {
         Err(Error::Unsupported("sound settings"))
     }
 
+    /// The people whose status the user follows, on the account.
+    async fn followed_people(&self) -> Result<Vec<chatsvc::followed_people::FollowedContact>> {
+        Err(Error::Unsupported("followed people"))
+    }
+
+    async fn set_followed(&self, _user_id: &str, _tenant_id: &str, _follow: bool) -> Result<()> {
+        Err(Error::Unsupported("followed people"))
+    }
+
     async fn chat_settings(&self) -> Result<ChatSettingsDocument> {
         Err(Error::Unsupported("chat settings"))
     }
@@ -745,11 +937,6 @@ pub trait Remote {
     /// The tenant this session signs in to: a guest tenant when set, else the home tenant.
     async fn my_tenant_id(&self) -> Result<String> {
         Err(Error::Unsupported("tenant lookup"))
-    }
-
-    /// The guest tenant this session is scoped to; `None` is the home tenant.
-    fn guest_tenant(&self) -> Option<&str> {
-        None
     }
 
     async fn server_search_init(
@@ -822,9 +1009,18 @@ pub trait Remote {
     async fn cancel_scheduled(&self, _draft_id: &str) -> Result<()> {
         Err(Error::Unsupported("schedule send"))
     }
+
+    /// The roster and profile caches of the chat service lookups, when chats come from there.
+    fn native_cache(&self) -> Option<NativeCache> {
+        None
+    }
 }
 
 impl Remote for Graph {
+    fn native_cache(&self) -> Option<NativeCache> {
+        Some(NativeCache::of(self.session()))
+    }
+
     async fn me(&self) -> Result<User> {
         Ok(Graph::me(self).await?)
     }
@@ -850,6 +1046,10 @@ impl Remote for Graph {
         NativeChats::new(self.session()).members(chat_id).await
     }
 
+    async fn user_names(&self, user_ids: &[String]) -> HashMap<String, String> {
+        NativeChats::new(self.session()).user_names(user_ids).await
+    }
+
     async fn channel_roster(&self, channel_id: &str) -> Result<Vec<Member>> {
         NativeChats::new(self.session())
             .channel_members(channel_id)
@@ -862,6 +1062,21 @@ impl Remote for Graph {
 
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>> {
         let listings = Graph::channels_for_teams(self, team_ids).await?;
+        Ok(listings
+            .into_iter()
+            .map(|listing| listing.map_err(Into::into))
+            .collect())
+    }
+
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(Graph::associated_teams(self).await?)
+    }
+
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        let listings = Graph::incoming_channels_for_teams(self, team_ids).await?;
         Ok(listings
             .into_iter()
             .map(|listing| listing.map_err(Into::into))
@@ -981,13 +1196,25 @@ impl Remote for Graph {
 
     async fn post_chatsvc_message(
         &self,
+        client_message_id: Option<&str>,
         conversation: &ConversationRef,
         html: &str,
         display_name: &str,
         properties: &serde_json::Value,
     ) -> Result<String> {
+        let id = client_message_id.map_or_else(chatsvc::new_client_message_id, str::to_owned);
         Ok(Messages::new(self.session())
-            .post_message(conversation, html, display_name, properties)
+            .post_message_as(&id, conversation, html, display_name, properties)
+            .await?)
+    }
+
+    async fn find_posted(
+        &self,
+        conversation_id: &str,
+        client_message_id: &str,
+    ) -> Result<Option<String>> {
+        Ok(chatsvc::ChatListing::new(self.session())
+            .find_posted(conversation_id, client_message_id)
             .await?)
     }
 
@@ -999,6 +1226,17 @@ impl Remote for Graph {
     ) -> Result<chatsvc::ams::AmsImage> {
         Ok(chatsvc::ams::Ams::new(self.session())
             .upload_image(conversation_id, bytes, filename)
+            .await?)
+    }
+
+    async fn upload_ams_voice(
+        &self,
+        conversation_id: &str,
+        bytes: &[u8],
+        filename: &str,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        Ok(chatsvc::ams::Ams::new(self.session())
+            .upload_voice(conversation_id, bytes, filename)
             .await?)
     }
 
@@ -1178,14 +1416,22 @@ impl Remote for Graph {
                     crate::teams_quote::ORGID_PREFIX,
                 );
                 content.push_str(&extras.files_html());
+                let new_files = crate::chat_send::files_property(extras.new_files());
                 Ok(Messages::new(self.session())
-                    .edit_message_with_mentions(
+                    .edit_message_with(
                         &conversation,
                         target.message_id(),
                         &content,
-                        mentions_json.as_deref(),
-                        subject,
-                        qtd_msgs.as_deref(),
+                        &EditChanges {
+                            mentions: mentions_json.as_deref(),
+                            subject,
+                            qtd_msgs: qtd_msgs.as_deref(),
+                            importance: extras.importance.map(|importance| match importance {
+                                "normal" => "",
+                                marked => marked,
+                            }),
+                            new_files: new_files.as_array().map_or(&[], |files| files.as_slice()),
+                        },
                     )
                     .await?)
             }
@@ -1268,7 +1514,7 @@ impl Remote for Graph {
                 .await
             {
                 Ok(external) => {
-                    let found = crate::native::remember_external(self.session().tenant(), external);
+                    let found = NativeCache::of(self.session()).remember_external(external);
                     if let Some(error) = directory_error {
                         let matched: Vec<User> = found
                             .into_iter()
@@ -1305,6 +1551,24 @@ impl Remote for Graph {
 
     async fn team_tag_cards(&self, thread: &str) -> Result<Vec<chatsvc::pins::TagCard>> {
         Ok(Pins::new(self.session()).tag_cards(thread).await?)
+    }
+
+    async fn tag_policy(&self) -> Result<TagPolicy> {
+        Ok(Pins::new(self.session()).tag_policy().await?)
+    }
+
+    async fn tags_to_manage(&self, thread: &str) -> Result<TeamTags> {
+        Ok(Pins::new(self.session()).team_tags(thread).await?)
+    }
+
+    async fn tag_members(&self, thread: &str, tag_id: &str) -> Result<Vec<TagMember>> {
+        Ok(Pins::new(self.session())
+            .tag_members(thread, tag_id)
+            .await?)
+    }
+
+    async fn change_tag(&self, thread: &str, change: &TagChange) -> Result<TagOutcome> {
+        Ok(Pins::new(self.session()).change_tag(thread, change).await?)
     }
 
     async fn channel_description(&self, team_id: &str, channel_id: &str) -> Result<String> {
@@ -1357,6 +1621,28 @@ impl Remote for Graph {
         Ok(Graph::change_library_item(self, parent, entry, name).await?)
     }
 
+    async fn set_library_folder_color(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        color: u8,
+    ) -> Result<()> {
+        Ok(Graph::set_library_folder_color(self, parent, entry, color).await?)
+    }
+
+    async fn move_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        destination: &DriveFolder,
+    ) -> Result<()> {
+        Ok(Graph::move_library_item(self, parent, entry, destination).await?)
+    }
+
+    async fn copy_library_item(&self, entry: &DriveEntry, destination: &DriveFolder) -> Result<()> {
+        Ok(Graph::copy_library_item(self, entry, destination).await?)
+    }
+
     async fn delete_library_file_guarded(
         &self,
         parent: &DriveFolder,
@@ -1364,6 +1650,55 @@ impl Remote for Graph {
         cancelled: &AtomicBool,
     ) -> Result<bool> {
         Ok(Graph::delete_library_file_guarded(self, parent, entry, cancelled).await?)
+    }
+
+    fn can_attempt_access_overview(&self) -> bool {
+        self.session().is_native() && !self.session().is_revoked()
+    }
+
+    fn access_overview_guard(&self) -> Option<session::SessionEpochGuard> {
+        self.session().epoch_guard(self.session().cache_key())
+    }
+
+    async fn library_access_overview(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        expected_key: (u64, u64),
+        cancelled: &AtomicBool,
+    ) -> std::result::Result<session::LibraryAccessOverview, session::AccessOverviewError> {
+        if !self.can_attempt_access_overview() {
+            return Err(session::AccessOverviewError::Unsupported);
+        }
+        Graph::library_access_overview(self, parent, listed, expected_key, cancelled).await
+    }
+
+    async fn mutate_library_permission(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        expected_key: (u64, u64),
+        proof: session::PermissionMutationProof,
+        change: session::PermissionChange,
+        confirm_self: bool,
+        cancelled: &AtomicBool,
+    ) -> session::PermissionMutationResult {
+        if !self.can_attempt_access_overview() {
+            return session::PermissionMutationResult::Refused(
+                session::PermissionMutationRefusal::Unsupported,
+            );
+        }
+        Graph::mutate_library_permission(
+            self,
+            parent,
+            listed,
+            expected_key,
+            proof,
+            change,
+            confirm_self,
+            cancelled,
+        )
+        .await
     }
 
     fn can_attempt_folder_download(&self) -> bool {
@@ -1393,8 +1728,52 @@ impl Remote for Graph {
             .map_err(FolderDownloadApiError::Operation)
     }
 
-    async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
-        Ok(Graph::create_folder(self, parent, name).await?)
+    async fn create_folder(
+        &self,
+        parent: &DriveFolder,
+        name: &str,
+        rename_on_conflict: bool,
+    ) -> Result<DriveEntry> {
+        Ok(Graph::create_folder(self, parent, name, rename_on_conflict).await?)
+    }
+
+    async fn library_item_versions(&self, entry: &DriveEntry) -> Result<Vec<DriveItemVersion>> {
+        Ok(Graph::list_library_item_versions(self, entry).await?)
+    }
+
+    async fn library_item_version(
+        &self,
+        drive_id: &str,
+        item_id: &str,
+        version_id: &str,
+    ) -> Result<DriveItemVersion> {
+        Ok(Graph::library_item_version(self, drive_id, item_id, version_id).await?)
+    }
+
+    async fn restore_library_item_version(
+        &self,
+        folder: &DriveFolder,
+        entry: &DriveEntry,
+        version_id: &str,
+    ) -> Result<()> {
+        Ok(Graph::restore_library_item_version(self, folder, entry, version_id).await?)
+    }
+
+    async fn create_library_sharing_link(
+        &self,
+        entry: &DriveEntry,
+        link_type: ShareLinkType,
+        scope: ShareLinkScope,
+    ) -> Result<String> {
+        Ok(Graph::create_library_sharing_link(self, entry, link_type, scope).await?)
+    }
+
+    async fn find_folder_item(
+        &self,
+        folder: &DriveFolder,
+        file_name: &str,
+    ) -> Result<Option<DriveEntry>> {
+        Ok(Graph::find_folder_item(self, folder, file_name).await?)
     }
 
     async fn upload_file(
@@ -1405,6 +1784,37 @@ impl Remote for Graph {
         progress: &(dyn Fn(u8) + Send + Sync),
     ) -> Result<UploadedFile> {
         Ok(Graph::upload_file(self, destination, file_name, bytes, progress).await?)
+    }
+
+    async fn upload_library_file(
+        &self,
+        folder: &DriveFolder,
+        file_name: &str,
+        bytes: &[u8],
+        rename_on_conflict: bool,
+        progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Ok(
+            Graph::upload_library_file(
+                self,
+                folder,
+                file_name,
+                bytes,
+                rename_on_conflict,
+                progress,
+            )
+            .await?,
+        )
+    }
+
+    async fn replace_library_file(
+        &self,
+        folder: &DriveFolder,
+        entry: &DriveEntry,
+        bytes: &[u8],
+        progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Ok(Graph::replace_library_file(self, folder, entry, bytes, progress).await?)
     }
 
     async fn share_file(
@@ -1517,6 +1927,7 @@ impl Remote for Graph {
                 user_id: presence.user_id,
                 availability: presence.availability,
                 activity: presence.activity,
+                out_of_office: presence.out_of_office,
             })
             .collect())
     }
@@ -1633,16 +2044,6 @@ impl Remote for Graph {
             .await?)
     }
 
-    async fn post_follow_states(
-        &self,
-        channel_id: &str,
-        root_ids: &[String],
-    ) -> Result<HashMap<String, PostFollowState>> {
-        Ok(Messages::new(self.session())
-            .post_follow_states(channel_id, root_ids)
-            .await?)
-    }
-
     async fn list_call_logs(&self) -> Result<Vec<CallLogEntry>> {
         Ok(Messages::new(self.session()).list_call_logs().await?)
     }
@@ -1753,6 +2154,12 @@ impl Remote for Graph {
         Ok(CardActions::new(self.session()).chat_apps(chat_id).await?)
     }
 
+    async fn remove_chat_agent(&self, chat_id: &str, bot_id: &str) -> Result<()> {
+        Ok(CardActions::new(self.session())
+            .remove_bot_app(chat_id, bot_id)
+            .await?)
+    }
+
     async fn team_apps(&self, team_thread_id: &str) -> Result<Vec<ChatApp>> {
         Ok(CardActions::new(self.session())
             .team_apps(team_thread_id)
@@ -1789,6 +2196,22 @@ impl Remote for Graph {
                 newest_message_id,
                 page_size,
             )
+            .await?)
+    }
+
+    async fn channel_feed(
+        &self,
+        team_thread_id: &str,
+        channel_id: &str,
+    ) -> Result<chatsvc::ChannelFeed> {
+        Ok(Pins::new(self.session())
+            .channel_feed(team_thread_id, channel_id)
+            .await?)
+    }
+
+    async fn rc_list(&self, channel_id: &str, since_ms: i64) -> Result<chatsvc::RcList> {
+        Ok(Messages::new(self.session())
+            .rc_list(channel_id, since_ms)
             .await?)
     }
 
@@ -1882,6 +2305,22 @@ impl Remote for Graph {
             .await?)
     }
 
+    async fn followed_people(&self) -> Result<Vec<chatsvc::followed_people::FollowedContact>> {
+        Ok(
+            chatsvc::followed_people::FollowedPeople::new(self.session())
+                .list()
+                .await?,
+        )
+    }
+
+    async fn set_followed(&self, user_id: &str, tenant_id: &str, follow: bool) -> Result<()> {
+        let people = chatsvc::followed_people::FollowedPeople::new(self.session());
+        Ok(match follow {
+            true => people.follow(user_id, tenant_id).await?,
+            false => people.unfollow(user_id).await?,
+        })
+    }
+
     async fn sound_settings(&self) -> Result<SoundSettings> {
         Ok(SoundSettingsClient::new(self.session()).read().await?)
     }
@@ -1937,10 +2376,6 @@ impl Remote for Graph {
 
     async fn search_gifs(&self, query: &str) -> Result<Vec<Gif>> {
         Ok(Gifs::new(self.session()).search(query).await?)
-    }
-
-    fn guest_tenant(&self) -> Option<&str> {
-        self.session().tenant()
     }
 
     async fn my_tenant_id(&self) -> Result<String> {
@@ -2174,6 +2609,7 @@ mod tests {
         .unwrap();
         let graph = Graph::new(session);
         assert!(!Remote::can_attempt_folder_download(&graph));
+        assert!(!Remote::can_attempt_access_overview(&graph));
         let parent = DriveFolder {
             drive_id: "b!drive".into(),
             item_id: "parent".into(),
@@ -2186,6 +2622,17 @@ mod tests {
         assert!(matches!(
             Remote::prepare_folder_download(&graph, &parent, &entry, &AtomicBool::new(false)).await,
             Err(FolderDownloadApiError::Unsupported)
+        ));
+        assert!(matches!(
+            Remote::library_access_overview(
+                &graph,
+                &parent,
+                &entry,
+                (0, 0),
+                &AtomicBool::new(false)
+            )
+            .await,
+            Err(session::AccessOverviewError::Unsupported)
         ));
     }
 

@@ -22,6 +22,8 @@ use crate::app_state::AppState;
 use crate::notice::truncated;
 use crate::runtime;
 
+mod fork_keys;
+mod key_store;
 mod wakeups;
 
 pub use wakeups::{HeldRevision, PendingFollowUp, PendingWakeup};
@@ -335,6 +337,8 @@ pub struct AgentRuns {
     follow_ups: Vec<PendingFollowUp>,
     held_revisions: HashMap<String, Vec<HeldRevision>>,
     resuming_revisions: HashMap<u64, Vec<HeldRevision>>,
+    new_keys: HashSet<String>,
+    moving_keys: bool,
 }
 
 impl EventEmitter<AgentRunsEvent> for AgentRuns {}
@@ -402,7 +406,16 @@ impl AgentRuns {
             follow_ups,
             held_revisions: HashMap::new(),
             resuming_revisions: HashMap::new(),
+            new_keys: HashSet::new(),
+            moving_keys: false,
         };
+        agent_runs.move_keys(cx);
+        agent_runs.move_fork_keys(cx);
+        cx.on_app_quit(|runs, cx| {
+            runs.keep_new_keys(cx);
+            async {}
+        })
+        .detach();
         mcp_bridge::set_app_sessions(agent_runs.app_sessions(), cx);
         // Nothing resumes and no timer runs while Agents and MCP are off.
         if super::agents_mcp_enabled(cx) {
@@ -445,7 +458,7 @@ impl AgentRuns {
                     .agents
                     .iter()
                     .find(|agent| agent.id == run.agent_id)
-                    .is_some_and(|agent| !agent.mcp_config_flag.is_empty())
+                    .is_some_and(agents::uses_mcp)
         });
         cx.spawn(async move |this, cx| {
             let mut waited = Duration::ZERO;
@@ -578,8 +591,11 @@ impl AgentRuns {
         change: impl FnOnce(&mut AgentSettings),
         cx: &mut Context<Self>,
     ) {
+        let before = self.settings.agents.clone();
         change(&mut self.settings);
-        run_store::save_settings(&self.app.read(cx).store, &self.settings);
+        self.note_changed_keys(&before);
+        self.save_settings(cx);
+        self.move_keys(cx);
         // An edited command can gain or lose its resume.
         mcp_bridge::set_app_sessions(self.app_sessions(), cx);
         cx.notify();
@@ -678,6 +694,9 @@ impl AgentRuns {
             .find(|profile| profile.id == action.agent_id)
             .cloned()
             .ok_or_else(|| tr("agent_run.action_agent_gone"))?;
+        if teams_core::copy_blocked(&self.app.read(cx).store, conversation_id) {
+            return Err(tr("message_menu.copy_blocked"));
+        }
         let context = message_context::build(self.app.read(cx), conversation_id, message_id)
             .ok_or_else(|| tr("agent_run.message_gone"))?;
         let chosen_working_dir = options

@@ -32,6 +32,7 @@ common:
   copy: コピー
   copied: コピーしました
   open_link: リンクを開く
+  open_in_this_app: "このアプリで開く"
   copy_link: リンクをコピー
   preview: "プレビュー"
   stop_preview: "プレビューを停止"
@@ -41,6 +42,7 @@ notice:
   generic_detail: "問題が発生しました: %{detail}"
   refused_org_no_sign_in: "%{name} はまだ Rusty Teams で表示できないサインインを求めているため、ホーム組織を開いています"
   refused_org: "%{name} へのサインインが完了しなかったため、ホーム組織を開いています。再試行するには、もう一度 %{name} に切り替えてください。"
+  personal_status_unavailable: "個人用 Teams Free ではまだ使えません: 状態は変更されませんでした"
   personal_reaction_unavailable: "個人用 Teams Free ではまだ使えません: リアクションは送信されませんでした"
   personal_delete_unavailable: "個人用 Teams Free ではまだ使えません: メッセージは削除されませんでした"
   personal_reply_unavailable: "個人用 Teams Free ではまだ使えません: 送信できるのは通常のチャット メッセージのみです"
@@ -67,6 +69,7 @@ settings:
   files:
     office: "Word、PowerPoint、Excel ファイルを常に開く場所"
     office_detail: "このデバイスに適用されます。ファイルのメニューから別の場所でも開けます。"
+    this_app: "このアプリ"
     desktop_app: "デスクトップ アプリ"
     browser: "ブラウザー"
   search:
@@ -92,6 +95,8 @@ settings:
     headset_buttons_detail: "USB ヘッドセットのミュート ボタンで通話をミュートします。通話とヘッドセットの状態が合わない場合はオフにしてください"
     noise_suppression: "ノイズ抑制"
     noise_suppression_detail: "マイクの背景ノイズを除去します"
+    incoming_noise: "受信する音声のノイズ抑制"
+    incoming_noise_detail: "聞こえる声から背景ノイズを除去します。音楽や共有されたコンピューターの音は悪くなります"
     off_in_music_mode: "音楽モードがオンの間はオフ"
     auto_framing: "自動フレーミング"
     camera_in_use: "カメラは通話で使用中です"
@@ -137,7 +142,7 @@ settings:
     create_bundle_detail: このコンピューター上の、個人情報を除いた診断情報と最近の通話レポート
     create_bundle_button: 作成
     open_issue: GitHub Issue
-    open_issue_detail: 下書きを入力済みの状態で danieldaeschle/rusty-teams を開きます
+    open_issue_detail: "下書きを入力済みの状態で %{repository} を開きます"
     open_issue_button: 開く
     copy_summary: クライアントの概要
     copy_summary_detail: Issue で使われるものと同じ英語のブロックをコピーします
@@ -261,6 +266,8 @@ settings:
   general:
     auto_start: Teams を自動起動する
     open_in_background: アプリケーションをバックグラウンドで開く
+    teams_links: "Teams のリンクを Rusty Teams で開く"
+    teams_links_detail: "他のアプリの会議やチャットのリンクがここで開きます。オンにすると Windows の設定が開くので、MSTEAMS リンクに Rusty Teams を選んでください"
     reopen_last_view: "前回の続きから開く"
     reopen_last_view_detail: "アプリの起動時に前回のチャット、チャネル、ビューを開きます。オフにするとチャットから始まります。この組織にのみ適用されます"
     show_in_tray: トレイにアイコンを表示する
@@ -327,6 +334,9 @@ settings:
     show_preview_detail: "オフ: 「新しいメッセージ」のみ"
     team_mentions: "チームの @メンション"
   appearance:
+    settings_file_read_only: "設定ファイル %{path} は読み取り専用です。変更は再起動するまで有効です。"
+    settings_file_invalid: "%{path} の無効な値には既定値を使用します: %{keys}"
+    settings_file_unreadable: "%{path} を読み取れません。修正されるまで最後の設定を使用します。"
     color_scheme: 配色
     color_scheme_detail: Rusty Teams で使う色
     theme: テーマ
@@ -452,7 +462,19 @@ settings:
     status_detail: "\"teams\" コマンドで状態、ステータス メッセージ、勤務場所を設定できます。変更のたびにチャット一覧の上のカードで確認します"
     calls: "通話"
     calls_detail: "\"teams\" コマンドで通話履歴と進行中の通話の確認、通話の終了、マイクとカメラのオフができます。オンにすることはできません。チャットへの発信は確認後にのみ行われます"
+    runs: "エージェントの実行"
+    runs_detail: "\"teams\" コマンドで、エージェントと許可したチャットでの実行の一覧、実行の回答の確認、実行の停止ができます。開始することはできません"
+    app_settings: "アプリの設定"
+    app_settings_detail: "\"teams\" コマンドで、通知、テーマ、言語、地域、スペルチェックなど、このデバイスの設定を確認および変更できます。アプリの終了と更新のインストールもできます。ここで許可している内容は変更できません"
     review: "送信前に確認する"
+    local_attachments: "許可したフォルダーのファイルと画像を確認なしで送信する"
+    local_warning: "誤って誘導されたエージェントが、あなたとして非公開のファイルを送信する可能性があります。専用のフォルダーを使ってください。そこに書き込める人は誰でも、送信される内容を変更できます。"
+    allowed_folders: "許可したフォルダー"
+    folder_rules: "サブフォルダーも含まれます。リストが空の場合は常に確認が必要です。確認をオフにするか、書き込みの許可時間内である必要もあります。"
+    add_folder: "フォルダーを追加"
+    invalid_folder: "アクセスできるフォルダーを選んでください。隠しフォルダー、機密情報の保存場所、ドライブのルートは選べません。"
+    policy_not_saved: "変更は有効ですが、保存できませんでした。再起動後に以前の権限に戻る可能性があります。"
+    recent_sends: "このデバイスで最近確認なしで送信したもの"
     review_off: "オフ: エージェントがあなたとしてすぐに送信・リアクションします"
     review_on: "作成ボックスの上にカード、メッセージの下にメモが表示されます。決めるのはあなたです"
     running: "このコンピューター上のエージェントと「teams」コマンドが Rusty Teams にアクセスできます"
@@ -523,6 +545,7 @@ app_menu:
 sign_out:
   title: "サインアウトしますか?"
   body: "%{app} が再起動し、このデバイスからこのアカウント (サインイン情報、キャッシュされたチャット、下書き、アプリの設定) を削除します。チャットは Teams に残ります。"
+  stays: "ログ、クラッシュレポート、通話レポートはこのコンピューターに残り、他のデバイスはサインインしたままです。"
   in_call: "まだ通話中です。サインアウトすると通話が切断されます。"
   other_account: "%{typed} としてサインインすると、先に %{signed_in} がこのデバイスからサインアウトされます。"
   demo: "デモ モードではサインアウトできません。"
@@ -577,6 +600,7 @@ notify:
   agent_failed: "%{agent} が失敗しました: %{action} (%{sender})"
   agent_finished: "%{agent} が完了しました: %{action} (%{sender})"
   auto_start_failed: "自動起動を変更できませんでした: %{error}"
+  teams_links_failed: "Teams のリンクを設定できませんでした: %{error}"
   sent_picture: "画像を送信しました"
   ends_current_call: "承諾すると現在の通話が終了します"
 install:
@@ -586,7 +610,7 @@ install:
   not_now: 後で
   dont_ask: "今後確認しない"
   failed: "インストールできませんでした: %{detail}"
-  removed: アプリケーション メニューから削除しました
+  removed: "アプリケーション メニューと自動起動から削除しました。サインイン情報とメッセージはこのデバイスに残ります。削除するには、アプリを終了する前にサインアウトしてください。"
   remove_failed: "削除できませんでした: %{detail}"
   menu_title: アプリケーション メニュー
   installed_detail: "%{folder} にインストール済み"
@@ -632,6 +656,7 @@ calls:
     delete_read_only: 読み取り専用モードでは会議を削除できません。
     no_meeting_chat: この会議チャットは利用できません
     invite_failed: このユーザーを追加できませんでした
+    merge_failed: "通話を統合できませんでした。もう一度お試しください。"
     no_peer: この通話は拡張できません
     missed: 不在着信
     not_found: その会議が見つかりませんでした
@@ -723,6 +748,46 @@ calls:
     call_back: "折り返し電話"
     open_chat: "チャットを開く"
     remove_speed_dial: "短縮ダイヤルから削除"
+  breakout:
+    action_failed: "操作できませんでした。"
+    add: "ルームを追加"
+    announce: "アナウンスを作成"
+    assign_few: "%{count} 人のユーザーを会議室に自動的に割り当てる"
+    assign_manually: "会議室にユーザーを手動で割り当てる"
+    assign_many: "%{count} 人のユーザーを会議室に自動的に割り当てる"
+    assign_one: "%{count} 人を会議室に自動的に割り当てる"
+    assign_range: "%{min} - %{max} 人のユーザーを自動的に会議室に割り当てる"
+    choose_own: "ユーザーが自分の会議室を選択できるようにする"
+    choose_room: "会議室の選択"
+    close: "閉じる"
+    close_all: "会議室の終了"
+    create: "ルームの作成"
+    creating: "ルームを作成しています..."
+    default_name: "会議室 %{number}"
+    delete: "削除"
+    delete_question: "\"%{name}\" を削除しますか?"
+    empty: "この会議室は空です"
+    how_many: "ルームはいくつ必要ですか?"
+    intro: "ルームを表示して、希望どおりにすぐにここで設定できます。"
+    is_closed: "終了"
+    is_open: "オープン"
+    let_return: "ユーザーがメインの会議に戻ることができるようにする"
+    load_failed: "現在、ブレークアウト ルームの情報を読み込むことができません"
+    loading: "ブレークアウト ルーム情報を読み込んでいます"
+    move_people: "会議室にユーザーを自動的に移動する"
+    open: "開く"
+    open_all: "会議室を開く"
+    remove_all: "会議室を削除"
+    remove_detail: "これにより、既存のすべての会議室が削除されます。"
+    remove_question: "会議室を削除しますか?"
+    rename: "名前の変更"
+    settings: "会議室の設定"
+    shuffle: "シャッフル"
+    time_limit: "時間制限を設定"
+    time_limit_detail: "期間が経過すると、全員がメイン会議に戻ります。"
+    title: "ブレークアウト ルーム"
+    tool: "ルーム"
+    unassigned: "未割り当て"
   chrome:
     video_call: ビデオ通話
     audio_call: 音声通話
@@ -764,6 +829,7 @@ calls:
     microphone: マイク
     speaker: スピーカー
     mute_speaker: "スピーカーをミュート"
+    unmute_speaker: "スピーカーのミュートを解除"
     return_main: メインの会議に戻る
     breakout_room: ブレークアウト ルーム
     on_hold: 保留中
@@ -829,6 +895,7 @@ calls:
     room_unavailable: "空きなし"
     rooms_series_hint: "空き状況は最初の会議のものです。終了日のない定期的な会議は、会議室に辞退されることがあります。"
     rooms_not_booked: "会議を作成しましたが、Outlook の予定表には保存されていないため、会議室は予約されていない可能性があります。%{url}"
+    options_not_set: "会議の一部のオプションを設定できませんでした。会議を開いて確認してください。"
     show_as: 予定の公開方法
     show_as_free: 空き時間
     show_as_working_elsewhere: 他の場所で作業中
@@ -1032,6 +1099,7 @@ calls:
     bypass_lobby: "ロビーをバイパスできるユーザー"
     chat: "会議チャット"
     choice:
+      default: "既定"
       everyone: "全員"
       in_meeting_only: "会議中のみ"
       off: "オフ"
@@ -1076,6 +1144,8 @@ calls:
     spotlight_all: "全員に対してスポットライトを設定"
     stop_spotlight: "スポットライトを終了"
     transfer_menu: "転送..."
+    merge_calls: "通話を統合"
+    merging_calls: "通話を統合中..."
     turn_on_incoming_video: "受信ビデオをオンにする"
     unpin: "ピン留めを外す"
     whiteboard: "ホワイトボード"
@@ -1300,7 +1370,7 @@ agents:
     allow_and_start: 許可して開始
     start: 開始
     message_placeholder: 送信するメッセージを入力
-    chat_invisible: "エージェントはまだこのチャットを参照できません。"
+    chat_invisible: "エージェントはまだここで読み書きできません。開始すると MCP サーバーがオンになり、このチャットがエージェントに公開され、許可したすべてのチャットで書き込めるようになります。"
     extra_placeholder: "例: バックエンドのみ、完了したら PR を作成"
     action_default: アクションの既定
     from_session: セッションから
@@ -1328,7 +1398,8 @@ agents:
     agent: "エージェント"
     api_key: "API キー"
     api_key_saved: "キーは保存済みです。置き換えるには新しいキーを入力してください。Ollama の場合は空欄のままでかまいません。"
-    api_key_stored: "ローカルのアプリ データベースに保存されます。Ollama の場合は空欄のままでかまいません。"
+    api_key_stored: "このコンピューターのキーリングに保存されます。キーリングがない場合は、ローカルのアプリ データベースに保存されます。Ollama の場合は空欄のままでかまいません。"
+    api_key_unreadable: "このコンピューターのキーリングから API キーを取得できませんでした。キーリングのロックを解除するか、設定でキーをもう一度入力してください。"
     ask_extra: "追加の指示を確認する"
     ask_extra_detail: "実行のたびにダイアログを表示"
     base_url: "ベース URL"
@@ -1337,7 +1408,7 @@ agents:
     choose_model: "モデルを選択"
     command: "コマンド"
     command_empty: "コマンドが空です"
-    command_hint: "コマンドに {prompt} がない場合、プロンプトは stdin に渡されます。"
+    command_hint: "コマンドに {prompt} がない場合、プロンプトは stdin に渡されます。{prompt} がある場合、エージェントの実行中はこのコンピューターの他のユーザーがプロンプトを読めます。"
     answer_without_tool_limit: "「Answer this」では、このエージェントは確認なしですべてのツールと MCP サーバーを使えます。他の人のメッセージがそうさせようとする可能性があります。"
     distro_name: "ディストリビューション名"
     extra_args: "追加の引数"
@@ -1359,6 +1430,7 @@ agents:
     output: "出力"
     output_claude: "Claude stream-json - ステップをライブ表示"
     output_copilot: "Copilot JSON - ステップをライブ表示"
+    output_opencode: "OpenCode JSON"
     output_hint: "プレーン テキストでは時刻と最後の行のみ表示されます。"
     output_text: "プレーン テキスト - 時刻と最後の行"
     prompt: "プロンプト"
@@ -1402,6 +1474,7 @@ auth:
     reconnecting: 再接続しています...
     offline: Teams への接続中に問題が発生しました。会話を続けるには再接続してください。
     sign_in: サインインが必要です。開いたブラウザー ウィンドウで Teams にサインインしてください。
+    sign_in_again: "組織により再サインインが求められています。サインインするまで、通話、予定表、以前のメッセージが読み込まれないことがあります。"
     back_to_org: "%{name} に戻る"
     personal_account_unsupported: "個人用 Microsoft アカウントでサインインしました。アプリは Teams Free のセッションを探しています。職場または学校のアカウントでサインインすることもできます。"
     live_unavailable: ライブ更新は利用できません
@@ -1478,6 +1551,8 @@ sidebar:
   mark_all_read: すべて既読にする
   collapse_all: すべてのセクションを折りたたむ
   hidden_teams: 非表示のチーム
+  shared_channel: "共有チャネル"
+  shared_with_other_orgs: "このチャネルは他の組織のメンバーと共有されています"
   see_all_channels: すべてのチャネルを表示
   see_fewer_channels: 表示するチャネルを減らす
   loading_older: 以前のチャットを読み込んでいます
@@ -1812,6 +1887,7 @@ conversation:
   beginning: "ここから会話が始まります"
   no_posts: "このチャネルにはまだ投稿がありません"
 proposal:
+  no_urgent: "このチャットでは緊急メッセージを送信できません"
   send_and_allow: 送信して許可する期間
   free_writing: "%{agent} は %{time} まで確認なしでここに書き込みます"
   just_now: たった今
@@ -1821,6 +1897,10 @@ proposal:
   proposes_post: "%{agent} が投稿を提案しています"
   proposes_forward: "%{agent} がメッセージの転送を提案しています"
   proposes_reply: "%{agent} が返信を提案しています"
+  proposes_messages: "%{agent} が %{count} 件のメッセージを提案しています"
+  batch_held_typing: "%{name} が入力中のため %{count} 件を保留しました"
+  batch_held_reply: "新しいメッセージが届いたため %{count} 件を保留しました"
+  batch_held_access: "書き込み権限が終了したため %{count} 件を保留しました"
   outdated: "%{agent} の返信は古くなっています - あなたは %{time} に返信済みです"
   could_not_send: "送信できませんでした - %{reason}"
   mentions: "メンション: %{names}"
@@ -1962,15 +2042,16 @@ composer:
     adjust_confident: "自信のある"
     adjust_enthusiastic: "熱意のある"
     adjust_longer: "長く"
+    adjust_length: "長さ"
     adjust_professional: "プロフェッショナル"
+    adjust_tone: "トーン"
+    ai_generated: "AI によって生成"
     button: "Copilot で下書き"
-    custom: "カスタム"
-    custom_placeholder: "調整の仕方を入力してください (例: もっと親しみやすくして)"
+    custom_placeholder: "変更したい点を入力してください"
     disclaimer: "AI が生成したコンテンツは誤りを含む可能性があります"
     empty: "先にメッセージを入力してから、%{name} に書き直してもらいましょう。"
     failed: "%{name} はこれを書き直せませんでした:"
-    proofread: "校正"
-    replace: "置き換え"
+    proofread: "スペルと文法を修正"
     rewrite: "書き直し"
     switch_hint: "別のモデルは [設定] > [エージェント] の [文章作成に使う] で選べます。"
     text_only: "%{name} が書き直せるのはテキストのみです。先に画像と表をメッセージから移動してください。"
@@ -2025,6 +2106,7 @@ composer:
     delete_column: "列を削除"
     delete_table: "表を削除"
   code_plain_text: "プレーン テキスト"
+  code_auto_detect_language: "言語を自動検出する"
 fun_picker:
   popular: 人気
   recent: 最近使用したもの
@@ -2292,6 +2374,7 @@ state:
     delete: "チャネルを削除"
     add: "チャネルを追加"
     manage_team: "チームを管理"
+    manage_tags: "タグを管理"
     leave_team: "チームを脱退"
     copy_failed: "リンクをコピーできませんでした: %{reason}"
     open_web_failed: "Web 版 Teams を開けませんでした: %{reason}"
@@ -2358,6 +2441,7 @@ state:
     caldav_no_calendars: "この CalDAV アカウントにイベントの予定表が見つかりません"
     caldav_url_empty: "CalDAV URL が空です"
     url_credentials: "ユーザー名とアプリ パスワードは URL ではなくフォームの欄に入力してください"
+    url_not_encrypted: "このアドレスは暗号化されていないため、パスワードがネットワーク上で読み取られる可能性があります。https:// のアドレスを使用してください"
     ics_url_empty: "ICS URL が空です"
     ics_scheme: "サポートされていない ICS URL のスキーム: %{scheme}"
     caldav_password_missing: "%{user} の CalDAV パスワードがありません: %{error}"
@@ -2366,6 +2450,11 @@ state:
     google_account_missing: "Google アカウントがありません"
     google_credentials_missing: "資格情報がありません。もう一度サインインしてください"
     google_refresh_failed: "Google トークンを更新できませんでした: %{error}"
+  tags:
+    name_taken: "この名前のタグは既にチームにあります。"
+    not_allowed: "このチームのタグは変更できません。"
+    limit_reached: "チームのタグ数またはタグのユーザー数が上限に達しました。"
+    outdated: "他のユーザーがこのタグを変更しました。タグを再度読み込みました。"
   team:
     not_connected: "まだ接続されていません"
     members_failed: "メンバーを読み込めませんでした。後でもう一度お試しください。"
@@ -2465,6 +2554,7 @@ attachments:
   sent_as_file: "%{size}、ファイルとして送信"
   share_failed: "共有に失敗しました。"
   too_large: "%{name} は %{size} MB を超えています。"
+  personal_upload_unsupported: "個人用 Teams Free アカウントではまだ利用できません。"
   upload_failed: "アップロードに失敗しました。"
   uploading: "アップロード中 %{percent} %"
 card:
@@ -2478,6 +2568,18 @@ card:
   not_supported: "このアプリではサポートされていません"
   add_app_unavailable: "アプリの追加はサポートされていません"
 channel_dialog:
+  layout: "チャネルのレイアウト"
+  posts_detail: "件名を付けて投稿し、その下で返信を読みます。"
+  threads_detail: "下部で入力し、サイドパネルで返信を開きます。"
+  layout_private: "これはプライベート チャネルです。Rusty Teams では標準チャネルのみレイアウトを変更できます。"
+  layout_read_only: "読み取り専用では変更できません。"
+  layout_offline: "レイアウトを変更するには Teams に再接続してください。"
+  layout_partial: "詳細は保存されました。レイアウトを確認できませんでした。再試行する前にチャネルを更新してください。"
+  layout_saving: "チャネルのレイアウトを保存中…"
+  layout_loading: "Teams でチャネルのレイアウトを確認しています…"
+  layout_unavailable: "チーム、標準チャネルの種類、または編集権限を確認できませんでした。Teams でチャネルを確認し、もう一度お試しください。"
+  layout_shared: "チャネルの全員のレイアウトが変わります。"
+  layout_failed: "Teams で変更を確認できませんでした。チャネルを更新してください。"
   channel_name: "チャネル名"
   choose_type: "チャネルの種類を選択"
   create_title: "「%{team}」チームにチャネルを作成"
@@ -2517,8 +2619,10 @@ chat_menu:
   remove_history_title: "チャット履歴を削除しますか?"
   unmute: "ミュート解除"
 chat_pop_out:
+  close_again: "このウィンドウのファイル、音声メッセージ、編集、または返信はまだ送信されていません。破棄するには、もう一度閉じてください。"
   new_window: "新しいウィンドウで開く"
   new_window_thread: "会話を新しいウィンドウで開く"
+  not_sent: "先に、このウィンドウのファイル、音声メッセージ、編集、または返信を送信するか削除してください。"
   pop_in: "メイン ウィンドウに戻す"
   pop_out: "チャットをポップアウト"
 emoji_popup:
@@ -2568,7 +2672,12 @@ meeting_proposal:
 members:
   add_people: "ユーザーを追加"
   people_count: "参加者 (%{count})"
+  participants: "参加者"
+  participants_count: "参加者 (%{count})"
+  agents_count: "エージェント (%{count})"
+  agent: "エージェント"
   remove_detail: "このユーザーは引き続きチャット履歴にアクセスできます。"
+  remove_agent_detail: "エージェントのアプリがこのチャットから削除されます。"
   remove_from_chat: "チャットから削除"
   remove_title: "%{name} を会話から削除しますか?"
   view_and_add: "参加者を表示して追加"
@@ -2676,14 +2785,83 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
+  access_overview: "アクセスの管理"
+  access_people: "ユーザー"
+  access_groups: "グループ"
+  access_links: "リンク"
+  access_search: "表示名を検索"
+  access_open_sharepoint: "SharePoint で開く"
+  access_no_match: "一致する結果がありません"
+  access_upload_blocked: "ファイルをアップロードする前にアクセスの概要を閉じてください。"
+  access_remove_direct: "直接アクセスを削除"
+  access_confirm_remove: "%{name} の返されたアクセス許可を削除しますか？グループ経由など他のアクセスは残る場合があります。"
+  access_confirm_self: "自分のアクセス (%{name}) を変更しますか？このファイルへのアクセスを失う可能性があります。"
+  access_removed_grant: "アクセス許可を削除しました。グループ経由など他のアクセスは残る場合があります。"
+  access_updated_grant: "アクセス許可を更新しました。他のアクセスは残る場合があります。"
+  access_mutation_unconfirmed: "変更を確認できませんでした。続行前に更新してください。"
+  access_mutation_forbidden: "Microsoft がアクセス許可の変更を拒否しました。"
+  access_mutation_changed: "アクセス許可またはファイルが変更されました。更新された一覧を確認してください。"
+  access_mutation_unproven: "直接のアクセス許可または操作権限を確認できませんでした。"
+  access_mutation_stopped: "セッションまたは操作が停止しました。"
+  access_disclaimer: "アカウントに返されたアクセス許可を表示します。結果が不完全な場合や、継承された許可が欠落している場合、リンクが期限切れの場合があります。確認済みの直接アクセス許可のみ変更できます。"
+  access_loading: "アクセス情報を読み込み中…"
+  access_empty: "アカウントに共有アクセス許可が返されませんでした。"
+  access_denied: "この情報へのアクセス権がありません。"
+  access_unavailable: "アクセス情報を利用できません。SharePoint でファイルを開いてください。"
+  access_changed: "ファイルまたはセッションが変更されました。フォルダーを更新してください。"
+  access_limit: "サイズまたは時間の上限を超えました。SharePoint でファイルを開いてください。"
+  access_view: "表示可能"
+  access_edit: "編集可能"
+  access_group: "グループ"
+  access_application: "アプリケーション"
+  access_link: "共有リンク"
+  access_anyone: "リンクを知っている全員"
+  access_org: "組織"
+  access_specific: "特定のユーザー"
+  access_existing: "既存のアクセス"
+  access_embed: "埋め込み"
+  access_no_download: "このリンクからのダウンロードはブロックされています"
+  access_inherited: "継承"
+  upload_folder: "フォルダー"
+  folder_incomplete: "%{name} は完全ではありません。不足している項目: %{count}"
+  folder_left_out: "リンク、空のファイル、250 MB を超えるファイルは除外されます"
+  folder_too_many_files: "フォルダーのファイル数が %{count} を超えています"
+  same_for_all: "他のすべてのファイルにも同じ操作を行う"
+  new_document: "新規"
+  new_word: "Word 文書"
+  new_excel: "Excel ブック"
+  new_powerpoint: "PowerPoint プレゼンテーション"
+  new_link: "リンク"
+  new_link_title: "リンクの作成"
+  new_link_url: "Web アドレス (https://...)"
+  new_link_name: "リンク名"
+  new_link_invalid_url: "有効な http:// または https:// の Web アドレスを入力してください。"
+  new_link_invalid_name: "有効なリンク名を入力してください。"
+  folder_color: "フォルダーの色"
+  color_yellow: "黄"
+  color_red: "赤"
+  color_orange: "オレンジ"
+  color_green: "緑"
+  color_teal: "青緑"
+  color_blue: "青"
+  color_purple: "紫"
+  color_pink: "ピンク"
+  color_gray: "灰色"
+  color_light_red: "薄い赤"
+  color_light_orange: "薄いオレンジ"
+  color_light_green: "薄い緑"
+  color_light_teal: "薄い青緑"
+  color_light_blue: "水色"
+  color_light_purple: "薄い紫"
+  color_light_pink: "薄いピンク"
   folder_archive_download: "フォルダーをダウンロード (ZIP)"
   folder_archive_destination: "ZIP の保存先を選択 (%{count} ファイル、%{size})"
-  folder_archive_busy: "フォルダーのアーカイブを準備中またはダウンロード中です。"
-  folder_archive_unsupported: "この組織ではフォルダーのダウンロードを利用できません。SharePoint でフォルダーを開いてダウンロードしてください。"
-  folder_archive_limit: "このフォルダーを安全にアーカイブできません。上限は 500 項目、3 GiB です。未対応の名前は拒否されます。"
-  folder_archive_cancelled: "フォルダーのダウンロードがキャンセルされたか、コンテキストが変更されました。"
-  folder_archive_failed: "ZIP を完成できませんでした。アーカイブは保存されていません。"
-  folder_archive_timeout: "ZIP のダウンロードがタイムアウトしました。"
+  folder_archive_busy: "別のフォルダーをダウンロードしています。"
+  folder_archive_unsupported: "このフォルダーはここではダウンロードできません。SharePoint で開いてダウンロードしてください。"
+  folder_archive_limit: "このフォルダーは ZIP ファイルには大きすぎるか (最大 500 項目、3 GB)、サポートされていない名前が含まれています。"
+  folder_archive_cancelled: "フォルダーのダウンロードがキャンセルされました。"
+  folder_archive_failed: "フォルダーをダウンロードできませんでした。ZIP ファイルは保存されていません。"
+  folder_archive_timeout: "フォルダーのダウンロードに時間がかかりすぎました。ZIP ファイルは保存されていません。"
   bulk_delete_body: "選択したファイルはごみ箱に移動されます。最初のエラーで処理を停止します。"
   bulk_delete_result: "選択した %{total} 件のファイルのうち %{count} 件を削除しました。"
   bulk_delete_cancelled: "次の削除要求を送信する前に停止しました。"
@@ -2726,9 +2904,28 @@ shared_tab:
   modified_by: "更新者"
   name: "名前"
   new_folder: "新しいフォルダー"
-  open_sharepoint: "SharePoint で開く ↗"
+  open_sharepoint: "SharePoint で開く"
   saved: "保存しました"
   size: "サイズ"
+  version_history: "バージョン履歴"
+  version_history_title: "バージョン履歴: %{name}"
+  version_history_loading: "バージョンを読み込んでいます..."
+  version_history_empty: "以前のバージョンが見つかりません。"
+  version_label: "バージョン %{id}"
+  version_current: "現在"
+  version_download: "ダウンロード"
+  version_restore: "復元"
+  version_restore_title: "\"%{name}\" のバージョン %{id} を復元しますか？"
+  version_restore_body: "選択したバージョンの内容で新しい現在のバージョンが作成されます。"
+  version_restored: "バージョン %{id} を復元しました。"
+  share: "共有"
+  share_title: "共有: %{name}"
+  share_role_view: "表示可能"
+  share_role_edit: "編集可能"
+  share_scope_org: "組織内のユーザー"
+  share_scope_anyone: "リンクを知っているすべてのユーザー"
+  share_create_link: "リンクを作成してコピー"
+  share_link_created: "共有リンクを作成してコピーしました。"
 switcher:
   created_by: "作成者: %{author}"
   find_in_this_channel: "このチャネル内で検索"
@@ -2758,6 +2955,23 @@ team_page:
   owner: "所有者"
   owners: "所有者"
   search_placeholder: "メンバーを検索"
+  tags: "タグ"
+  create_tag: "タグを作成"
+  rename_tag: "タグの名前を変更"
+  delete_tag: "タグを削除"
+  add_to_tag: "ユーザーを追加"
+  add_to_tag_title: "%{tag} にユーザーを追加"
+  tag_name: "タグ名"
+  search_tags: "タグを検索"
+  loading_tags: "タグを読み込み中..."
+  no_tags: "このチームにはまだタグがありません。"
+  no_tag_match: "「%{query}」に一致するタグはありません"
+  tags_off: "組織がタグを無効にしています。"
+  tags_failed: "タグを読み込めませんでした。後でもう一度お試しください。"
+  tag_person: "%{count} 人"
+  tag_people: "%{count} 人"
+  delete_tag_title: "タグ %{tag} を削除しますか?"
+  delete_tag_text: "今後は誰もこのタグを @メンションできなくなります。ユーザーはチームに残ります。"
 title_bar:
   demo: "デモ"
   read_only: "読み取り専用"
@@ -2844,6 +3058,7 @@ errors:
     picture_too_big_to_shrink: "画像を十分に小さくできません"
     posted_without_banner: "バナーなしで投稿しました"
     stale_older_link: "古いチャット履歴のリンクは使用できなくなりました"
+    no_agent_entitlement: "このエージェントには、チャットから削除できるアプリがありません"
   chatsvc:
     unexpected_answer: "サービスから予期しない応答がありました: %{error}"
     stale_link: "古いページのリンクは使用できなくなりました: %{error}"
@@ -2880,6 +3095,7 @@ errors:
     image_files: "画像ファイルのキャッシュ: %{error}"
     google_credentials: "OS のキーリングにある Google カレンダーの資格情報にアクセスできません"
     poisoned: "データベースのロックが壊れています"
+    upload_lock: "ファイルのアップロード待ちをロックできません"
   transcript:
     no_recording: "この会議チャットに完了したレコーディングはありません"
     no_transcript: "レコーディングにトランスクリプトがありません"

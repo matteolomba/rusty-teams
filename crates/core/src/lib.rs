@@ -23,11 +23,13 @@ mod chat_paging;
 mod chat_send;
 mod chat_settings_sync;
 mod cloud_files;
+mod code_detect;
 mod code_languages;
 mod compose_drafts;
 mod confirmed_reads;
 mod copilot;
 mod copy_restriction;
+mod custom_emoji_catalog;
 mod default_reactions;
 mod download;
 mod draft;
@@ -65,9 +67,11 @@ mod message_window;
 pub mod native;
 mod notes_chat;
 mod people;
+mod personal_mentions;
 mod presence;
 mod preview;
 mod profile;
+mod rc_sync;
 mod receipts;
 mod recording_rights;
 mod remote;
@@ -75,21 +79,25 @@ pub mod roster_event;
 mod scheduled;
 mod search;
 mod server_search;
+mod shared_sync;
 mod sidebar_sync;
 mod skin_tone;
 mod spans;
 mod stored;
 mod table;
 mod team_admin;
+mod team_tags;
 mod teams_quote;
 mod time_zone;
 mod translate_sync;
 mod translation;
 mod user_writes;
+mod voice_notes;
 mod youtube;
 
 pub use actions::{OpenedPost, RecoveredChat, SentMessage};
 pub use activity_sync::stored_activity_feed;
+pub use adaptive_card::is_remote_image_url;
 pub use adaptive_card::{
     ActionSplit, AdaptiveCard, CARD_THEME, CardAction, CardActionIcon, CardActionKind, CardColumn,
     CardElement, CardFact, CardIcon, CardImage, CardItem, CardMedia, CardRefresh, CardSpacing,
@@ -135,6 +143,7 @@ pub use card_width::{TargetWidth, WidthClass};
 pub use chat_send::{image_file_name, with_ams_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
 pub use chatsvc::compose_copilot::{Adjustment as ComposeAdjustment, ComposeAction};
+pub use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTags};
 pub use chatsvc::substrate_search;
 pub use chatsvc::{
     ActivityAlert, ChatAccountSettings, ChatNotificationMode, ChatSettingChange,
@@ -149,25 +158,29 @@ pub use chatsvc::{
     WorkLocation, WorkLocationKind, WorkLocationSource,
 };
 pub use chatsvc::{
-    ChannelPrivacy, ChatSection, ChatSectionSettings, JoinableTeam, JoinedByCode, LeaveTeamOutcome,
-    RecordingPolicy, TeamMemberChange, TeamMemberOutcome,
+    ChannelPrivacy, ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinableTeam,
+    JoinedByCode, LeaveTeamOutcome, RecordingPolicy, TeamCreation, TeamMemberChange,
+    TeamMemberOutcome, TeamPrivacy,
 };
 pub use chatsvc::{
     Language, LanguageSettings, MessageLanguage, Translation, TranslationBehavior,
     TranslationStatus, TranslationTrigger, authoring_patch, behavior_patch, language_code,
     parse_language_settings, target_patch,
 };
+pub use code_detect::detect_code_language;
 pub use code_languages::{CODE_LANGUAGES, CodeLanguage, PLAIN_LANGUAGE, code_language};
 pub use compose_drafts::{
     ComposeContent, compose_content, compose_content_with_files, compose_draft_record,
     scheduled_draft_record,
 };
-pub use copy_restriction::copy_blocked;
+pub use copy_restriction::{copy_blocked, copy_blocked_conversations};
+pub use custom_emoji_catalog::{saved_custom_emoji, store_custom_emoji};
 pub use default_reactions::{
     DEFAULT_REACTION_SLOTS, TEAMS_DEFAULT_REACTIONS, default_reactions,
     store_account_default_reactions,
 };
 pub use download::LibraryFile;
+pub use draft::is_explicit_plain_fence;
 pub use draft::{
     CODE_HEADER_MARK, CUSTOM_EMOJI_MARK, Draft, DraftLine, Edit, FONT_COLORS, FormatState,
     HIGHLIGHT_COLORS, INDENT_PIXELS, LineKind, MAX_DEPTH, MAX_INDENT, Mark, MarkKind, OBJECT_MARK,
@@ -181,19 +194,20 @@ pub use events::CoreEvent;
 pub use external_image::external_image_url;
 pub use folders::{
     BoxFuture, ChatFolder, ChatsvcFolderSource, FolderChange, FolderKind, FolderSort, FolderSource,
-    store_section_settings, stored_section_settings,
+    TeamLayoutAnswer, store_section_settings, stored_section_settings,
 };
 pub use forwarded::{
     FORWARD_LOADING_TEXT, FORWARD_UNAVAILABLE_TEXT, FORWARDED_CONTENT_TYPE, ForwardHeader,
     ForwardInfo, ForwardState, forwarded_texts, forwards, is_forwarded,
 };
 pub use graph::{
-    CloudFile, DriveEntry, DriveFolder, FileReference, FolderDownloadError,
+    CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FileReference, FolderDownloadError,
     FolderDownloadOperation, FolderPublicationGuard, HostedImage, KeptAttachment,
     LibraryFolderManifest, LibraryManifestError, LibraryManifestItem, LibraryManifestKind,
-    MentionTarget, MessageExtras, QuickSite, Recipient, SharedFile, UploadedFile,
+    MentionTarget, MessageExtras, QuickSite, Recipient, ShareLinkScope, ShareLinkType, SharedFile,
+    UploadedFile,
 };
-pub use images::{StoredImage, data_url_image, is_account_image_url};
+pub use images::{IMAGE_CACHE_MAX_BYTES, StoredImage, data_url_image, is_account_image_url};
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use library::FolderDownloadApiError;
 pub use links::{
@@ -217,6 +231,7 @@ pub use message_link::{
 pub use message_window::{JumpPlan, WINDOW_PAGE_SIZE, WindowPage, jump_plan, without_islands};
 pub use notes_chat::{is_notes_chat, notes_chat_title};
 pub use people::{MentionCandidate, PersonCandidate, PersonSource};
+pub use personal_mentions::{personal_mentions, stored_mention_candidates};
 pub use presence::{Activity, Availability, Presence};
 pub use preview::{
     AUDIO_PREVIEW, BOT_ADDED_PREVIEW, CARD_PREVIEW, FILE_PREVIEW, FORWARD_PREVIEW, GIF_PREVIEW,
@@ -230,7 +245,12 @@ pub use receipts::{ReceiptReader, ReceiptState};
 pub use remote::{ChatsPage, DeltaPage, Remote, RemotePage};
 pub use scheduled::{NOTES_CHAT_ID, ScheduledExtras, scheduled_pictures};
 pub use server_search::needs_email_lookup;
-pub use session::GraphContentError;
+pub use session::{
+    AccessLink, AccessLinkScope, AccessLinkType, AccessOrigin, AccessOverviewError,
+    AccessPermission, AccessPrincipal, AccessPrincipalKind, AccessRole, GraphContentError,
+    LibraryAccessOverview, PermissionChange, PermissionMutationProof, PermissionMutationRefusal,
+    PermissionMutationResult, SessionEpochGuard,
+};
 pub use skin_tone::{skin_tone, store_account_skin_tone};
 pub use spans::{
     Align, CODE_BLOCK_ITEMTYPE, CalendarBodyPart, FontSize, Span, calendar_body_parts,
@@ -240,8 +260,8 @@ pub use store::{ConversationHit, HIGHLIGHT_END, HIGHLIGHT_START, SearchHit};
 pub use stored::{
     AttachmentInfo, EditPreserved, FileCard, FileKind, GroupMentionKind, ImageKind, ImageRef,
     MentionInfo, PROFILE_LINK_PREFIX, QuoteInfo, ReactionInfo, ReactionSummary, adaptive_cards,
-    adaptive_cards_from_attachments, attachments, can_delete, can_edit, card_texts, copy_text,
-    edit_preserved, editable_mention_inputs, files, files_from_attachments, images,
+    adaptive_cards_from_attachments, add_files, attachments, can_delete, can_edit, card_texts,
+    copy_text, edit_preserved, editable_mention_inputs, files, files_from_attachments, images,
     linked_message_spans, linked_message_spans_with, mentions, mentions_whole_chat, message_quote,
     message_spans, preview_language, quote_html, quotes, reaction_summaries, reactions,
     readable_text, rename_quoted_senders, set_quote_time_formatter, translated_spans,
@@ -249,10 +269,15 @@ pub use stored::{
 pub use table::{
     Cell, CellPlace, MergedCell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit,
 };
-pub use team_admin::{MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH};
+pub use team_admin::{
+    MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH, MAX_TEAM_NAME_LENGTH,
+};
 pub use teams_quote::chatsvc_kept_html;
 pub use time_zone::{local_time, utc_from_zone};
 pub use translation::{
     FALLBACK_TARGET, LanguageStamp, confident_language, default_target, language_name, min_chars,
     offered_language,
+};
+pub use voice_notes::{
+    VOICE_FILE_NAME, VoiceNote, VoicePost, card_id as voice_card_id, voice_notes,
 };

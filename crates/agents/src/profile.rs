@@ -2,10 +2,21 @@ use serde::{Deserialize, Serialize};
 
 const CLAUDE_COMMAND: &str =
     "claude -p --output-format stream-json --verbose --session-id {session_id}";
-const COPILOT_COMMAND: &str = "copilot -p {prompt} --output-format json --session-id {session_id}";
-pub(crate) const CODEX_COMMAND: &str = "codex exec --skip-git-repo-check {prompt}";
+const COPILOT_COMMAND: &str = "copilot --output-format json --session-id {session_id}";
+pub(crate) const CODEX_COMMAND: &str = "codex exec --skip-git-repo-check";
 const DSH_COMMAND: &str = "dsh --profile headless {prompt}";
 const HERMES_COMMAND: &str = "hermes chat --oneshot -Q -q {prompt}";
+const OPENCODE_COMMAND: &str = "opencode run --format json";
+/// Other users of the computer can read the arguments of a program, so these presets now get the
+/// prompt over standard input.
+const LEGACY_PROMPT_COMMANDS: [(&str, &str); 3] = [
+    (
+        "copilot -p {prompt} --output-format json --session-id {session_id}",
+        COPILOT_COMMAND,
+    ),
+    ("codex exec --skip-git-repo-check {prompt}", CODEX_COMMAND),
+    ("opencode run --format json {prompt}", OPENCODE_COMMAND),
+];
 pub(crate) const LEGACY_CLAUDE_WSL_OPEN_SESSION: &str =
     "wt.exe wsl.exe --cd {cwd} -e claude --resume {session_id}";
 pub(crate) const LEGACY_COPILOT_WSL_OPEN_SESSION: &str =
@@ -29,6 +40,7 @@ pub enum OutputFormat {
     #[default]
     ClaudeStreamJson,
     CopilotJsonl,
+    OpenCodeJsonl,
     Text,
 }
 
@@ -56,6 +68,10 @@ pub enum AgentBackend {
 pub struct AgentProfile {
     pub id: String,
     pub name: String,
+    /// Where the keyring has the API key. The one in `backend` goes first: it is newer, or there
+    /// is no keyring.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key_id: String,
     pub environment: Environment,
     pub command: String,
     pub output: OutputFormat,
@@ -83,13 +99,21 @@ impl AgentProfile {
         !self.is_command()
     }
 
-    /// The API key of a chat backend; `None` for a command profile, which has none.
-    pub fn api_key_mut(&mut self) -> Option<&mut String> {
-        match &mut self.backend {
-            AgentBackend::Command => None,
+    pub fn api_key(&self) -> &str {
+        match &self.backend {
             AgentBackend::OpenAi { api_key, .. } | AgentBackend::Anthropic { api_key, .. } => {
-                Some(api_key)
+                api_key
             }
+            AgentBackend::Command => "",
+        }
+    }
+
+    pub fn set_api_key(&mut self, key: String) {
+        match &mut self.backend {
+            AgentBackend::OpenAi { api_key, .. } | AgentBackend::Anthropic { api_key, .. } => {
+                *api_key = key
+            }
+            AgentBackend::Command => {}
         }
     }
 
@@ -113,6 +137,20 @@ impl AgentProfile {
         self.command.split_whitespace().next().unwrap_or("")
     }
 
+    pub(crate) fn migrate_prompt_command(&mut self) {
+        // On Windows the scan saves the file it found, such as `codex.cmd`.
+        let Some((program, arguments)) = self.command.split_once(' ') else {
+            return;
+        };
+        let name = crate::action::program_name(program);
+        let known = LEGACY_PROMPT_COMMANDS
+            .into_iter()
+            .find(|(legacy, _)| legacy.split_once(' ') == Some((name.as_str(), arguments)));
+        if let Some((_, arguments)) = known.and_then(|(_, command)| command.split_once(' ')) {
+            self.command = format!("{program} {arguments}");
+        }
+    }
+
     pub(crate) fn migrate_open_session_command(&mut self) {
         let replacement = match self.open_session_command.as_str() {
             LEGACY_CLAUDE_WSL_OPEN_SESSION => CLAUDE_WSL_OPEN_SESSION,
@@ -126,6 +164,7 @@ impl AgentProfile {
         Self {
             id: "claude".to_string(),
             name: "Claude Code (WSL)".to_string(),
+            key_id: String::new(),
             environment: Environment::Wsl { distro: None },
             command: CLAUDE_COMMAND.to_string(),
             output: OutputFormat::ClaudeStreamJson,
@@ -139,6 +178,7 @@ impl AgentProfile {
         Self {
             id: "claude-host".to_string(),
             name: "Claude Code".to_string(),
+            key_id: String::new(),
             environment: Environment::Host,
             command: CLAUDE_COMMAND.to_string(),
             output: OutputFormat::ClaudeStreamJson,
@@ -152,6 +192,7 @@ impl AgentProfile {
         Self {
             id: "copilot-host".to_string(),
             name: "Copilot CLI".to_string(),
+            key_id: String::new(),
             environment: Environment::Host,
             command: COPILOT_COMMAND.to_string(),
             output: OutputFormat::CopilotJsonl,
@@ -213,6 +254,20 @@ impl AgentProfile {
             environment: Environment::Host,
             command: HERMES_COMMAND.to_string(),
             output: OutputFormat::Text,
+            ..Self::default()
+        }
+    }
+
+    pub fn opencode_host() -> Self {
+        Self {
+            id: "opencode".to_string(),
+            name: "OpenCode".to_string(),
+            environment: Environment::Host,
+            command: OPENCODE_COMMAND.to_string(),
+            output: OutputFormat::OpenCodeJsonl,
+            open_session_command: windows_terminal(
+                "wt.exe -d {cwd} opencode --session {session_id}",
+            ),
             ..Self::default()
         }
     }
@@ -280,6 +335,7 @@ impl AgentProfile {
         Self {
             id: "copilot".to_string(),
             name: "Copilot CLI (WSL)".to_string(),
+            key_id: String::new(),
             environment: Environment::Wsl { distro: None },
             command: COPILOT_COMMAND.to_string(),
             output: OutputFormat::CopilotJsonl,
@@ -287,36 +343,5 @@ impl AgentProfile {
             mcp_config_flag: "--additional-mcp-config".to_string(),
             backend: AgentBackend::Command,
         }
-    }
-}
-
-#[cfg(test)]
-mod api_key_tests {
-    use super::*;
-
-    #[test]
-    fn only_chat_backends_have_an_api_key() {
-        let mut command = AgentProfile::default();
-        assert!(command.api_key_mut().is_none());
-        let mut open_ai = AgentProfile {
-            backend: AgentBackend::OpenAi {
-                base_url: "https://api.openai.com/v1".into(),
-                model: "m".into(),
-                api_key: "k1".into(),
-            },
-            ..AgentProfile::default()
-        };
-        *open_ai.api_key_mut().unwrap() = "k2".into();
-        assert!(
-            matches!(&open_ai.backend, AgentBackend::OpenAi { api_key, .. } if api_key == "k2")
-        );
-        let mut anthropic = AgentProfile {
-            backend: AgentBackend::Anthropic {
-                model: "m".into(),
-                api_key: "k".into(),
-            },
-            ..AgentProfile::default()
-        };
-        assert_eq!(anthropic.api_key_mut().map(|key| key.as_str()), Some("k"));
     }
 }

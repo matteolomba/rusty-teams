@@ -28,7 +28,7 @@ pub fn seed(store: &Store) {
     crate::agents::store_switch(store, true);
     let selected =
         |ids: &[&str]| mcp::Access::Selected(ids.iter().map(|id| (*id).to_owned()).collect());
-    mcp::save_policy(
+    let _ = mcp::save_policy(
         store,
         &mcp::AgentPolicy {
             enabled: true,
@@ -49,6 +49,9 @@ pub fn seed(store: &Store) {
         text: AGENT_DEMO_PROPOSAL.to_owned(),
         send_at: None,
         forward: None,
+        messages: Vec::new(),
+        importance: Default::default(),
+        gif: None,
         mentions: vec![store::AgentProposalMention {
             user_id: MARA_ID.to_owned(),
             name: "Mara Lindqvist".to_owned(),
@@ -85,6 +88,9 @@ pub fn seed(store: &Store) {
             .to_owned(),
         send_at: None,
         forward: None,
+        messages: Vec::new(),
+        importance: Default::default(),
+        gif: None,
         mentions: Vec::new(),
         images: Vec::new(),
         agent: Some("claude".to_owned()),

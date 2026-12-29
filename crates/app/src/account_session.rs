@@ -4,10 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use app_base::diagnostics::SessionDiagnostics;
 use app_base::orgs::Orgs;
 use app_base::user_activity;
 use gpui_kit::*;
-use state::keyring_vault::KeyringVault;
 use state::presence_link;
 use state::{account_context::AccountContext, account_context::TeamsContext};
 use store::Store;
@@ -15,7 +15,7 @@ use store::account::Account;
 use tokio::sync::mpsc;
 
 use crate::Arguments;
-use crate::app_state::{AppState, Mode};
+use crate::app_state::{AppState, Mode, WebViewProfile};
 use crate::backend::{self, BackendEvent};
 
 #[cfg(windows)]
@@ -47,6 +47,8 @@ pub struct AccountSession {
     browser: Option<crate::linux_browser::BrowserHost>,
     #[cfg(windows)]
     task_dialog_host: Option<Arc<webview::WebViewTransport>>,
+    web_pages: Option<WebViewProfile>,
+    diagnostics: SessionDiagnostics,
     events: Option<mpsc::UnboundedReceiver<BackendEvent>>,
 }
 
@@ -115,6 +117,14 @@ impl AccountSession {
                     TeamsContext::Personal => account_context.typed_email().is_none(),
                     TeamsContext::Work => !refused,
                 };
+        let folder = match arguments.database.as_deref() {
+            Some(database) => database.parent().map(Path::to_path_buf),
+            None => account.data_local_dir(),
+        };
+        let diagnostics = folder
+            .filter(|folder| !arguments.demo && !folder.as_os_str().is_empty())
+            .map(SessionDiagnostics::in_folder)
+            .unwrap_or_default();
         #[cfg(windows)]
         if !arguments.demo
             && arguments.database.is_none()
@@ -122,23 +132,24 @@ impl AccountSession {
             && refused
             && !state::account_context::os_sso_profile_dropped(&account)
         {
-            drop_work_profile(&account);
+            drop_work_profile(&account, &diagnostics);
         }
         let mode = Mode {
             demo: arguments.demo,
             read_only: arguments.read_only,
+            no_window: arguments.no_window,
             demo_sync: arguments.demo_sync,
             context,
             needs_email_prompt,
             demo_downloads: true,
         };
         #[cfg(windows)]
-        if arguments.demo {
-            crate::inline_video::configure(
-                std::env::temp_dir().join(&*account.scoped(DEMO_WEBVIEW_FOLDER)),
-                true,
-            );
-        }
+        let web_pages = arguments.demo.then(|| WebViewProfile {
+            user_data_folder: std::env::temp_dir().join(&*account.scoped(DEMO_WEBVIEW_FOLDER)),
+            os_sso: true,
+        });
+        #[cfg(not(windows))]
+        let web_pages = None;
         let mut orgs = if arguments.demo || context == TeamsContext::Personal {
             Orgs::default()
         } else {
@@ -165,7 +176,7 @@ impl AccountSession {
                 };
                 data_path(&account, &file)
             });
-            open_store(&path)
+            open_store(&path, &account)
         };
         AccountSession {
             account,
@@ -185,6 +196,8 @@ impl AccountSession {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            web_pages,
+            diagnostics,
             events: None,
         }
     }
@@ -217,6 +230,7 @@ impl AccountSession {
             };
             self.browser = Some(crate::linux_browser::BrowserHost::new(
                 self.account.clone(),
+                self.diagnostics.clone(),
                 self.context,
                 ui_events.clone(),
                 stale_guest_logins,
@@ -231,11 +245,16 @@ impl AccountSession {
             self.account.clone(),
             self.store.clone(),
             transport,
-            !arguments.read_only && self.mode.capabilities().work_presence,
-            user_activity::track_presence(user_input.clone()),
+            !arguments.read_only && !arguments.no_window && self.mode.capabilities().work_presence,
+            if arguments.no_window {
+                user_activity::nobody_there()
+            } else {
+                user_activity::track_presence(user_input.clone())
+            },
             self.context,
             self.personal_account.clone(),
             self.presence.clone(),
+            self.diagnostics.clone(),
         );
         app_base::runtime::handle().spawn(async move {
             while let Some(event) = backend_events.recv().await {
@@ -272,13 +291,20 @@ impl AccountSession {
                 Some(directory) => directory.join(webview_folder),
                 None => data_path(&self.account, webview_folder),
             };
-            crate::inline_video::configure(user_data_folder.clone(), self.os_sso);
+            self.web_pages = Some(WebViewProfile {
+                user_data_folder: user_data_folder.clone(),
+                os_sso: self.os_sso,
+            });
             let transport = webview::start(webview::HostConfig {
                 user_data_folder,
                 os_sso: self.os_sso,
                 login_hint: self.login_hint(),
+                expected_user: (self.context == TeamsContext::Work).then(|| self.cached_user()),
                 window_title: sign_in_title,
-                log: |line| app_base::diagnostics::record(line),
+                log: {
+                    let log = self.diagnostics.clone();
+                    Arc::new(move |line| log.record(line))
+                },
                 apps: match self.context {
                     TeamsContext::Work => &session::App::ALL,
                     TeamsContext::Personal => &session::App::PERSONAL,
@@ -298,15 +324,15 @@ impl AccountSession {
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(browser) = &self.browser {
-            return browser.start(self.store.clone());
+            return browser.start(self.store.clone(), self.cached_user());
         }
         let endpoint = arguments.endpoint.as_deref();
         let transport = session::CdpTransport::new(endpoint.unwrap_or(session::DEFAULT_ENDPOINT));
         Arc::new(transport.for_user(self.cached_user()))
     }
 
-    /// Whose chats the cache holds. A browser the app does not manage can be signed in as
-    /// somebody else, whose chats must not end up in it.
+    /// Whose chats the cache holds. The browser can be signed in as somebody else, whose chats must
+    /// not end up in it, and who must not send the messages that still wait in it.
     fn cached_user(&self) -> session::ExpectedUser {
         let store = self.store.clone();
         Arc::new(move || teams_core::cached_user_id(&store))
@@ -333,6 +359,8 @@ impl AccountSession {
             browser: self.browser.clone(),
             #[cfg(windows)]
             task_dialog_host: self.task_dialog_host.clone(),
+            web_pages: self.web_pages.clone(),
+            diagnostics: self.diagnostics.clone(),
         }
     }
 
@@ -356,6 +384,8 @@ impl AccountSession {
                 .map(crate::webview_sign_in::WebViewSignIn::control);
             state.task_dialog_host = self.task_dialog_host;
         }
+        state.web_pages = self.web_pages;
+        state.use_diagnostics(self.diagnostics);
         Some(SessionEvents {
             receiver: self.events?,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -388,6 +418,7 @@ impl SessionEvents {
     }
 
     pub fn forward(self, state: Entity<AppState>, cx: &mut App) {
+        let no_window = state.read(cx).mode.no_window;
         let SessionEvents {
             mut receiver,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -410,6 +441,13 @@ impl SessionEvents {
                 if let Some(browser) = &browser
                     && !guest
                     && !waits_for_call
+                    && !(no_window
+                        && matches!(
+                            event,
+                            BackendEvent::Connection(
+                                crate::backend::ConnectionState::LoginRequired
+                            )
+                        ))
                 {
                     browser.note_backend_event(&event);
                 }
@@ -440,6 +478,7 @@ impl SessionEvents {
                 if let Some(browser) = &browser
                     && !guest
                     && !waits_for_call
+                    && !no_window
                     && let BackendEvent::Connection(
                         crate::backend::ConnectionState::LoginRequired,
                     ) = &event
@@ -457,6 +496,7 @@ impl SessionEvents {
                 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 if let BackendEvent::GuestOrgRefused(tenant_id) = &event
                     && let Some(browser) = &browser
+                    && !no_window
                     && !state.read_with(cx, |state, _| state.in_call())
                 {
                     // Another org's call needs the browser. The refusal comes again after it.
@@ -466,8 +506,11 @@ impl SessionEvents {
                         continue;
                     }
                 }
-                state.update(cx, |state, cx| state.apply(event, cx));
-                app_base::diagnostics::record_if_slow(&kind, started.elapsed());
+                let log = state.update(cx, |state, cx| {
+                    state.apply(event, cx);
+                    state.diagnostics.clone()
+                });
+                log.record_if_slow(&kind, started.elapsed());
             }
         })
         .detach();
@@ -481,38 +524,26 @@ pub(crate) fn data_path(account: &Account, name: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
-fn open_store(path: &Path) -> Store {
-    open_store_after_restart(path).expect("cache database")
-}
-
-/// Secrets live in the OS keyring, apart for each tenant database (ADR 0200).
-pub(crate) fn with_keyring(store: Store, path: &Path) -> Store {
-    store.with_vault(Arc::new(keyring_vault(path)))
-}
-
-pub(crate) fn keyring_vault(path: &Path) -> KeyringVault {
-    KeyringVault::new(path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    ))
+fn open_store(path: &Path, account: &Account) -> Store {
+    open_store_after_restart(path, account).expect("cache database")
 }
 
 /// The process before a restart may still hold the cache a moment longer, hence the retries. They
 /// do not help when the file itself is broken or from a newer version.
-pub(crate) fn open_store_after_restart(path: &Path) -> store::Result<Store> {
+pub(crate) fn open_store_after_restart(path: &Path, account: &Account) -> store::Result<Store> {
     for _ in 1..STORE_OPEN_ATTEMPTS {
-        match Store::open(path) {
+        match Store::open_in_account(path, account) {
             Err(error) if !error.is_permanent() => std::thread::sleep(STORE_OPEN_INTERVAL),
-            opened => return opened.map(|store| with_keyring(store, path)),
+            opened => return opened,
         }
     }
-    Store::open(path).map(|store| with_keyring(store, path))
+    Store::open_in_account(path, account)
 }
 
 /// Drops the work WebView2 profile once, so Microsoft's account picker shows after a refused
 /// consumer token. The previous process may hold it a moment longer, hence the retries.
 #[cfg(windows)]
-fn drop_work_profile(account: &Account) {
+fn drop_work_profile(account: &Account, log: &SessionDiagnostics) {
     let folder = data_path(account, WEBVIEW_FOLDER);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while folder.exists() && std::time::Instant::now() < deadline {
@@ -522,7 +553,7 @@ fn drop_work_profile(account: &Account) {
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
     if folder.exists() {
-        app_base::diagnostics::record("os sso: the work profile could not be removed");
+        log.record("os sso: the work profile could not be removed");
     } else {
         // Keep OS SSO off, but do not drop a fresh sign-in on every later start.
         state::account_context::mark_os_sso_profile_dropped(account);

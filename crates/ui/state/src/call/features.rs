@@ -25,12 +25,13 @@ pub struct TransferCandidate {
 
 pub fn room_closed_move(call: &ActiveCall, reason: &EndReason) -> Option<PendingMove> {
     let room = call.model.breakout.as_ref()?;
-    if *reason != EndReason::Remote(EndKind::RoomClosed) {
+    if call.pending_leave || *reason != EndReason::Remote(EndKind::RoomClosed) {
         return None;
     }
     return_move(room, call)
 }
 
+/// `None` when the way back to the main meeting is not known.
 fn return_move(room: &BreakoutState, call: &ActiveCall) -> Option<PendingMove> {
     Some(PendingMove {
         target: room
@@ -64,6 +65,7 @@ impl AppState {
 
     pub fn open_call_transcript(&mut self, panel: AnyView, cx: &mut Context<Self>) {
         self.transcript_panel = Some(panel);
+        self.breakout_panel = None;
         self.show_call_transcript(cx);
     }
 
@@ -412,7 +414,7 @@ impl AppState {
         let Some(call) = self
             .call
             .as_mut()
-            .filter(|call| call.pending_move.is_none())
+            .filter(|call| call.pending_move.is_none() && !call.pending_leave)
         else {
             return;
         };
@@ -463,7 +465,7 @@ impl AppState {
         let Some(call) = self
             .call
             .as_mut()
-            .filter(|call| call.pending_move.is_none())
+            .filter(|call| call.pending_move.is_none() && !call.pending_leave)
         else {
             return;
         };
@@ -525,6 +527,66 @@ mod tests {
 
     use crate::app_state::{AppEvent, AppState, Mode};
     use crate::call::CallModel;
+
+    fn target(thread: &str) -> calling::MeetingTarget {
+        calling::MeetingTarget {
+            organizer_id: "org-1".into(),
+            tenant_id: "tenant-1".into(),
+            thread_id: thread.into(),
+            message_id: Some("0".into()),
+            meeting_data: None,
+        }
+    }
+
+    fn to_room() -> calling::BreakoutMove {
+        calling::BreakoutMove {
+            target: target("19:room@thread.v2"),
+            room_name: "Room 1".into(),
+            returning: false,
+        }
+    }
+
+    const ROOM_CLOSED: calling::EndReason =
+        calling::EndReason::Remote(calling::EndKind::RoomClosed);
+
+    #[gpui_kit::test]
+    fn leaving_a_breakout_room_joins_no_other_meeting(cx: &mut TestAppContext) {
+        let app = connected_meeting_app(cx);
+        app.update(cx, |state, cx| {
+            let room = crate::call::model::BreakoutState {
+                room_name: "Room 1".into(),
+                main: Some(target("19:main@thread.v2")),
+                main_title: "Main".into(),
+            };
+            state.call.as_mut().unwrap().model.breakout = Some(room);
+            let call = state.call.as_ref().unwrap();
+            let back = super::room_closed_move(call, &ROOM_CLOSED).unwrap();
+            assert_eq!(back.target, target("19:main@thread.v2"));
+
+            state.begin_breakout_move(to_room(), cx);
+            assert!(state.call.as_ref().unwrap().pending_move.is_some());
+            state.leave_call(cx);
+            state.begin_breakout_move(to_room(), cx);
+            state.return_to_main_meeting(cx);
+            let call = state.call.as_ref().unwrap();
+            assert!(call.pending_move.is_none());
+            assert!(super::room_closed_move(call, &ROOM_CLOSED).is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_closed_room_without_a_known_main_meeting_just_ends(cx: &mut TestAppContext) {
+        let app = connected_meeting_app(cx);
+        app.update(cx, |state, _| {
+            let call = state.call.as_mut().unwrap();
+            call.model.breakout = Some(crate::call::model::BreakoutState {
+                room_name: "Room 1".into(),
+                main: None,
+                main_title: "Main".into(),
+            });
+            assert!(super::room_closed_move(call, &ROOM_CLOSED).is_none());
+        });
+    }
 
     fn connected_meeting_app(cx: &mut TestAppContext) -> gpui_kit::Entity<AppState> {
         cx.update(gpui_kit::init);

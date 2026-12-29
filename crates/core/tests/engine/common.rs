@@ -7,7 +7,7 @@ use graph::{
     Channel, Chat, DriveFolder, Member, Message, MessageExtras, MessageTarget, OutgoingMention,
     Photo, Presence, Recipient, SharedFile, Team, UploadDestination, UploadedFile, User,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use store::{ChannelRecord, Store, TeamRecord};
 use teams_core::{
     ChatsPage, DeltaPage, Error, NOTES_CHAT_ID, Remote, RemotePage, Result, SyncConfig, SyncEngine,
@@ -104,9 +104,18 @@ pub(crate) struct Fake {
     /// `/me/joinedTeams` answers with this HTTP status, as Graph does for some guests (403).
     pub(crate) teams_status: Mutex<Option<u16>>,
     pub(crate) failing_team: Mutex<Option<String>>,
+    /// The answer of `incomingChannels` for every team.
+    pub(crate) incoming: Mutex<Vec<Value>>,
+    pub(crate) incoming_fails: Mutex<bool>,
+    /// The team whose answer fails alone.
+    pub(crate) incoming_fails_for: Mutex<Option<String>>,
+    /// The answer of `associatedTeams`; each of these teams has one shared channel.
+    pub(crate) associated: Mutex<Vec<Team>>,
     pub(crate) failing_cards: Mutex<bool>,
     pub(crate) chat_calls: Mutex<usize>,
     pub(crate) chat_messages_fail: Mutex<bool>,
+    /// Fails the next cancel of a scheduled message.
+    pub(crate) fail_cancel_scheduled: Mutex<bool>,
     /// The chat service knows no thread for the chat: its newest page answers HTTP 404
     /// `LocationLookupFailed`.
     pub(crate) chat_thread_missing: Mutex<bool>,
@@ -126,6 +135,15 @@ pub(crate) struct Fake {
     pub(crate) calls: Mutex<Vec<String>>,
     pub(crate) delta_items: Mutex<Vec<Message>>,
     pub(crate) thread_replies: Mutex<Vec<Message>>,
+    /// What the channel feed names as sent to the channel as well; none makes the feed fail.
+    pub(crate) feed_shared_replies: Mutex<Option<Vec<String>>>,
+    /// The thread state the feed names, read together with the shared replies.
+    pub(crate) feed_threads: Mutex<Vec<chatsvc::ThreadState>>,
+    /// What `rc_list` answers by channel (a test sets the next answer before each read); a channel
+    /// without one is not faked and records nothing.
+    pub(crate) rc_lists: Mutex<HashMap<String, chatsvc::RcList>>,
+    /// While set, the next `rc_list` waits for it after it was recorded.
+    pub(crate) rc_list_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// Reading the replies of this root fails with this status.
     pub(crate) failing_replies: Mutex<Option<(String, u16)>>,
     pub(crate) delta_fails: Mutex<bool>,
@@ -151,6 +169,7 @@ pub(crate) struct Fake {
     pub(crate) roster_delay: std::time::Duration,
     pub(crate) denied_roster: bool,
     pub(crate) channel_roster: Mutex<Option<Vec<Member>>>,
+    pub(crate) user_names: Mutex<HashMap<String, String>>,
     pub(crate) missing_mention_scopes: bool,
     pub(crate) horizons: Mutex<Vec<chatsvc::MemberHorizon>>,
     pub(crate) horizon_calls: Mutex<usize>,
@@ -183,6 +202,8 @@ pub(crate) struct Fake {
     pub(crate) timed_hides: Mutex<Vec<(String, i64)>>,
     pub(crate) next_hide_error: Mutex<Option<Error>>,
     pub(crate) next_clear_history_error: Mutex<Option<Error>>,
+    /// Chats whose history another client removed, up to a time in milliseconds.
+    pub(crate) cleared_histories: Mutex<HashMap<String, i64>>,
     pub(crate) read_states: Mutex<Vec<(String, chatsvc::ReadHorizon)>>,
     /// Conversations too old for the first page of the states.
     pub(crate) old_states: Mutex<Vec<String>>,
@@ -418,6 +439,11 @@ impl Remote for Handle {
         })
     }
 
+    async fn user_names(&self, user_ids: &[String]) -> HashMap<String, String> {
+        self.record(format!("user names {}", user_ids.join(",")));
+        self.user_names.lock().unwrap().clone()
+    }
+
     async fn channel_roster(&self, channel_id: &str) -> Result<Vec<Member>> {
         self.record(format!("full roster {channel_id}"));
         Ok(vec![
@@ -454,7 +480,10 @@ impl Remote for Handle {
             return Err(graph::Error::Session(session::Error::api(
                 status,
                 "https://graph.microsoft.com/v1.0/me/joinedTeams",
-                json!({"error": {"message": "Forbidden"}}),
+                json!({"error": {"message": match status {
+                    401 => r#"Unauthorized: Additional claims required {"access_token":{"capolids":{"essential":true}}}"#,
+                    _ => "Forbidden",
+                }}}),
             ))
             .into());
         }
@@ -474,7 +503,39 @@ impl Remote for Handle {
                 if failing.as_deref() == Some(team_id.as_str()) {
                     return Err(Error::Unsupported("forced failure"));
                 }
-                Ok(vec![serde_json::from_value(json!({"id": CHANNEL, "displayName": "General", "membershipType": "standard"})).unwrap()])
+                let hosts = self.associated.lock().unwrap();
+                let (id, name, kind) = if hosts.iter().any(|team| &team.id == team_id) {
+                    ("19:hosted@thread.tacv2", "Hosted", "unknownFutureValue")
+                } else {
+                    (CHANNEL, "General", "standard")
+                };
+                let channel = json!({"id": id, "displayName": name, "membershipType": kind});
+                Ok(vec![serde_json::from_value(channel).unwrap()])
+            })
+            .collect())
+    }
+
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(self.associated.lock().unwrap().clone())
+    }
+
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<graph::IncomingChannel>>>> {
+        if *self.incoming_fails.lock().unwrap() {
+            return Err(Error::Unsupported("forced failure"));
+        }
+        let channels = self.incoming.lock().unwrap().clone();
+        Ok(team_ids
+            .iter()
+            .map(|team_id| {
+                if self.incoming_fails_for.lock().unwrap().as_ref() == Some(team_id) {
+                    return Err(Error::Unsupported("forced failure"));
+                }
+                Ok((channels.iter())
+                    .map(|channel| serde_json::from_value(channel.clone()).unwrap())
+                    .collect())
             })
             .collect())
     }
@@ -801,8 +862,19 @@ impl Remote for Handle {
         Ok(message(9002, 502, html))
     }
 
+    async fn find_posted(
+        &self,
+        conversation_id: &str,
+        client_message_id: &str,
+    ) -> Result<Option<String>> {
+        self.record(format!("find posted {conversation_id} {client_message_id}"));
+        let known = client_message_id == "known" && !conversation_id.contains(";messageid=");
+        Ok(known.then(|| "77".to_owned()))
+    }
+
     async fn post_chatsvc_message(
         &self,
+        _client_message_id: Option<&str>,
         conversation: &chatsvc::ConversationRef,
         html: &str,
         display_name: &str,
@@ -841,6 +913,23 @@ impl Remote for Handle {
             url:
                 "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-ams/views/imgpsh_fullsize"
                     .to_owned(),
+        })
+    }
+
+    async fn upload_ams_voice(
+        &self,
+        conversation_id: &str,
+        bytes: &[u8],
+        filename: &str,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        self.record(format!(
+            "ams voice {conversation_id} {filename} {}",
+            bytes.len()
+        ));
+        Ok(chatsvc::ams::AmsImage {
+            object_id: "0-ams".to_owned(),
+            url: "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-ams/views/audio"
+                .to_owned(),
         })
     }
 
@@ -919,6 +1008,16 @@ impl Remote for Handle {
                     notification_settings: None,
                     history_cleared_ms: None,
                     hidden_at_ms: None,
+                }),
+        );
+        let cleared = self.cleared_histories.lock().unwrap().clone();
+        states.extend(
+            cleared
+                .into_iter()
+                .map(|(id, cleared_ms)| chatsvc::ConversationState {
+                    id,
+                    history_cleared_ms: Some(cleared_ms),
+                    ..chatsvc::ConversationState::default()
                 }),
         );
         let timed = self.timed_hides.lock().unwrap().clone();
@@ -1149,6 +1248,22 @@ impl Remote for Handle {
             } else {
                 "https://dl.example/big".into()
             },
+        })
+    }
+
+    async fn library_item_version(
+        &self,
+        drive_id: &str,
+        item_id: &str,
+        version_id: &str,
+    ) -> Result<teams_core::DriveItemVersion> {
+        self.record(format!("resolve version {drive_id}/{item_id} {version_id}"));
+        Ok(teams_core::DriveItemVersion {
+            id: version_id.into(),
+            modified_at: None,
+            modified_by: None,
+            size: Some(2 * graph::DOWNLOAD_CHUNK_BYTES + 3),
+            download_url: Some("https://dl.example/version".into()),
         })
     }
 
@@ -1495,6 +1610,9 @@ impl Remote for Handle {
 
     async fn cancel_scheduled(&self, draft_id: &str) -> Result<()> {
         self.record(format!("cancel scheduled {draft_id}"));
+        if std::mem::take(&mut *self.fail_cancel_scheduled.lock().unwrap()) {
+            return Err(Error::Unsupported("scripted cancel failure"));
+        }
         Ok(())
     }
 
@@ -1543,6 +1661,36 @@ impl Remote for Handle {
             gate.notified().await;
         }
         Ok(self.link_pages.lock().unwrap().clone())
+    }
+
+    async fn channel_feed(
+        &self,
+        team_thread_id: &str,
+        channel_id: &str,
+    ) -> Result<chatsvc::ChannelFeed> {
+        self.record(format!("channel_feed {team_thread_id} {channel_id}"));
+        match self.feed_shared_replies.lock().unwrap().clone() {
+            Some(shared_reply_ids) => Ok(chatsvc::ChannelFeed {
+                shared_reply_ids,
+                threads: self.feed_threads.lock().unwrap().clone(),
+            }),
+            None => unsupported(),
+        }
+    }
+
+    async fn rc_list(&self, channel_id: &str, since_ms: i64) -> Result<chatsvc::RcList> {
+        let list = self.rc_lists.lock().unwrap().get(channel_id).cloned();
+        match list {
+            Some(list) => {
+                self.record(format!("rc_list {channel_id} {since_ms}"));
+                let gate = self.rc_list_gate.lock().unwrap().take();
+                if let Some(gate) = gate {
+                    gate.notified().await;
+                }
+                Ok(list)
+            }
+            None => unsupported(),
+        }
     }
 
     async fn message_emotions(

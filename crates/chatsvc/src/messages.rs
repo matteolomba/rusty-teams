@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use session::{ApiResponse, IC3, Method, Request, Scope, Session};
 
 use crate::error::{Error, Result};
@@ -154,31 +154,42 @@ impl<T: MessageTransport> Messages<T> {
         message_id: &str,
         html: &str,
     ) -> Result<()> {
-        self.edit_message_with_mentions(conversation, message_id, html, None, None, None)
+        self.edit_message_with(conversation, message_id, html, &EditChanges::default())
             .await
     }
 
-    /// `mentions` is the JSON text of the chatsvc mention entries for the spans in `html`.
-    /// The PUT replaces all properties, so subjects and the `qtdMsgs` JSON must be sent again.
-    pub async fn edit_message_with_mentions(
+    /// The PUT replaces all properties: what the message has besides these is read first and sent
+    /// again, or its files, cards, links and importance would be gone for everybody.
+    pub async fn edit_message_with(
         &self,
         conversation: &ConversationRef,
         message_id: &str,
         html: &str,
-        mentions: Option<&str>,
-        subject: Option<&str>,
-        qtd_msgs: Option<&str>,
+        changes: &EditChanges<'_>,
     ) -> Result<()> {
         let url = self.message_url(conversation, message_id);
-        let mut body = edit_body(message_id, html);
-        if let Some(mentions) = mentions {
-            body["properties"]["mentions"] = json!(mentions);
+        let current = self.current_properties(&url).await?;
+        let mut body = edit_body(message_id, html, kept_properties(&current, html));
+        let changed = [
+            ("mentions", changes.mentions),
+            ("subject", changes.subject),
+            ("qtdMsgs", changes.qtd_msgs),
+            ("importance", changes.importance),
+        ];
+        for (name, value) in changed {
+            if let Some(value) = value {
+                body["properties"][name] = json!(value);
+            }
         }
-        if let Some(subject) = subject {
-            body["properties"]["subject"] = json!(subject);
-        }
-        if let Some(qtd_msgs) = qtd_msgs {
-            body["properties"]["qtdMsgs"] = json!(qtd_msgs);
+        if !changes.new_files.is_empty() {
+            let files = &mut body["properties"]["files"];
+            let mut listed: Vec<Value> = match &*files {
+                Value::String(text) => serde_json::from_str(text).unwrap_or_default(),
+                Value::Array(listed) => listed.clone(),
+                _ => Vec::new(),
+            };
+            listed.extend_from_slice(changes.new_files);
+            *files = json!(Value::Array(listed).to_string());
         }
         let mut answer = self.put(&url, &body).await?;
         if answer.status == 404 {
@@ -309,12 +320,26 @@ impl<T: MessageTransport> Messages<T> {
         display_name: &str,
         properties: &Value,
     ) -> Result<String> {
+        let id = new_client_message_id();
+        self.post_message_as(&id, conversation, html, display_name, properties)
+            .await
+    }
+
+    /// `client_message_id` finds the message again when the answer got lost.
+    pub async fn post_message_as(
+        &self,
+        client_message_id: &str,
+        conversation: &ConversationRef,
+        html: &str,
+        display_name: &str,
+        properties: &Value,
+    ) -> Result<String> {
         let url = format!(
             "{}/{}/messages",
             self.base_url,
             encode(&conversation.conversation_id())
         );
-        let body = rich_text_body(html, display_name, properties);
+        let body = message_body(client_message_id, html, display_name, properties, None);
         let answer = self
             .transport
             .send(Request::with_body(Method::Post, &url, body))
@@ -366,6 +391,17 @@ impl<T: MessageTransport> Messages<T> {
         ensure_success(&answer)
     }
 
+    /// Without them nothing is written: an edit that loses a file is worse than none.
+    async fn current_properties(&self, url: &str) -> Result<Value> {
+        let mut answer = self.transport.send(Request::get(url)).await?;
+        if answer.status == 404 {
+            tokio::time::sleep(self.retry_delay).await;
+            answer = self.transport.send(Request::get(url)).await?;
+        }
+        ensure_success(&answer)?;
+        Ok(answer.body["properties"].take())
+    }
+
     async fn put(&self, url: &str, body: &Value) -> Result<ApiResponse> {
         self.transport
             .send(Request::with_body(Method::Put, url, body.clone()))
@@ -373,7 +409,22 @@ impl<T: MessageTransport> Messages<T> {
     }
 }
 
-fn edit_body(message_id: &str, html: &str) -> Value {
+/// What an edit writes besides the text. `None` leaves it as it is.
+#[derive(Debug, Default)]
+pub struct EditChanges<'a> {
+    /// The JSON text of the mention entries for the spans in the html.
+    pub mentions: Option<&'a str>,
+    pub subject: Option<&'a str>,
+    pub qtd_msgs: Option<&'a str>,
+    /// Empty for a standard message.
+    pub importance: Option<&'a str>,
+    /// Join the files the message has.
+    pub new_files: &'a [Value],
+}
+
+fn edit_body(message_id: &str, html: &str, mut properties: Map<String, Value>) -> Value {
+    let edited_at = Utc::now().timestamp_millis().to_string();
+    properties.insert("edittime".to_owned(), json!(edited_at));
     json!({
         "id": message_id,
         // Teams treats the edit as a fresh write and echoes it back under this id.
@@ -381,8 +432,62 @@ fn edit_body(message_id: &str, html: &str) -> Value {
         "content": html,
         "messagetype": "RichText/Html",
         "contenttype": "text",
-        "properties": {"edittime": Utc::now().timestamp_millis().to_string()},
+        "properties": properties,
     })
+}
+
+/// What a client writes into a message. The service makes the others itself, such as the
+/// reactions and the language.
+const KEPT_ON_EDIT: [&str; 9] = [
+    "importance",
+    "subject",
+    "title",
+    "files",
+    "cards",
+    "links",
+    "formatVariant",
+    "crossPostId",
+    "isSharedInMain",
+];
+/// Where a forwarded message comes from. Several have a number behind the name.
+const FORWARD_CONTEXT: &str = "originalMessageContext";
+const MENTION_TYPE: &str = "schema.skype.com/Mention";
+
+fn kept_properties(current: &Value, html: &str) -> Map<String, Value> {
+    let kept = |name: &str| {
+        KEPT_ON_EDIT.contains(&name)
+            || name.starts_with(FORWARD_CONTEXT)
+            // For the spans that are still in the text; new ones replace them.
+            || (name == "mentions" && html.contains(MENTION_TYPE))
+    };
+    let current = current.as_object().into_iter().flatten();
+    let mut properties: Map<String, Value> = current
+        .filter(|(name, value)| kept(name) && !value.is_null())
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    if let Some(links) = properties.get_mut("links") {
+        *links = links_in(links, html);
+    }
+    properties
+}
+
+/// The previews of the links that are still in the text.
+fn links_in(links: &Value, html: &str) -> Value {
+    let listed: Option<Vec<Value>> = match links {
+        Value::String(text) => serde_json::from_str(text).ok(),
+        list => serde_json::from_value(list.clone()).ok(),
+    };
+    let Some(mut listed) = listed else {
+        return links.clone();
+    };
+    listed.retain(|link| {
+        let url = link["url"].as_str().or(link["itemid"].as_str());
+        url.is_none_or(|url| html.contains(url) || html.contains(&url.replace('&', "&amp;")))
+    });
+    match links {
+        Value::String(_) => json!(Value::Array(listed).to_string()),
+        _ => Value::Array(listed),
+    }
 }
 
 pub(crate) fn message_body(
@@ -407,21 +512,16 @@ pub(crate) fn message_body(
     body
 }
 
-fn rich_text_body(html: &str, display_name: &str, properties: &Value) -> Value {
-    message_body(
-        &new_client_message_id(),
-        html,
-        display_name,
-        properties,
-        None,
-    )
-}
-
 const CLIENT_MESSAGE_ID_LENGTH: usize = 19;
 
 /// Teams web: two random `uint32` as decimal strings, joined and cut to 19 characters.
 pub fn new_client_message_id() -> String {
-    let random = uuid::Uuid::new_v4().as_u128();
+    client_message_id(uuid::Uuid::new_v4())
+}
+
+/// Always the same for the same `id`, so a queued message keeps its own over every try.
+pub fn client_message_id(id: uuid::Uuid) -> String {
+    let random = id.as_u128();
     let first = (random >> 96) as u32;
     let second = (random >> 64) as u32;
     let mut id = format!("{first}{second}");
@@ -720,8 +820,8 @@ mod edit_tests {
 
     #[test]
     fn an_edit_carries_its_own_fresh_client_message_id() {
-        let first = edit_body("m1", "<p>a</p>");
-        let second = edit_body("m1", "<p>b</p>");
+        let first = edit_body("m1", "<p>a</p>", Map::new());
+        let second = edit_body("m1", "<p>b</p>", Map::new());
         assert_eq!(first["id"], json!("m1"));
         assert!(
             first["clientmessageid"]

@@ -18,6 +18,7 @@ use crate::runtime;
 use crate::theme;
 use crate::views::widgets::icon;
 use app_agents_state::agents::errors::localize_agent_message;
+use app_agents_state::agents::provider_keys::with_api_key;
 use app_agents_state::agents::raise_notice;
 
 const DEFAULT_DISTRO: &str = "Ubuntu";
@@ -346,7 +347,10 @@ impl AgentsSettings {
         let ticket = self.models_request;
         self.probe = Probe::Running;
         cx.notify();
-        let receiver = runtime::spawn(async move { agents::list_models(&profile).await });
+        let receiver = runtime::spawn(async move {
+            let profile = with_api_key(profile).await?;
+            agents::list_models(&profile).await
+        });
         cx.spawn(async move |this, cx| {
             let result = receiver
                 .await
@@ -746,6 +750,7 @@ fn agent_presets() -> Vec<Preset> {
             ("Claude Code (WSL)", AgentProfile::claude_wsl),
             ("Claude Code (Windows)", AgentProfile::claude_host),
             ("Copilot CLI (WSL)", AgentProfile::copilot_wsl),
+            ("OpenCode", AgentProfile::opencode_host),
         ]
     } else {
         vec![
@@ -754,6 +759,7 @@ fn agent_presets() -> Vec<Preset> {
             ("Codex CLI", AgentProfile::codex_host),
             ("DeepSeek Harness", AgentProfile::dsh_host),
             ("Hermes Agent", AgentProfile::hermes_host),
+            ("OpenCode", AgentProfile::opencode_host),
         ]
     };
     presets.extend([

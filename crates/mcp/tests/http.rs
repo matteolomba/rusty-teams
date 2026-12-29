@@ -79,7 +79,11 @@ struct FakeSource {
     receipts: Arc<Mutex<FakeReceipts>>,
     list_changes: ListChanges,
     saved_changes: SavedChanges,
+    detailed: Detailed,
 }
+
+/// The positions of the meetings that were last asked for with details.
+type Detailed = Arc<Mutex<Option<std::ops::Range<usize>>>>;
 
 /// Message, first message of its thread, saved or not.
 type SavedChanges = Arc<Mutex<Vec<(String, Option<String>, bool)>>>;
@@ -276,6 +280,7 @@ impl TeamsSource for FakeSource {
             end: Utc.with_ymd_and_hms(2026, 10, 7, 10, 0, 0).unwrap(),
             all_day: false,
             meeting: true,
+            online: true,
             cancelled: meeting_id == "cancelled",
         });
         Box::pin(async { Ok(invitation) })
@@ -621,6 +626,27 @@ impl TeamsSource for FakeSource {
         matches!(emoji, "\u{1F44D}" | "\u{2764}")
     }
 
+    fn gifs(&self, query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
+        Box::pin(async move {
+            Ok(vec![store::GifRecord {
+                url: format!("https://media.giphy.com/{query}.gif"),
+                title: query,
+                width: 200,
+                height: 100,
+            }])
+        })
+    }
+
+    fn calendar_page(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        detailed: std::ops::Range<usize>,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
+        *self.detailed.lock().unwrap() = Some(detailed);
+        self.calendar(start, end, true)
+    }
+
     fn calendar(
         &self,
         start: DateTime<Utc>,
@@ -651,6 +677,7 @@ impl TeamsSource for FakeSource {
             location: None,
             description: None,
             attendees: Vec::new(),
+            options: Default::default(),
         };
         let meeting = |title: &str, hour: u32, chat_id: &str| meeting_on(7, title, hour, chat_id);
         let meeting_between = |day: u32, title: &str, from: (u32, u32), to: (u32, u32)| Meeting {
@@ -827,6 +854,7 @@ struct Harness {
     ui: std::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<UiEvent>>,
     list_changes: ListChanges,
     saved_changes: SavedChanges,
+    detailed: Detailed,
 }
 
 impl Harness {
@@ -878,6 +906,7 @@ impl Harness {
         let receipts = Arc::new(Mutex::new(FakeReceipts::default()));
         let list_changes = ListChanges::default();
         let saved_changes = SavedChanges::default();
+        let detailed = Detailed::default();
         let server = mcp::start(
             hub.clone(),
             Arc::new(FakeSource {
@@ -889,6 +918,7 @@ impl Harness {
                 receipts: receipts.clone(),
                 list_changes: list_changes.clone(),
                 saved_changes: saved_changes.clone(),
+                detailed: detailed.clone(),
             }),
             0,
             TOKEN.to_owned(),
@@ -905,6 +935,7 @@ impl Harness {
             ui: std::sync::Mutex::new(receiver),
             saved_changes,
             list_changes,
+            detailed,
         }
     }
 
@@ -2424,6 +2455,7 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
             receipts: Arc::new(Mutex::new(FakeReceipts::default())),
             list_changes: ListChanges::default(),
             saved_changes: SavedChanges::default(),
+            detailed: Detailed::default(),
         }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
@@ -2447,10 +2479,11 @@ async fn the_server_does_not_start_without_a_token() {
         receipts: Arc::default(),
         list_changes: ListChanges::default(),
         saved_changes: SavedChanges::default(),
+        detailed: Detailed::default(),
     };
     let result = mcp::start(hub, Arc::new(source), 0, String::new()).await;
     let error = result.err().expect("an empty token keeps the server off");
-    assert!(matches!(error, mcp::ServerError::MissingToken), "{error}");
+    assert!(matches!(error, mcp::ServerError::NoToken), "{error}");
 }
 
 #[tokio::test]
@@ -2787,6 +2820,24 @@ async fn get_transcript_reads_the_recording_of_one_occurrence() {
         assert!(is_error);
         assert!(text.contains("not a finished recording"), "{text}");
     }
+}
+
+#[tokio::test]
+async fn a_page_of_meetings_asks_for_the_details_of_that_page() {
+    let harness = Harness::start_with_details(true, true, true, false).await;
+    let window = json!({"since": "2026-10-07T00:00:00Z", "until": "2026-10-20T00:00:00Z"});
+    for (limit, cursor, expected) in [(2, None, 0..2), (3, Some("2"), 2..5)] {
+        let mut asked = window.clone();
+        asked["limit"] = json!(limit);
+        asked["cursor"] = json!(cursor);
+        let (status, page) = command(&harness, "meeting/list", asked).await;
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(page["items"].as_array().unwrap().len(), limit);
+        assert_eq!(*harness.detailed.lock().unwrap(), Some(expected));
+    }
+    let asked = json!({"start": "2026-10-07T00:00:00Z", "end": "2026-10-20T00:00:00Z"});
+    call(&harness.client().await, "list_meetings", asked).await;
+    assert_eq!(*harness.detailed.lock().unwrap(), Some(0..usize::MAX));
 }
 
 #[tokio::test]
@@ -3561,6 +3612,12 @@ async fn other_calendars_need_the_calendar_and_must_be_known() {
         (true, "calendar/list", json!({}), 200),
         (true, "meeting/list", of("team"), 200),
         (true, "meeting/list", of("other"), 404),
+        (
+            true,
+            "calendar/set",
+            json!({"calendar": "team", "shown": false}),
+            403,
+        ),
     ] {
         harness.hub.set_policy(AgentPolicy {
             calendar,
@@ -3671,6 +3728,132 @@ async fn changing_a_meeting_waits_for_the_user_and_keeps_its_length() {
 }
 
 #[tokio::test]
+async fn meeting_options_are_checked_and_wait_for_the_user() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        meetings: true,
+        ..policy
+    });
+    for (asked, expected) in [
+        (json!({"meeting": "own", "options": {"door": "on"}}), 400),
+        (json!({"meeting": "own", "options": {"lobby": "on"}}), 400),
+        (
+            json!({"meeting": "own", "title": "Plan", "options": {"mic": "off"}}),
+            400,
+        ),
+        (
+            json!({"meeting": "own", "categories": ["Blue"], "options": {"mic": "off"}}),
+            400,
+        ),
+        (
+            json!({"meeting": "invited", "options": {"mic": "off"}}),
+            400,
+        ),
+        (
+            json!({"meeting": "unknown", "options": {"mic": "off"}}),
+            404,
+        ),
+        (
+            json!({"meeting": "own", "options": {"lobby": "me", "mic": "off"}}),
+            200,
+        ),
+    ] {
+        let (status, body) = command(&harness, "meeting/set", asked.clone()).await;
+        assert_eq!(status, expected, "{asked}: {body}");
+    }
+    let pending = harness.hub.pending_changes();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert!(harness.hub.policy().can_change(&pending[0].change, ""));
+    let mcp::ReviewedChange::SetMeetingOptions { options, .. } = &pending[0].change else {
+        panic!("{pending:?}");
+    };
+    assert_eq!(options["lobby"], "me");
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        meetings: false,
+        ..policy
+    });
+    assert!(!harness.hub.policy().can_change(&pending[0].change, ""));
+}
+
+#[tokio::test]
+async fn a_message_can_be_important_and_urgent_only_in_a_chat() {
+    let harness = Harness::start(true).await;
+    let send = |importance: &str| json!({"conversation": ALLOWED_CHAT, "text": "hi", "importance": importance});
+    let (status, body) = command(&harness, "message/send", send("urgent")).await;
+    assert_eq!(status, 200, "{body}");
+    let proposal = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(proposal.importance, store::MessageImportance::Urgent);
+    let revision = (harness.hub)
+        .request_revision(&proposal.id, "shorter")
+        .unwrap();
+    assert_eq!(revision.importance.as_deref(), Some("urgent"));
+
+    let mut later = send("important");
+    later["at"] = json!(chrono::Utc::now() + chrono::Duration::hours(1));
+    for asked in [send("high"), later] {
+        let (status, body) = command(&harness, "message/send", asked).await;
+        assert_eq!(status, 400, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_message_can_carry_a_gif_that_was_searched_before() {
+    let harness = Harness::start(true).await;
+    let url = "https://media.giphy.com/party.gif";
+    let send = json!({"conversation": ALLOWED_CHAT, "gif": url});
+    let (status, body) = command(&harness, "message/send", send.clone()).await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = command(&harness, "gif/search", json!({"query": "party"})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["items"][0]["url"], url);
+    let (status, body) = command(&harness, "message/send", send).await;
+    assert_eq!(status, 200, "{body}");
+    let proposal = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(proposal.gif.unwrap().title, "party");
+}
+
+#[tokio::test]
+async fn the_app_settings_need_their_own_right() {
+    let harness = Harness::start(true).await;
+    for path in [
+        "setting/list",
+        "setting/get",
+        "setting/set",
+        "app/quit",
+        "app/update",
+    ] {
+        let asked = json!({"key": "all_off", "value": "on"});
+        let (status, _) = command(&harness, path, asked).await;
+        assert_eq!(status, 403, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn agent_runs_need_their_own_right() {
+    let harness = Harness::start(true).await;
+    let paths = ["agent/list", "run/list", "run/get", "run/stop", "run/start"];
+    let start = |chat: &str| json!({"run": "7", "action": "answer", "conversation": chat, "message": "none"});
+    for path in paths {
+        let (status, _) = command(&harness, path, start(ALLOWED_CHAT)).await;
+        assert_eq!(status, 403, "{path}");
+    }
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        runs: true,
+        ..policy
+    });
+    for chat in [HIDDEN_CHAT, ALLOWED_CHAT] {
+        let (status, body) = command(&harness, "run/start", start(chat)).await;
+        assert_eq!(
+            status, 404,
+            "a hidden chat, then a message that is not there: {body}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn calls_need_their_own_right_and_nothing_is_turned_on() {
     let harness = Harness::start(true).await;
     for path in ["call/list", "call/get", "call/leave"] {
@@ -3707,6 +3890,81 @@ async fn calls_need_their_own_right_and_nothing_is_turned_on() {
         let (status, _) = command(&harness, "call/set", asked.clone()).await;
         assert_eq!(status, 400, "{asked}");
     }
+    for asked in [
+        json!({"people": ["8:orgid:a"], "muted": false}),
+        json!({"people": ["8:orgid:a"], "hand": true}),
+        json!({"people": ["8:orgid:a"]}),
+        json!({"everyone": false}),
+    ] {
+        let (status, _) = command(&harness, "participant/set", asked.clone()).await;
+        assert_eq!(status, 400, "{asked}");
+    }
+}
+
+#[tokio::test]
+async fn outdated_call_participant_card_resolves_as_stale() {
+    let harness = Harness::start(true).await;
+    let proposal = harness
+        .hub
+        .propose_change(
+            String::new(),
+            mcp::ReviewedChange::CallParticipants {
+                call_id: 41,
+                call_title: "Standup".to_owned(),
+                action: mcp::CallParticipantAction::Set {
+                    people: vec![mcp::ProposalMention {
+                        user_id: "8:orgid:ada".to_owned(),
+                        name: "Ada".to_owned(),
+                    }],
+                    everyone: false,
+                    muted: Some(true),
+                    hand: None,
+                    spotlight: None,
+                    role: None,
+                },
+            },
+            None,
+        )
+        .unwrap();
+    // Another call is active (42 != 41): card must become stale without acting.
+    harness.hub.expire_stale_call_changes(Some(42));
+    assert!(harness.hub.pending_changes().is_empty());
+    let (_, waited) = command(
+        &harness,
+        "proposal/wait",
+        json!({"proposal": proposal.id, "since": 0}),
+    )
+    .await;
+    assert_eq!(waited["state"], "stale", "{waited}");
+}
+
+#[tokio::test]
+async fn outdated_share_card_resolves_as_stale() {
+    let harness = Harness::start(true).await;
+    let proposal = harness
+        .hub
+        .propose_change(
+            String::new(),
+            mcp::ReviewedChange::CallShare {
+                call_id: 10,
+                call_title: "Standup".to_owned(),
+                source_id: "window:77".to_owned(),
+                source_title: "Editor".to_owned(),
+                screen: false,
+                sound: false,
+            },
+            None,
+        )
+        .unwrap();
+    harness.hub.expire_stale_call_changes(Some(11));
+    assert!(harness.hub.pending_changes().is_empty());
+    let (_, waited) = command(
+        &harness,
+        "proposal/wait",
+        json!({"proposal": proposal.id, "since": 0}),
+    )
+    .await;
+    assert_eq!(waited["state"], "stale", "{waited}");
 }
 
 #[tokio::test]
@@ -3853,6 +4111,7 @@ async fn the_command_shows_a_known_person_and_the_tabs_of_a_channel() {
         channels: vec![store::ChannelLayoutRecord {
             substrate_group_id: None,
             threaded: false,
+            external_members: false,
             channel_id: CHANNEL.into(),
             general: false,
             hidden: false,
@@ -4099,6 +4358,38 @@ async fn the_command_lists_saved_and_pinned_messages_of_allowed_conversations() 
     ] {
         let (status, answer) = command(&harness, "message/list", asked).await;
         assert_eq!(status, expected, "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_shared_channel_is_listed_for_each_of_its_teams() {
+    let harness = Harness::start(false).await;
+    harness
+        .store
+        .upsert_teams(&[TeamRecord {
+            id: "team-2".to_owned(),
+            name: "Operations".to_owned(),
+        }])
+        .unwrap();
+    harness
+        .store
+        .set_channel_shares("team-2", &[CHANNEL.to_owned()])
+        .unwrap();
+    harness.hub.set_policy(AgentPolicy {
+        enabled: true,
+        channels: Access::All,
+        ..AgentPolicy::default()
+    });
+    for (asked, expected) in [
+        (json!({"team": "team-1"}), 1),
+        (json!({"team": "team-2"}), 1),
+        (json!({"team": "team-3"}), 0),
+        (json!({}), 1),
+    ] {
+        let (_, list) = command(&harness, "conversation/list", asked.clone()).await;
+        let items = list["items"].as_array().unwrap();
+        assert_eq!(items.len(), expected, "{asked}: {list}");
+        assert!(items.iter().all(|item| item["id"] == CHANNEL), "{list}");
     }
 }
 
@@ -4847,7 +5138,7 @@ async fn the_draft_names_the_real_file_behind_a_path() {
 }
 
 #[tokio::test]
-async fn a_file_read_from_this_computer_always_waits_for_the_user() {
+async fn a_local_file_waits_for_review_by_default() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let mut policy = harness.hub.saved_policy();
@@ -4869,6 +5160,204 @@ async fn a_file_read_from_this_computer_always_waits_for_the_user() {
     let next = json!({"conversation_id": ALLOWED_CHAT, "text": "nothing is uploading"});
     let (error, body) = call(&client, "write_message", next).await;
     assert!(!error, "{body}");
+}
+
+async fn attachment_state(
+    client: &RunningService<rmcp::RoleClient, ClientConfig>,
+    args: Value,
+) -> String {
+    let (error, body) = call(client, "write_message", args).await;
+    assert!(!error, "{body}");
+    let result: Value = serde_json::from_str(&body).unwrap();
+    result["state"].as_str().unwrap().to_owned()
+}
+
+fn attachment_test_dir() -> tempfile::TempDir {
+    // AppData can hide the temp folder while .worktrees hides the checkout.
+    let parents = [
+        Some(std::env::temp_dir()),
+        std::env::current_dir().ok(),
+        std::env::home_dir(),
+    ];
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("attachments");
+    parents
+        .into_iter()
+        .flatten()
+        .filter_map(|path| AgentPolicy::attachment_folder(&path))
+        .find_map(|folder| builder.tempdir_in(folder).ok())
+        .expect("attachment tests need a visible, writable folder")
+}
+
+#[tokio::test]
+async fn every_attachment_needs_an_allowed_folder_and_an_unreviewed_writer() {
+    let harness = Harness::start(true).await;
+    let hub = &harness.hub;
+    let client = harness.client().await;
+    let root = attachment_test_dir();
+    let folder = root.path().join("daily");
+    let sibling = root.path().join("daily-old");
+    std::fs::create_dir_all(folder.join("charts")).unwrap();
+    std::fs::create_dir(&sibling).unwrap();
+    let chart = folder.join("charts/plot.png");
+    let report = folder.join("report.pdf");
+    let outside = sibling.join("private.pdf");
+    std::fs::write(&chart, PIXEL_PNG).unwrap();
+    std::fs::write(&report, "report").unwrap();
+    std::fs::write(&outside, "private").unwrap();
+    let message = |path: &std::path::Path| {
+        json!({
+            "conversation_id": ALLOWED_CHAT, "files": [{"path": path}], "images": [{"path": chart}]
+        })
+    };
+    let mut policy = hub.saved_policy();
+    policy.review = false;
+    policy.send_local_attachments = true;
+    hub.set_policy(policy.clone());
+    assert_eq!(attachment_state(&client, message(&report)).await, "pending");
+    policy
+        .attachment_folders
+        .insert(AgentPolicy::attachment_folder(&folder).unwrap());
+    policy.send_local_attachments = false;
+    hub.set_policy(policy.clone());
+    assert_eq!(attachment_state(&client, message(&report)).await, "pending");
+    policy.send_local_attachments = true;
+    hub.set_policy(policy.clone());
+    for file in [outside.clone(), folder.join("../daily-old/private.pdf")] {
+        assert_eq!(attachment_state(&client, message(&file)).await, "pending");
+    }
+    #[cfg(unix)]
+    {
+        let alias = folder.join("link.pdf");
+        std::os::unix::fs::symlink(&outside, &alias).unwrap();
+        assert_eq!(attachment_state(&client, message(&alias)).await, "pending");
+    }
+    let alias = folder.join("copy.pdf");
+    std::fs::hard_link(&outside, &alias).unwrap();
+    assert_eq!(attachment_state(&client, message(&alias)).await, "pending");
+    for name in [
+        ".hidden",
+        ".ssh/id",
+        ".aws/config",
+        "Keychains/login.keychain-db",
+        ".env.local",
+        "signing.pem",
+        "id_ecdsa",
+        "id_dsa",
+        "private.PPK",
+    ] {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "private").unwrap();
+        assert_eq!(
+            attachment_state(&client, message(&file)).await,
+            "pending",
+            "{name}"
+        );
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let hidden = folder.join("hidden");
+        std::fs::create_dir(&hidden).unwrap();
+        let file = hidden.join("plain.txt");
+        std::fs::write(&file, "private").unwrap();
+        #[cfg(windows)]
+        let mut command = std::process::Command::new("attrib");
+        #[cfg(windows)]
+        command.arg("+H");
+        #[cfg(target_os = "macos")]
+        let mut command = std::process::Command::new("chflags");
+        #[cfg(target_os = "macos")]
+        command.arg("hidden");
+        assert!(command.arg(&hidden).status().unwrap().success());
+        assert!(AgentPolicy::attachment_folder(&hidden).is_none());
+        assert_eq!(attachment_state(&client, message(&file)).await, "pending");
+    }
+    assert_eq!(attachment_state(&client, message(&report)).await, "sending");
+    let draft = hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    let target = store::OutboxTarget::Flat;
+    assert!(hub.may_upload(&draft, target));
+    hub.grant_free_writing(
+        ALLOWED_CHAT,
+        Utc::now() + chrono::Duration::minutes(5),
+        None,
+        None,
+        true,
+    );
+    policy.enabled = false;
+    hub.set_policy(policy.clone());
+    assert!(
+        hub.policy()
+            .can_write(mcp::ConversationKind::Chat, ALLOWED_CHAT)
+    );
+    assert!(!hub.may_upload(&draft, target));
+    assert!(!hub.take_direct(&draft, target));
+    assert_eq!(attachment_state(&client, message(&report)).await, "pending");
+    policy.enabled = true;
+    hub.set_policy(policy.clone());
+    assert_eq!(attachment_state(&client, message(&report)).await, "sending");
+    let draft = hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    policy.attachment_folders.clear();
+    hub.set_policy(policy);
+    assert!(!hub.may_upload(&draft, target));
+    assert!(!hub.may_continue_direct(&draft, target));
+    assert!(!hub.take_direct(&draft, target));
+    assert!(!hub.pending_proposal(ALLOWED_CHAT).unwrap().direct);
+}
+
+#[tokio::test]
+async fn a_local_image_obeys_the_write_window_and_only_confirmed_sends_are_shown() {
+    let harness = Harness::start(true).await;
+    let hub = &harness.hub;
+    let client = harness.client().await;
+    let root = attachment_test_dir();
+    let chart = root.path().join("chart.png");
+    std::fs::write(&chart, PIXEL_PNG).unwrap();
+    let mut policy = hub.saved_policy();
+    policy.send_local_attachments = true;
+    policy
+        .attachment_folders
+        .insert(AgentPolicy::attachment_folder(root.path()).unwrap());
+    hub.set_policy(policy);
+    let message = || {
+        json!({
+            "conversation_id": ALLOWED_CHAT,
+            "text": "Chart",
+            "images": [{"path": chart}]
+        })
+    };
+    assert_eq!(attachment_state(&client, message()).await, "pending");
+    let writer = hub.pending_proposal(ALLOWED_CHAT).unwrap().writer.unwrap();
+    let grant = |minutes, holder| {
+        hub.grant_free_writing(
+            ALLOWED_CHAT,
+            Utc::now() + chrono::Duration::minutes(minutes),
+            Some(holder),
+            None,
+            false,
+        )
+    };
+    grant(5, "connection:elsewhere".to_owned());
+    assert_eq!(attachment_state(&client, message()).await, "pending");
+    grant(-1, writer.clone());
+    assert_eq!(attachment_state(&client, message()).await, "pending");
+    grant(5, writer.clone());
+    assert_eq!(attachment_state(&client, message()).await, "sending");
+    let draft = hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    grant(-1, writer.clone());
+    assert!(!hub.take_direct(&draft, store::OutboxTarget::Flat));
+    grant(5, writer.clone());
+    assert_eq!(attachment_state(&client, message()).await, "sending");
+    let draft = hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    hub.expect_delivery(&draft.id, "out");
+    assert!(hub.take_direct(&draft, store::OutboxTarget::Flat));
+    assert!(hub.recent_attachment_sends().is_empty());
+    hub.settle_delivery("out", Ok(None));
+    hub.settle_delivery("out", Err("late failure".into()));
+    assert_eq!(
+        hub.recent_attachment_sends(),
+        vec![(writer, vec![shown(&chart)])]
+    );
 }
 
 #[tokio::test]
@@ -4930,6 +5419,9 @@ async fn a_path_that_is_not_a_plain_local_file_is_refused() {
 #[cfg(windows)]
 #[tokio::test]
 async fn a_network_or_device_path_is_refused_unopened() {
+    assert!(
+        AgentPolicy::attachment_folder(std::path::Path::new(r"\\server\share\reports")).is_none()
+    );
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     for path in [
@@ -5056,7 +5548,7 @@ async fn the_draft_names_the_real_image_behind_a_path() {
 }
 
 #[tokio::test]
-async fn an_image_read_from_this_computer_always_waits_for_the_user() {
+async fn a_local_image_waits_for_review_by_default() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let mut policy = harness.hub.saved_policy();
@@ -6410,4 +6902,77 @@ async fn draft_new_chat_names_unknown_addresses_and_needs_write() {
     .await;
     assert!(error);
     assert!(text.contains("writing is turned off"), "{text}");
+}
+
+#[tokio::test]
+async fn the_proxy_host_reaches_mcp_only_and_nothing_like_it_does() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        allowed_host: Some("teams.example.com".to_owned()),
+        ..policy
+    });
+    let hub = harness.hub.clone();
+    let source = Arc::new(FakeSource {
+        store: harness.store.clone(),
+        older_pages: Default::default(),
+        calendar_limit: None,
+        files: tempfile::tempdir().unwrap(),
+        during_request: Default::default(),
+        receipts: Default::default(),
+        list_changes: Default::default(),
+        saved_changes: Default::default(),
+        detailed: Default::default(),
+    });
+    let server = mcp::start(hub, source, 0, "proxy-secret".to_owned())
+        .await
+        .expect("server");
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let request = |path: &str, host: &str, origin: Option<&str>, token: Option<&str>| {
+        let mut request = client
+            .post(format!("http://127.0.0.1:{}{path}", server.addr.port()))
+            .header("Host", host)
+            .header("Accept", "application/json, text/event-stream")
+            .header("Content-Type", "application/json");
+        if let Some(origin) = origin {
+            request = request.header("Origin", origin);
+        }
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let body = if path == "/mcp" {
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            }})
+        } else {
+            json!({})
+        };
+        request.body(body.to_string()).send()
+    };
+    let command = format!("{}/app/status", mcp::COMMAND_ROUTE);
+    let local = format!("127.0.0.1:{}", server.addr.port());
+    let proxy = "teams.example.com";
+    let token = Some("proxy-secret");
+    for (path, host, origin, token, status) in [
+        ("/mcp", proxy, None, token, 200),
+        ("/mcp", proxy, Some("https://teams.example.com"), token, 200),
+        ("/mcp", &local, None, token, 200),
+        (&command, &local, None, token, 200),
+        // The command stays on this computer.
+        (&command, proxy, None, token, 403),
+        ("/mcp", proxy, None, None, 401),
+        ("/mcp", proxy, None, Some("wrong"), 401),
+        ("/mcp", "teams.example.com.evil.test", None, token, 403),
+        ("/mcp", "evil-teams.example.com", None, token, 403),
+        ("/mcp", "teams.example.com:8443", None, token, 403),
+        ("/mcp", proxy, Some("https://evil.example"), token, 403),
+        ("/mcp", proxy, Some("http://teams.example.com"), token, 403),
+    ] {
+        let answer = request(path, host, origin, token).await.unwrap();
+        assert_eq!(answer.status(), status, "{path} {host} {origin:?}");
+    }
+
+    server.shutdown().await;
 }

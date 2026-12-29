@@ -29,12 +29,15 @@ const ITEM_RADIUS: f32 = 6.;
 const ITEM_ICON: f32 = 16.;
 const NAV_PADDING_X: f32 = 12.;
 
-const CALENDAR_VIEW_TERMS: [&str; 6] = [
+const CALENDAR_VIEW_TERMS: [&str; 9] = [
     "settings.calendar.default_view",
     "settings.calendar.work_days",
     "settings.calendar.work_hours",
     "settings.calendar.time_scale",
     "settings.calendar.weekend",
+    "settings.calendar.secondary_time_zone",
+    "settings.calendar.show_secondary_time_zone",
+    "settings.calendar.show_week_numbers",
     "settings.calendar.open_expanded",
 ];
 
@@ -68,6 +71,8 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.sign_in_browser"),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             tr("settings.general.sign_in_user_agent"),
+            #[cfg(windows)]
+            tr("settings.general.teams_links"),
             tr("settings.general.up_arrow"),
             tr("settings.general.spellcheck"),
             tr("settings.general.spellcheck_languages"),
@@ -91,6 +96,8 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.notifications.team_mentions"),
             tr("settings.notifications.channel_mentions"),
             tr("settings.notifications.show_preview"),
+            #[cfg(target_os = "linux")]
+            tr("settings.notifications.use_teams_sound"),
             tr("settings.notifications.notification_sound"),
             tr("settings.notifications.urgent_sound"),
             tr("settings.notifications.position"),
@@ -149,6 +156,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.devices.second_ringer"),
             tr("settings.devices.auto_gain"),
             tr("settings.devices.noise_suppression"),
+            tr("settings.devices.incoming_noise"),
             tr("calls.chrome.music_mode"),
             tr("calls.prejoin.camera"),
             tr("calls.prejoin.background"),
@@ -174,10 +182,14 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.mcp.channels"),
             tr("settings.mcp.write"),
             tr("settings.mcp.review"),
+            tr("settings.mcp.local_attachments"),
+            tr("settings.mcp.allowed_folders"),
             tr("settings.mcp.organize"),
             tr("settings.mcp.manage"),
             tr("settings.mcp.status"),
             tr("settings.mcp.calls"),
+            tr("settings.mcp.runs"),
+            tr("settings.mcp.app_settings"),
             tr("settings.mcp.calendar"),
             tr("settings.mcp.meetings"),
             tr("settings.mcp.transcripts"),
@@ -546,6 +558,8 @@ mod tests {
                 "settings.notifications.team_mentions",
                 "settings.notifications.channel_mentions",
                 "settings.notifications.show_preview",
+                #[cfg(target_os = "linux")]
+                "settings.notifications.use_teams_sound",
                 "settings.notifications.notification_sound",
                 "settings.notifications.urgent_sound",
                 "settings.notifications.position",
@@ -581,6 +595,7 @@ mod tests {
             SettingsSection::Devices => &[
                 "settings.devices.auto_gain",
                 "settings.devices.noise_suppression",
+                "settings.devices.incoming_noise",
                 "calls.chrome.music_mode",
             ],
             SettingsSection::Calendar => &super::CALENDAR_VIEW_TERMS,
@@ -593,10 +608,14 @@ mod tests {
                 "settings.mcp.channels",
                 "settings.mcp.write",
                 "settings.mcp.review",
+                "settings.mcp.local_attachments",
+                "settings.mcp.allowed_folders",
                 "settings.mcp.organize",
                 "settings.mcp.manage",
                 "settings.mcp.status",
                 "settings.mcp.calls",
+                "settings.mcp.runs",
+                "settings.mcp.app_settings",
                 "settings.mcp.calendar",
                 "settings.mcp.meetings",
                 "settings.mcp.transcripts",

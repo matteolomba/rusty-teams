@@ -26,7 +26,7 @@ pub fn load(store: &Store) -> AgentPolicy {
         return AgentPolicy::default();
     };
     let policy = parse(&text);
-    save(store, &policy);
+    let _ = save(store, &policy);
     policy
 }
 
@@ -44,14 +44,16 @@ pub fn local_server(database: &std::path::Path) -> store::Result<Option<LocalSer
         return Ok(None);
     };
     let policy = parse(&settings);
-    Ok(policy.enabled.then_some(LocalServer {
-        port: policy.port,
-        token,
-    }))
+    Ok(
+        (policy.enabled && !token.is_empty()).then_some(LocalServer {
+            port: policy.port,
+            token,
+        }),
+    )
 }
 
-pub fn save(store: &Store, policy: &AgentPolicy) {
-    let _ = store.set_meta(SETTINGS_KEY, &serialize(policy));
+pub fn save(store: &Store, policy: &AgentPolicy) -> store::Result<()> {
+    store.set_meta(SETTINGS_KEY, &serialize(policy))
 }
 
 pub fn load_or_create_token(store: &Store) -> store::Result<String> {
@@ -107,6 +109,14 @@ fn serialize(policy: &AgentPolicy) -> String {
         ("channels", serialize_access(&policy.channels)),
         ("write", policy.write.to_string()),
         ("review", policy.review.to_string()),
+        (
+            "send_local_attachments",
+            policy.send_local_attachments.to_string(),
+        ),
+        (
+            "attachment_folders",
+            serde_json::to_string(&policy.attachment_folders).unwrap_or_default(),
+        ),
         ("calendar", policy.calendar.to_string()),
         ("calendar_details", policy.calendar_details.to_string()),
         ("transcripts", policy.transcripts.to_string()),
@@ -115,6 +125,12 @@ fn serialize(policy: &AgentPolicy) -> String {
         ("manage", policy.manage.to_string()),
         ("status", policy.status.to_string()),
         ("calls", policy.calls.to_string()),
+        ("runs", policy.runs.to_string()),
+        ("settings", policy.settings.to_string()),
+        (
+            "allowed_host",
+            policy.allowed_host.clone().unwrap_or_default(),
+        ),
     ]
     .iter()
     .map(|(key, value)| format!("{key}={value}"))
@@ -136,6 +152,10 @@ fn parse(text: &str) -> AgentPolicy {
             "channels" => policy.channels = parse_access(value),
             "write" | "propose" => policy.write = flag,
             "review" => policy.review = flag,
+            "send_local_attachments" => policy.send_local_attachments = flag,
+            "attachment_folders" => {
+                policy.attachment_folders = serde_json::from_str(value).unwrap_or_default()
+            }
             "calendar" => policy.calendar = flag,
             "calendar_details" => policy.calendar_details = flag,
             "transcripts" => policy.transcripts = flag,
@@ -144,6 +164,9 @@ fn parse(text: &str) -> AgentPolicy {
             "manage" => policy.manage = flag,
             "status" => policy.status = flag,
             "calls" => policy.calls = flag,
+            "runs" => policy.runs = flag,
+            "settings" => policy.settings = flag,
+            "allowed_host" => policy.allowed_host = crate::policy::normalize_allowed_host(value),
             _ => {}
         }
     }
@@ -171,6 +194,8 @@ mod tests {
             channels: Access::All,
             write: true,
             review: false,
+            send_local_attachments: true,
+            attachment_folders: BTreeSet::from(["/home/me/Reports, 2026".to_owned()]),
             calendar: true,
             calendar_details: true,
             transcripts: true,
@@ -179,7 +204,11 @@ mod tests {
             manage: true,
             status: true,
             calls: true,
+            runs: true,
+            settings: true,
+            allowed_host: Some("teams.example.com".to_owned()),
             granted: BTreeSet::new(),
+            copy_blocked: BTreeSet::new(),
         };
         assert_eq!(parse(&serialize(&policy)), policy);
     }
@@ -222,7 +251,7 @@ mod tests {
             write: true,
             ..AgentPolicy::default()
         };
-        save(&store, &policy);
+        save(&store, &policy).unwrap();
         assert_eq!(load(&store), policy);
     }
 
@@ -249,6 +278,22 @@ mod tests {
             .unwrap();
         assert_eq!(load(&store), AgentPolicy::default());
         assert_eq!(store.meta(SETTINGS_KEY).unwrap(), None);
+    }
+
+    #[test]
+    fn a_server_without_a_token_is_not_found() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("db.sqlite");
+        let store = Store::open(&path).unwrap();
+        let policy = AgentPolicy {
+            enabled: true,
+            ..AgentPolicy::default()
+        };
+        save(&store, &policy).unwrap();
+        store.set_meta(TOKEN_KEY, "").unwrap();
+        assert!(local_server(&path).unwrap().is_none());
+        let token = load_or_create_token(&store).unwrap();
+        assert_eq!(local_server(&path).unwrap().unwrap().token, token);
     }
 
     #[test]

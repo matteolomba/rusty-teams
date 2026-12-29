@@ -43,6 +43,11 @@ pub trait Launcher: Send + Sync {
         None
     }
 
+    /// The PID and the `.app` of the pipe browser this launcher started, on macOS.
+    fn app_bundle(&self) -> Option<(u32, std::path::PathBuf)> {
+        None
+    }
+
     /// Gives `pid` until `term_at` to quit by itself, then SIGTERM, and waits until `give_up`.
     fn stop_pid(
         &self,
@@ -112,7 +117,7 @@ pub fn own_port_with_fallbacks(
 }
 
 /// Below the range Linux and macOS take the ports of outgoing connections from, so the port is
-/// still free when the browser restarts hours later.
+/// still free when the browser starts.
 const PRIVATE_PORTS: std::ops::Range<u16> = 10_000..32_768;
 const PRIVATE_PORT_TRIES: usize = 32;
 
@@ -130,7 +135,7 @@ pub fn firefox_port(config: &Config) -> Option<u16> {
         .or_else(random_free_port)
 }
 
-fn random_free_port() -> Option<u16> {
+pub(crate) fn random_free_port() -> Option<u16> {
     let span = u64::from(PRIVATE_PORTS.end - PRIVATE_PORTS.start);
     (0..PRIVATE_PORT_TRIES)
         .map(|_| PRIVATE_PORTS.start + (crate::browser::random_u64() % span) as u16)
@@ -577,6 +582,14 @@ fn start_chrome_first(executable: &Path, headless: bool) {
     });
 }
 
+/// The `.app` an executable on macOS lies in.
+fn bundle_of(executable: &Path) -> Option<&Path> {
+    let macos = executable.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    (macos.ends_with("Contents/MacOS") && bundle.extension()? == "app").then_some(bundle)
+}
+
 /// The `.app` of a Firefox-family session browser. Launch Services treats every process from
 /// that bundle as the same app, so a headless start would otherwise own the Dock icon (#897).
 #[cfg(any(test, target_os = "macos"))]
@@ -716,7 +729,7 @@ impl Launcher for SystemLauncher {
                     )
                 };
                 chrome_arguments(&ArgumentSpec {
-                    port: self.config.port,
+                    port: self.config.port(),
                     pipe,
                     profile: &self.config.profile,
                     headless: request.headless,
@@ -736,7 +749,7 @@ impl Launcher for SystemLauncher {
                     log::warn!("could not add the Teams tracking protection exception: {error}");
                 }
                 firefox_arguments(&ArgumentSpec {
-                    port: self.config.port,
+                    port: self.config.port(),
                     pipe: false,
                     profile: &self.config.profile,
                     headless: request.headless,
@@ -834,6 +847,12 @@ impl Launcher for SystemLauncher {
             return None;
         }
         crate::process::browser_pid(self.config.platform, port)
+    }
+
+    fn app_bundle(&self) -> Option<(u32, std::path::PathBuf)> {
+        let pid = self.pipe_child().filter(|child| child.alive())?.pid();
+        let executable = self.config.executable().ok()?;
+        Some((pid, bundle_of(&executable)?.to_owned()))
     }
 
     fn window_pid(&self, port: u16) -> Option<u32> {
@@ -970,6 +989,14 @@ fn detach(command: &mut Command) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_app_of_a_mac_browser_is_its_bundle() {
+        let bundle = Path::new("/Applications/Brave Browser.app");
+        let executable = bundle.join("Contents/MacOS/Brave Browser");
+        assert_eq!(super::bundle_of(&executable), Some(bundle));
+        assert_eq!(super::bundle_of(Path::new("/usr/bin/chromium")), None);
+        assert_eq!(super::bundle_of(Path::new("/opt/a.app/bin/x")), None);
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
@@ -1156,7 +1183,7 @@ mod tests {
         let browser = crate::Browser::with_apps(config.clone(), &[]);
         browser.ensure_running().await.unwrap();
         assert!(matches!(
-            crate::bidi::Bidi::new(port).connect().await,
+            crate::bidi::Bidi::new(port.into()).connect().await,
             Err(BrowserError::SessionTaken(_))
         ));
         drop(browser);

@@ -302,7 +302,10 @@ mod tests {
             timer: ToastTimer::new(Instant::now(), mention),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            reply_attempt: 0,
+            reply_origin: None,
             answering: None,
+            reaction: Default::default(),
             hovered: false,
             time: String::new(),
             queued: false,
@@ -312,6 +315,7 @@ mod tests {
             status_change: false,
             reminder: false,
             urgent,
+            os_sound: false,
             org: None,
             source: None,
         }
